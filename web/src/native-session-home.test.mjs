@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { needsRailLifecycleStream } from "./components/native-session-home.tsx"
 import { createTranslator } from "./i18n.ts"
 import { federatedSessionBucket } from "./native-session-federation.ts"
-import { sessionPresentation, appendCursorPage, firstMatchingOlderPage, reconcileStableSessionRecords, refreshCursorPage, sameCursorPageLineage, sessionTreeRows } from "./components/native-session-home-base.tsx"
+import { agentLoadAfterRead, sessionPresentation, appendCursorPage, firstMatchingOlderPage, reconcileStableSessionRecords, refreshCursorPage, sameCursorPageLineage, sessionTreeRows } from "./components/native-session-home-base.tsx"
 import { mergedAttentionSessionCount } from "./components/native-session-home-attention.tsx"
 import { canCreateNativeSession } from "./native-session-create.ts"
 import { classifyNativeSessionAttention, sessionNeedsAttention } from "./native-session-attention.ts"
@@ -342,8 +342,8 @@ assert.match(source, /if \(!discoveryReady\) \{[\s\S]*setLoading\(true\)[\s\S]*r
 assert.match(source, /discoverAgentNativeSessionPageSkippingEmpty\(machine\.config, agent\)/, "recurring discovery must stop at the first populated native Session page")
 assert.match(source, /result\.pages\.some\(\(entry\) => entry\.page === null && !entry\.launchFailure\)[\s\S]*3_000 \* discoveryRetry\.current\.attempt/, "a cold adapter that misses the discovery budget must be retried briefly instead of staying at zero until the periodic refresh")
 assert.match(source, /launchFailure: nativeSessionLaunchFailure\(error\)/, "a harness read must keep the reason it failed")
-assert.match(source, /const error = launchFailure \?\? \(retriesSpent \? errorMessage : null\)[\s\S]*else if \(error\) next\[scope\] = \{ state: "failed", error \}/, "a harness the daemon cannot launch, or that keeps failing after the quick retries, must show its error instead of retrying for ever")
-assert.match(source, /else next\[scope\] = errorMessage \? AGENT_RETRYING : AGENT_LOADING/, "a harness that only missed the discovery budget is still starting and must not read as retrying")
+assert.match(source, /const error = read\.launchFailure \?\? \(read\.retriesSpent \? read\.errorMessage : null\)\s*if \(error\) return \{ state: "failed", error \}/, "a harness the daemon cannot launch, or that keeps failing after the quick retries, must show its error instead of retrying for ever")
+assert.match(source, /return read\.errorMessage \? AGENT_RETRYING : AGENT_LOADING/, "a harness that only missed the discovery budget is still starting and must not read as retrying")
 assert.match(source, /t\(load\.state === "failed" \? "sf\.harnessFailedState" : "sf\.harnessLoadingState"\)/, "while a harness is still being started, including quick retries, the connection box must read Starting")
 assert.doesNotMatch(source, /sf\.harnessRetryingState/, "Retrying must not be shown next to a harness that is still being started")
 assert.match(source, /sf\.harnessFailedState[\s\S]*<code>\{load\.error\}<\/code>/, "the harness connection box must show the launch error")
@@ -390,6 +390,21 @@ assert.match(attentionSource, /If you do nothing, this request remains blocked/,
   assert.deepEqual(sessionPresentation(quiet, en), { state: "working", label: "Working · quiet 20 min" })
   assert.equal(sessionPresentation(quiet, it).label, "In corso · fermo da 20 min")
   assert.equal(sessionPresentation({ status: { type: "busy" } }, en).label, "Working", "a busy Session without quietSince keeps the plain label")
+}
+
+// A harness that already answered stays quiet on a slow or transiently failing read. MiMo's listing
+// can exceed the per-harness budget, and any adapter restart cleared the page cache, so harnesses
+// kept flashing "Starting…" again in the desktop app.
+{
+  const read = (fields) => agentLoadAfterRead({ answered: false, page: false, launchFailure: null, errorMessage: null, retriesSpent: false, ...fields })
+  assert.equal(read({ page: true }), null, "an answer clears the box")
+  assert.deepEqual(read({}), { state: "loading" }, "a harness that never answered and timed out is still starting")
+  assert.deepEqual(read({ errorMessage: "boom" }), { state: "retrying" })
+  assert.equal(read({ answered: true }), null, "a slow read of a harness that answered before does not bring Starting back")
+  assert.equal(read({ answered: true, errorMessage: "boom" }), null, "nor does an error the quick retries may still clear")
+  assert.deepEqual(read({ answered: true, errorMessage: "boom", retriesSpent: true }), { state: "failed", error: "boom" }, "a lasting error is shown")
+  assert.deepEqual(read({ answered: true, launchFailure: "spawn mimo ENOENT" }), { state: "failed", error: "spawn mimo ENOENT" }, "a launch failure is shown")
+  assert.match(source, /else if \(!answeredScopes\.current\.scopes\.has\(scope\)\) next\[scope\] = AGENT_LOADING/, "the indicator follows answered harnesses, not the page cache an adapter restart clears")
 }
 
 console.log("native Session Home tree, stable rail lifecycle, create parity, attention semantics and selection UX tests passed")
