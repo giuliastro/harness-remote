@@ -511,6 +511,30 @@ type AgentLoadState =
 const AGENT_LOADING: AgentLoadState = { state: "loading" }
 const AGENT_RETRYING: AgentLoadState = { state: "retrying" }
 
+/**
+ * The connection box after one Session index read, for one harness. "Starting…" belongs to a harness
+ * that has not answered yet. Once it has answered, a read that is merely slow (MiMo's listing can
+ * exceed the per-harness budget) or a transient error the quick retries may clear keeps it quiet with
+ * its rows on screen; it used to flash "Starting…" again on every such read. A launch failure, or an
+ * error still there after the quick retries, is shown whatever came before.
+ */
+export function agentLoadAfterRead(read: {
+  answered: boolean
+  page: boolean
+  launchFailure: string | null
+  errorMessage: string | null
+  retriesSpent: boolean
+}): AgentLoadState | null {
+  if (read.page) return null
+  const error = read.launchFailure ?? (read.retriesSpent ? read.errorMessage : null)
+  if (error) return { state: "failed", error }
+  if (read.answered) return null
+  // A timeout only means the adapter is still starting (a cold npx adapter routinely misses the
+  // first budget), so it keeps reading "Starting…". "Retrying…" is kept for a real error that the
+  // quick retries may still clear.
+  return read.errorMessage ? AGENT_RETRYING : AGENT_LOADING
+}
+
 function sameAgentLoadState(a: AgentLoadState | undefined, b: AgentLoadState | undefined): boolean {
   if (!a || !b) return a === b
   return a.state === b.state && (a.state !== "failed" || b.state !== "failed" || a.error === b.error)
@@ -636,6 +660,10 @@ export function NativeSessionHome({
   const selectedRowRef = useRef<HTMLButtonElement | null>(null)
   const pageCache = useRef<Map<string, AgentPageCache>>(new Map())
   const pageCacheSignature = useRef<string | null>(null)
+  // Harnesses that answered a Session index read since their machine endpoint appeared. Kept apart
+  // from the page cache, which is cleared whenever any adapter restarts (its cursors die with it):
+  // that clear used to put every harness back on "Starting…" for a few seconds.
+  const answeredScopes = useRef<{ endpoint: string; scopes: Set<string> }>({ endpoint: "", scopes: new Set() })
   const deletedKeysRef = useRef(deletedKeys)
   deletedKeysRef.current = deletedKeys
   const authoritativeRefreshApplied = useRef(authoritativeRefreshToken)
@@ -754,7 +782,7 @@ export function NativeSessionHome({
           const scope = pageScopeKey(machine.id, agent.id)
           const previous = current[scope]
           if (previous && previous.state !== "loading") next[scope] = previous
-          else if (!pageCache.current.has(scope)) next[scope] = AGENT_LOADING
+          else if (!answeredScopes.current.scopes.has(scope)) next[scope] = AGENT_LOADING
         }
       }
       return sameAgentLoad(current, next) ? current : next
@@ -857,18 +885,28 @@ export function NativeSessionHome({
       if (authoritativeRefresh) authoritativeRefreshApplied.current = authoritativeRefreshToken
       // The rows above are now on screen, so the indicator ends together with them. A harness that
       // did not answer stays marked while the retries and the periodic refresh keep asking.
+      const answered = answeredScopes.current.endpoint === endpointSignature
+        ? answeredScopes.current.scopes
+        : new Set<string>()
+      for (const scope of [...answered]) if (!activeScopes.has(scope)) answered.delete(scope)
+      for (const result of results) {
+        for (const { agent, page } of result.pages) if (page) answered.add(pageScopeKey(result.machine.id, agent.id))
+      }
+      answeredScopes.current = { endpoint: endpointSignature, scopes: answered }
       setAgentLoad((current) => {
         const next = { ...current }
         for (const result of results) {
           for (const { agent, page, launchFailure, errorMessage } of result.pages) {
             const scope = pageScopeKey(result.machine.id, agent.id)
-            const error = launchFailure ?? (retriesSpent ? errorMessage : null)
-            if (page) delete next[scope]
-            else if (error) next[scope] = { state: "failed", error }
-            // A timeout only means the adapter is still starting (a cold npx adapter routinely
-            // misses the first budget), so it keeps reading "Starting…". "Retrying…" is kept for a
-            // real error that the quick retries may still clear.
-            else next[scope] = errorMessage ? AGENT_RETRYING : AGENT_LOADING
+            const state = agentLoadAfterRead({
+              answered: answered.has(scope),
+              page: Boolean(page),
+              launchFailure,
+              errorMessage,
+              retriesSpent
+            })
+            if (state) next[scope] = state
+            else delete next[scope]
           }
         }
         return sameAgentLoad(current, next) ? current : next
