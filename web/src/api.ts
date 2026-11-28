@@ -289,6 +289,8 @@ function modelWireName(model?: ModelSelection) {
   return `${model.providerID}/${model.modelID}`
 }
 
+const sessionPageReads = new Map<string, ReturnType<typeof requestWithHeaders<Session[]>>>()
+
 export const api = {
   eventStream(config: ServerConfig) {
     const headers: Record<string, string> = { ...routingHeaders(config) }
@@ -310,7 +312,15 @@ export const api = {
 
   async listGlobalSessionPage(config: ServerConfig, cursor?: string): Promise<SessionPage> {
     const path = cursor ? `/experimental/session?cursor=${encodeURIComponent(cursor)}` : "/experimental/session"
-    const response = await requestWithHeaders<Session[]>(config, path)
+    // A machine's state change re-reads every harness: share a page read still in flight instead of queueing another.
+    const key = JSON.stringify([baseUrl(config), config.username ?? "", config.agentId ?? "", path])
+    let reading = sessionPageReads.get(key)
+    if (!reading) {
+      reading = requestWithHeaders<Session[]>(config, path)
+      sessionPageReads.set(key, reading)
+      void reading.finally(() => sessionPageReads.delete(key)).catch(() => {})
+    }
+    const response = await reading
     return {
       sessions: response.data,
       ...(response.headers["x-next-cursor"] ? { nextCursor: response.headers["x-next-cursor"] } : {})
