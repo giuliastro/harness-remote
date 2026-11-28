@@ -621,7 +621,8 @@ function nativeUserIdentity(turn: NativeTurnRecord, scope: string): string | und
  * fixed in its own way, one duplicate at a time, whenever two of them claimed the same row. This is
  * the single rule they all end in: two turns that stand for the same native row are one turn. It keeps
  * the request identity (the transport-failure recovery and the draft restore look the turn up by it)
- * at the position of whichever record came first, so no turn moves when its copy disappears.
+ * at its own position. A tail-discovered copy carries the journal's timestamp, which can equal the
+ * previous turn's; borrowing it made the order of the two depend on their ids.
  */
 function collapseTurnsSharingNativeRow(entry: NativeConversationEntry): void {
   const scope = conversationID(entry.target)
@@ -636,7 +637,6 @@ function collapseTurnsSharingNativeRow(entry: NativeConversationEntry): void {
     }
     const keep = first.id.includes(":request:") || !turn.id.includes(":request:") ? first : turn
     const drop = keep === first ? turn : first
-    keep.created = first.created
     keep.nativeMessageID = nativeID
     entry.turns.delete(drop.id)
     byNativeRow.set(nativeID, keep)

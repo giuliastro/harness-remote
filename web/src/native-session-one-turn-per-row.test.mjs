@@ -80,9 +80,8 @@ function restore() {
   globalThis.fetch = originalFetch
 }
 
-test('a dequeued prompt claimed by both the tail discovery and the queue hand-over is one turn', async () => {
+async function dequeuedPromptScenario(sessionID) {
   storage.clear()
-  const sessionID = 'one-turn-1'
   let page = { messages: [], hasMore: false }
   api.loadMessagePage = async () => page
   api.listStatuses = async () => ({ [sessionID]: { type: 'busy' } })
@@ -121,6 +120,20 @@ test('a dequeued prompt claimed by both the tail discovery and the queue hand-ov
   } finally {
     registration.dispose()
     restore()
+  }
+}
+
+test('a dequeued prompt claimed by both the tail discovery and the queue hand-over is one turn', () => dequeuedPromptScenario('one-turn-1'))
+
+// On a fast machine (CI) the journal row and the previous turn share one millisecond. Freezing the clock
+// makes every timestamp tie, so the order can only come from the rule itself, never from luck.
+test('the same holds when every timestamp ties', async () => {
+  const realNow = Date.now
+  Date.now = () => 1795000000000
+  try {
+    await dequeuedPromptScenario('one-turn-frozen')
+  } finally {
+    Date.now = realNow
   }
 })
 
