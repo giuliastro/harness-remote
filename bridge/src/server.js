@@ -7,6 +7,7 @@ import { AcpService } from "./acp-service.js"
 import { harnessProfile } from "./harness-profiles.js"
 import { createClaudeSessionIdleGuard, createLiveStatusProbe, overlayLiveStatus, probeLiveStatuses } from "./live-session-status.js"
 import { classifyProjectDirectory, insideRoot, mapBounded } from "./project-catalog.js"
+import { createClaudeSessionActivityReader, createClaudeTranscriptLocator } from "./claude-session-activity.js"
 import { allowedOrigin, applyCorsHeaders, matchesCredentials, guardRequestHandler, writeJSON } from "./http-policy.js"
 
 const ATTACHMENT_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
@@ -235,6 +236,8 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
   const canUnloadIdleSession = lifecycle?.idleUnloadGuard === "claude-session-registry"
     ? createClaudeSessionIdleGuard()
     : undefined
+  // Claude Code's transcripts answer what its ACP listing gets wrong: when a Session was last used.
+  const claudeTranscript = backend === "claude" ? createClaudeTranscriptLocator() : undefined
   const service = new AcpService(serviceAcp, {
     ...serviceOptions,
     idleUnloadMs,
@@ -259,7 +262,11 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     midTurnPrompt: profile.capabilities?.midTurnPrompt
   })
   const hiddenSessionIDs = serviceOptions?.hiddenSessionIDs
+  // When each Session last had a turn. Claude Code's listing reports the transcript's modification
+  // time, which Claude Desktop bumps by just opening a Session, so its transcripts are read instead.
   const historyActivityAt = serviceOptions?.historyLoader?.activityAt
+    ?? serviceOptions?.activityAt
+    ?? (claudeTranscript ? createClaudeSessionActivityReader({ locate: claudeTranscript }) : undefined)
   const liveSessionActivity = new Map()
   let sseClients = 0
   const unsubscribeActivity = service.subscribe((event) => {
@@ -339,7 +346,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     if (includeIndexMetadata && historyActivityAt) {
       await mapBounded(listedSessions, 8, async (session) => {
         try {
-          const updatedAt = sessionTimestamp(await historyActivityAt(session.sessionId))
+          const updatedAt = sessionTimestamp(await historyActivityAt(session.sessionId, session.cwd))
           if (updatedAt) historyUpdatedAtByID.set(session.sessionId, updatedAt)
         } catch {
           // Listing remains available when a provider's history page cannot be read.

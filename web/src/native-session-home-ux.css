@@ -143,8 +143,20 @@
   outline-offset: -2px;
 }
 
-.hr-native-project-pin[aria-pressed="true"] svg {
-  fill: color-mix(in srgb, currentColor 24%, transparent);
+/* Unpinned the pin stays quiet until the row is pointed at; pinned it is solid in the accent color. */
+.hr-native-project-pin[aria-pressed="false"] {
+  opacity: .55;
+}
+
+.hr-native-project-group:hover .hr-native-project-pin,
+.hr-native-project-pin:hover,
+.hr-native-project-pin:focus-visible {
+  opacity: 1;
+}
+
+.hr-native-project-pin[aria-pressed="true"] {
+  color: var(--td3-blue, var(--td3-blue-text, var(--td3-text)));
+  background: transparent;
 }
 
 .hr-native-project-group.secondary > .hr-native-project-heading {

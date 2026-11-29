@@ -118,12 +118,13 @@ const library = projectGroups([
 ], "Other sessions")
 const ranked = library.filter((group) => group.machine.id === "daemon-1")
   .sort((left, right) => compareProjectGroups(left, right, new Set()))
-assert.deepEqual(ranked.map((group) => group.name), ["Harness", "Notes", "Other sessions"])
-assert.deepEqual(stableKeys(ranked[0].sessions), ["pi-later", "opencode", "deepseek-old", "omp-undated"])
+// Recency alone orders unpinned Projects: a git checkout does not outrank a folder used later.
+assert.deepEqual(ranked.map((group) => group.name), ["Notes", "Harness", "Other sessions"])
+assert.deepEqual(stableKeys(ranked[1].sessions), ["pi-later", "opencode", "deepseek-old", "omp-undated"])
 assert.deepEqual(stableKeys(ranked[2].sessions), ["temporary", "gone", "linked", "helper"])
-assert.notEqual(library.find((group) => group.machine.id === "daemon-2").pinKey, ranked[0].pinKey)
+assert.notEqual(library.find((group) => group.machine.id === "daemon-2").pinKey, ranked[1].pinKey)
 const pin = new Set([ranked[1].pinKey])
-assert.deepEqual(ranked.sort((left, right) => compareProjectGroups(left, right, pin)).map((group) => group.name), ["Notes", "Harness", "Other sessions"])
+assert.deepEqual(ranked.sort((left, right) => compareProjectGroups(left, right, pin)).map((group) => group.name), ["Harness", "Notes", "Other sessions"])
 mainItems[0].record.session.time.updated = 900
 assert.deepEqual(stableKeys(projectGroups(mainItems, "Other sessions")[0].sessions), ["deepseek-old", "pi-later", "opencode", "omp-undated"])
 

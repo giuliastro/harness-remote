@@ -59,6 +59,12 @@ type RecordWithMachine = {
 const RECENT_GROUP_SIZE = 8
 const PROJECTS_PER_MACHINE = 12
 /**
+ * Older listing pages are fetched on their own, so the library is the whole history and not only the
+ * newest page: a Project's place and its Session count must not depend on a "load more" button that
+ * belongs to no Project. Bounded per machine for very large histories; past it the button remains.
+ */
+const AUTO_OLDER_PAGE_ROUNDS = 25
+/**
  * The agent filter holds an agent id (the shared harness select) or, from a Mahurley logo,
  * `backend:<name>`, which spans every machine running that backend.
  */
@@ -82,7 +88,6 @@ type ProjectGroup = {
   directory: string
   sessions: RecordWithMachine[]
   updatedAt: number
-  priority?: number
   pinKey?: string
   secondary?: boolean
   /** The machine's "Recent" group rather than a Project. */
@@ -469,14 +474,10 @@ export function projectGroups(records: RecordWithMachine[], secondaryLabel: stri
     const directory = secondary ? "" : project?.path || projectPathForSession(item.record)
     const key = `${item.machine.id}\u0000${secondary ? "secondary" : `project:${workspacePath(directory)}`}`
     const updatedAt = sessionActivityTime(item.record.session)
-    const priority = project?.configured ? 3
-      : project?.kind === "git" || item.record.session.projectDirectory?.kind === "git" ? 2
-      : item.record.session.projectDirectory?.kind === "directory" ? 1 : 0
     const existing = groups.get(key)
     if (existing) {
       existing.sessions.push(item)
       existing.updatedAt = Math.max(existing.updatedAt, updatedAt)
-      existing.priority = Math.max(existing.priority || 0, priority)
       continue
     }
     groups.set(key, {
@@ -487,7 +488,6 @@ export function projectGroups(records: RecordWithMachine[], secondaryLabel: stri
       directory,
       sessions: [item],
       updatedAt,
-      priority,
       secondary,
       pinKey: secondary || !directory ? undefined : projectPinKey(item.machineID, directory)
     })
@@ -496,10 +496,14 @@ export function projectGroups(records: RecordWithMachine[], secondaryLabel: stri
   return [...groups.values()].map((group) => ({ ...group, sessions: group.sessions.sort(sessionActivityCompare) }))
 }
 
+/**
+ * Library order: pinned Projects first, then every other Project by its most recent Session, with
+ * "Other sessions" last. Nothing else ranks a Project: a configured root or a git checkout that was
+ * used a month ago must not sit above one used today.
+ */
 export function compareProjectGroups(left: ProjectGroup, right: ProjectGroup, pins: ReadonlySet<string>): number {
   return Number(Boolean(left.secondary)) - Number(Boolean(right.secondary))
     || Number(pins.has(right.pinKey || "")) - Number(pins.has(left.pinKey || ""))
-    || (right.priority || 0) - (left.priority || 0)
     || right.updatedAt - left.updatedAt
     || left.name.localeCompare(right.name)
     || left.key.localeCompare(right.key)
@@ -1415,6 +1419,19 @@ export function NativeSessionHome({
     setLoadingOlderMachines(new Set(olderRequests.current))
   }
 
+  const autoOlderRounds = useRef(new Map<string, number>())
+  useEffect(() => { autoOlderRounds.current.clear() }, [endpointSignature])
+  const autoLoadingOlder = (machineID: string) =>
+    !hasSessionFilters && (autoOlderRounds.current.get(machineID) ?? 0) < AUTO_OLDER_PAGE_ROUNDS
+  useEffect(() => {
+    if (!loaded || loading || hasSessionFilters) return
+    for (const machineID of new Set(olderPageTargets.map(([, entry]) => entry.machine.id))) {
+      if (olderRequests.current.has(machineID) || olderSessionErrors[machineID] || !autoLoadingOlder(machineID)) continue
+      autoOlderRounds.current.set(machineID, (autoOlderRounds.current.get(machineID) ?? 0) + 1)
+      void loadOlderSessions(machineID)
+    }
+  })
+
   const createMachines = useMemo<CreateMachine[]>(() => sources.flatMap(({ machine, snapshot, state, error }) =>
     snapshot && state === "online" && !error
       ? [{ machine, snapshot, label: snapshot.machine.name || machine.name }]
@@ -1863,9 +1880,8 @@ export function NativeSessionHome({
               || group.secondary || (group.pinKey && pinnedProjects.has(group.pinKey))
               || group.sessions.some((item) => recordKey(item) === selectedKey))
             const hiddenProjects = projects.length - visibleProjects.length
-            const displayedGroups = recentGroup
-              ? [...visibleProjects.slice(0, 1), recentGroup, ...visibleProjects.slice(1)]
-              : visibleProjects
+            // Recent always heads the machine: it is the shortcut to what was used last.
+            const displayedGroups = recentGroup ? [recentGroup, ...visibleProjects] : visibleProjects
             return (
               <section className={`hr-native-machine-group ${state}${machineCollapsed ? " collapsed" : ""}`} key={machine.id} aria-label={t("sf.groupSessions", { name: label })}>
                 <button
@@ -1941,7 +1957,7 @@ export function NativeSessionHome({
                           const bucket = projectionForItem(item).bucket
                           return bucket === "active" || bucket === "attention"
                         })
-                        : !group.recent && index === 0
+                        : !compactSkin && (group.recent || (!recentGroup && index === 0))
                       const collapsed = collapsedProjects.has(disclosureKey)
                         || !(openedProjects.has(disclosureKey) || revealingResults || hasSelection || openByDefault)
                       const visibleRows = expanded ? group.sessions : group.sessions.slice(0, COLLAPSED_PROJECT_SESSION_COUNT)
@@ -1972,7 +1988,7 @@ export function NativeSessionHome({
                               aria-label={t("sf.pinProject", { name: group.name })}
                               title={t(pinned ? "sf.unpinProject" : "sf.pinProject", { name: group.name })}
                             >
-                              <PinIcon size={14} />
+                              <PinIcon size={15} pinned={pinned} />
                             </button>
                           ) : null}
                           {!collapsed ? (
@@ -2105,7 +2121,7 @@ export function NativeSessionHome({
                         <button type="button" className="tdw-button secondary" onClick={() => void loadOlderSessions(machine.id)} disabled={loading || loadingOlder}>{t("sf.retry")}</button>
                       </div>
                     ) : null}
-                    {loaded && hasOlderSessions ? (
+                    {loaded && hasOlderSessions && !autoLoadingOlder(machine.id) ? (
                       <div className="hr-native-home-pagination">
                         <button type="button" className="tdw-button secondary" onClick={() => void loadOlderSessions(machine.id)} disabled={loading || loadingOlder} aria-busy={loadingOlder}>
                           {loadingOlder ? <LoadingIcon size={14} /> : null}
