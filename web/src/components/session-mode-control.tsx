@@ -23,6 +23,13 @@ export type SessionModes = {
   /** The user opened the picker: open the Session if its modes are not known yet. */
   open: () => Promise<void>
   select: (modeId: string) => Promise<void>
+  /**
+   * The Session's mode is not known yet. It is being read, or the Session is still opening and the
+   * bridge answers once it is open. The control shows "Loading" and cannot be used meanwhile; a
+   * "Choose mode" that worked and was then overwritten by the real mode a few seconds later
+   * looked like a choice that did not stick.
+   */
+  resolving: boolean
 }
 
 /**
@@ -32,6 +39,8 @@ export type SessionModes = {
  * reset the control to "Choose mode" for about a second. Bounded, since it only smooths over gaps.
  */
 const lastKnownModes = new Map<string, SessionModeState>()
+const MODE_RESOLVE_INTERVAL_MS = 1_500
+const MODE_RESOLVE_POLLS = 20
 const LAST_KNOWN_MODES_LIMIT = 64
 
 function rememberModes(key: string, state: SessionModeState): void {
@@ -91,6 +100,28 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
 
   const refresh = useCallback(() => read(false), [read])
 
+  // Until the mode is known, ask again often: answering is a cheap in-memory read on the bridge, and
+  // the Session opening (for its models or its first prompt) is what makes it known. Bounded, so a
+  // harness that cannot say before the Session is opened ends on "Choose mode" instead.
+  const known = Boolean(state && (state.loaded || state.currentModeId))
+  const [pollingDone, setPollingDone] = useState(false)
+  useEffect(() => {
+    setPollingDone(false)
+    if (!key || known) return
+    let tries = 0
+    const timer = window.setInterval(() => {
+      tries += 1
+      if (tries > MODE_RESOLVE_POLLS) {
+        window.clearInterval(timer)
+        setPollingDone(true)
+        return
+      }
+      void read(false)
+    }, MODE_RESOLVE_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [key, known, read])
+  const resolving = Boolean(key) && !known && !pollingDone
+
   const open = useCallback(async () => {
     if (state?.loaded) return
     setBusy(true)
@@ -119,7 +150,7 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
   }, [])
 
   const current = state?.modes.find((mode) => mode.id === state.currentModeId)
-  return { state, busy, error, current, refresh, open, select }
+  return { state, busy, error, current, refresh, open, select, resolving }
 }
 
 /**
@@ -197,7 +228,8 @@ export function SessionModeMenu({ modes, disabled = false }: { modes: SessionMod
         aria-haspopup="dialog"
         aria-expanded={open}
         title={current?.description || t("mode.title")}
-        disabled={disabled}
+        disabled={disabled || modes.resolving}
+        aria-busy={modes.resolving || undefined}
         onClick={() => {
           const next = !open
           setOpen(next)
@@ -206,7 +238,7 @@ export function SessionModeMenu({ modes, disabled = false }: { modes: SessionMod
       >
         <ShieldIcon size={13} className="tdw-bar-field-icon" />
         <span className="tdw-mode-control-label">{t("mode.label")}</span>
-        <span className="tdw-mode-value">{current?.name ?? t("mode.unknown")}</span>
+        <span className="tdw-mode-value">{current?.name ?? t(modes.resolving ? "mode.resolving" : "mode.unknown")}</span>
         <ChevronDownIcon size={12} />
       </button>
       {open ? (

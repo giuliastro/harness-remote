@@ -242,7 +242,13 @@ test("a transcript mode the harness does not offer, or an unreadable transcript,
 test("a Session not opened yet reports the mode it will open in, from the remembered catalog", async () => withStateDirectory(async (directory) => {
   const first = new AcpService(new ModeAcp(), { snapshotDirectory: directory })
   assert.deepEqual(await first.modes("s1"), { loaded: false, modes: [] }, "nothing is known before the harness was ever opened")
+  // A reopened Session can report a mode its harness process kept (Claude Code keeps Bypass): that
+  // is not the harness default, so opening one teaches nothing to predict from.
   await first.modes("s1", { load: true })
+  const learnedNothing = new AcpService(new ModeAcp(), { snapshotDirectory: directory })
+  assert.deepEqual(await learnedNothing.modes("s1"), { loaded: false, modes: [] }, "a reopened Session teaches no default")
+  // A Session the harness has just created shows its default.
+  await new AcpService(new NewSessionModeAcp(), { snapshotDirectory: directory }).createSession({ directory: "/repo" })
 
   // After a restart, nothing is open, and reading still opens nothing.
   const acp = new ModeAcp()

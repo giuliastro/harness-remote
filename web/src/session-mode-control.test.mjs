@@ -70,6 +70,14 @@ assert.equal(renderToStaticMarkup(createElement(SessionModeMenu, { modes: modes(
 const unknown = renderToStaticMarkup(createElement(SessionModeMenu, { modes: modes({ loaded: false, modes: [] }) }))
 assert.match(unknown, /class="tdw-mode-trigger"/)
 
+// While the mode is still being read the control says so and cannot be used: a working "Choose mode"
+// that the real mode then replaced seconds later read as a choice that did not stick.
+const resolving = renderToStaticMarkup(createElement(SessionModeMenu, { modes: modes(null, { resolving: true }) }))
+assert.match(resolving, /class="tdw-mode-trigger"[^>]*disabled=""/)
+assert.match(resolving, /aria-busy="true"/)
+assert.doesNotMatch(resolving, /Choose mode/)
+assert.doesNotMatch(unknown, /disabled=""/, "once the read gave up, the picker opens the Session")
+
 // A read that answers "not loaded" means the bridge does not know right now (a large transcript was
 // evicted, the Session is reopening), not that the mode changed. Showing it reset the control to
 // "Choose mode" for about a second while the user was typing.

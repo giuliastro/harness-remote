@@ -1758,10 +1758,15 @@ export class AcpService {
     return currentModeId ? { currentModeId, modes: catalog.modes } : undefined
   }
 
-  /** Remember the harness's modes and its default, seen on a Session it has just opened or created. */
-  async #rememberModeCatalog(state) {
-    if (!state?.modes?.length || typeof state.currentModeId !== "string") return
-    const catalog = { modes: state.modes, defaultModeId: state.currentModeId }
+  /**
+   * Remember the harness's modes. Its default is learned only from a Session it has just created: a
+   * reopened one can report the mode its harness process already had it in (Claude Code keeps a
+   * Session it still holds in Bypass), which is not what a Session opens in.
+   */
+  async #rememberModeCatalog(state, { created = false } = {}) {
+    if (!state?.modes?.length) return
+    const defaultModeId = created && typeof state.currentModeId === "string" ? state.currentModeId : this.#modeCatalog?.defaultModeId
+    const catalog = { modes: state.modes, ...(defaultModeId ? { defaultModeId } : {}), createdDefault: true }
     if (JSON.stringify(catalog) === JSON.stringify(this.#modeCatalog)) return
     this.#modeCatalog = catalog
     await this.#persistModeIndex()
@@ -1857,7 +1862,7 @@ export class AcpService {
   async #applyPreferredMode(sessionID) {
     await this.#restoreModeIndex()
     const created = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
-    await this.#rememberModeCatalog(created)
+    await this.#rememberModeCatalog(created, { created: true })
     const preferred = this.#preferredMode
     if (!preferred) return
     const state = created
@@ -2785,8 +2790,10 @@ export class AcpService {
         if (state?.version !== 1) return
         if (typeof state.preferred === "string" && state.preferred && this.#preferredMode === undefined) this.#preferredMode = state.preferred
         const catalog = state.catalog
-        if (this.#modeCatalog === undefined && Array.isArray(catalog?.modes) && catalog.modes.length && typeof catalog.defaultModeId === "string") {
-          this.#modeCatalog = { modes: catalog.modes.filter((mode) => typeof mode?.id === "string" && mode.id), defaultModeId: catalog.defaultModeId }
+        if (this.#modeCatalog === undefined && Array.isArray(catalog?.modes) && catalog.modes.length) {
+          // A default recorded before `createdDefault` may come from a reopened Session: not trusted.
+          const defaultModeId = catalog.createdDefault === true && typeof catalog.defaultModeId === "string" ? catalog.defaultModeId : undefined
+          this.#modeCatalog = { modes: catalog.modes.filter((mode) => typeof mode?.id === "string" && mode.id), ...(defaultModeId ? { defaultModeId } : {}), createdDefault: true }
         }
         if (state.sessions && typeof state.sessions === "object" && !Array.isArray(state.sessions)) {
           for (const [sessionID, modeID] of Object.entries(state.sessions)) {
