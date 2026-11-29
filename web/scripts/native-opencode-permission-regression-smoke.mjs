@@ -358,7 +358,7 @@ async function seed(page) {
 
 async function openSession(page) {
   await page.locator('.hr-native-workspace[aria-label="Sessions"], .hr-native-home[aria-label="Sessions"]').first().waitFor({ state: "visible" })
-  await page.getByRole("button", { name: new RegExp(`Open ${SESSION_TITLE}`) }).click()
+  await page.getByRole("button", { name: new RegExp(`Open ${SESSION_TITLE}`) }).first().click()
   await page.locator(".tdw-work-thread-conversation").waitFor({ state: "visible" })
   await page.getByRole("textbox", { name: "Message OpenCode" }).waitFor({ state: "visible" })
   const deadline = Date.now() + 5_000
@@ -405,7 +405,7 @@ async function assertAttentionSurvivesOpen(page) {
   const attentionTab = page.getByRole("button", { name: /Attention\s+1/ }).first()
   await attentionTab.waitFor({ state: "visible", timeout: 3_000 })
   await attentionTab.click()
-  const row = page.getByRole("button", { name: new RegExp(`Open ${SESSION_TITLE}`) })
+  const row = page.getByRole("button", { name: new RegExp(`Open ${SESSION_TITLE}`) }).first()
   await row.waitFor({ state: "visible", timeout: 3_000 })
   await row.click()
   await page.waitForTimeout(250)
@@ -453,7 +453,7 @@ async function runScenario(browser, viewport, label) {
   if (await back.isVisible().catch(() => false)) await back.click()
   const allTab = page.getByRole("button", { name: /All\s+\d+/ }).first()
   if (await allTab.count()) await allTab.click()
-  const row = page.getByRole("button", { name: new RegExp(`Open ${SESSION_TITLE}`) })
+  const row = page.getByRole("button", { name: new RegExp(`Open ${SESSION_TITLE}`) }).first()
   if (await row.isVisible().catch(() => false)) await row.click()
 
   await send(page, ALLOW_PROMPT)

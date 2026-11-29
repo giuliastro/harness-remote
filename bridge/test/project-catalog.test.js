@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { discoverProjects } from "../src/project-catalog.js"
+import { classifyProjectDirectory, discoverProjects } from "../src/project-catalog.js"
 
 /**
  * The catalog reports canonical paths, because a project id has to stay the same however the root
@@ -75,5 +75,60 @@ test("symlinked children cannot escape the configured root boundary", async () =
   } finally {
     await rm(root, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })
+  }
+})
+
+test("classifies ordinary, linked worktree, submodule, missing, and known temporary paths from fake metadata", async () => {
+  const root = await tempRoot("harness-classify-")
+  try {
+    const primary = path.join(root, "repo")
+    const worktree = path.join(root, "repo-worktree")
+    const linkedGitDir = path.join(primary, ".git", "worktrees", "linked")
+    const submodule = path.join(root, "submodule")
+    const temp = path.join(root, "worktrees", "abcdef012345")
+    await mkdir(path.join(primary, ".git"), { recursive: true })
+    await mkdir(linkedGitDir, { recursive: true })
+    await mkdir(worktree, { recursive: true })
+    await writeFile(path.join(worktree, ".git"), `gitdir: ${path.relative(worktree, linkedGitDir)}\n`)
+    await writeFile(path.join(linkedGitDir, "commondir"), "../..\n")
+    await mkdir(path.join(root, "modules", "child"), { recursive: true })
+    await mkdir(submodule, { recursive: true })
+    await writeFile(path.join(submodule, ".git"), `gitdir: ${path.relative(submodule, path.join(root, "modules", "child"))}\n`)
+    await mkdir(temp, { recursive: true })
+
+    assert.deepEqual(await classifyProjectDirectory(primary), { kind: "git", root: primary })
+    assert.deepEqual(await classifyProjectDirectory(worktree), { kind: "worktree", root: primary })
+    const nested = path.join(worktree, "src", "nested")
+    await mkdir(nested, { recursive: true })
+    assert.deepEqual(await classifyProjectDirectory(nested), { kind: "worktree", root: primary })
+    assert.deepEqual(await classifyProjectDirectory(submodule), { kind: "git", root: submodule })
+    assert.deepEqual(await classifyProjectDirectory(temp), { kind: "temporary" })
+    assert.deepEqual(await classifyProjectDirectory(path.join(root, "deleted")), { kind: "missing" })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("catalog omits auto-discovered linked worktrees and known temporary folders but keeps configured roots", async () => {
+  const root = await tempRoot("harness-catalog-filter-")
+  try {
+    const primary = path.join(root, "repo")
+    const linked = path.join(root, "repo-worktree")
+    const linkedGitDir = path.join(primary, ".git", "worktrees", "linked")
+    const temporary = path.join(root, "worktrees", "abcdef012345")
+    await mkdir(path.join(primary, ".git"), { recursive: true })
+    await mkdir(linkedGitDir, { recursive: true })
+    await mkdir(linked, { recursive: true })
+    await writeFile(path.join(linked, ".git"), `gitdir: ${path.relative(linked, linkedGitDir)}\n`)
+    await writeFile(path.join(linkedGitDir, "commondir"), "../..\n")
+    await mkdir(temporary, { recursive: true })
+    const projects = await discoverProjects({ machineID: "machine-1", roots: [root] })
+    const withConfiguredTemporary = await discoverProjects({ machineID: "machine-1", roots: [root, temporary] })
+    assert.equal(projects.some((project) => project.path === linked), false)
+    assert.equal(projects.some((project) => project.path === temporary), false)
+    assert.ok(projects.some((project) => project.path === root && project.configured))
+    assert.ok(withConfiguredTemporary.some((project) => project.path === temporary && project.configured))
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

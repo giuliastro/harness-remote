@@ -243,7 +243,8 @@ function stopServer(server) {
 
 async function openAndAssert(page, title, marker, absentMarker) {
   await page.locator('.hr-native-workspace[aria-label="Sessions"]').waitFor({ state: "visible", timeout: 12_000 })
-  await page.getByRole("button", { name: new RegExp(title) }).click()
+  // Recent lists the Session again above its Project; either row opens it.
+  await page.getByRole("button", { name: new RegExp(title) }).first().click()
   await page.getByRole("heading", { name: title }).waitFor({ state: "visible", timeout: 12_000 })
   await page.locator(".tdw-work-thread-conversation").waitFor({ state: "visible", timeout: 12_000 })
   await page.getByText(marker, { exact: true }).waitFor({ state: "visible", timeout: 12_000 })
@@ -265,7 +266,7 @@ async function openAndAssert(page, title, marker, absentMarker) {
 
 async function openAndAssertHistoryFailure(page) {
   await page.locator('.hr-native-workspace[aria-label="Sessions"]').waitFor({ state: "visible", timeout: 12_000 })
-  await page.getByRole("button", { name: new RegExp(TITLE_BROKEN) }).click()
+  await page.getByRole("button", { name: new RegExp(TITLE_BROKEN) }).first().click()
   await page.getByRole("heading", { name: TITLE_BROKEN }).waitFor({ state: "visible", timeout: 12_000 })
   const failure = page.locator(".uw-transcript-error")
   await failure.waitFor({ state: "visible", timeout: 12_000 })

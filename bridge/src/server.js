@@ -6,8 +6,8 @@ import { AcpPromptEchoFilter } from "./acp-prompt-echo-filter.js"
 import { AcpService } from "./acp-service.js"
 import { harnessProfile } from "./harness-profiles.js"
 import { createClaudeSessionIdleGuard, createLiveStatusProbe, overlayLiveStatus, probeLiveStatuses } from "./live-session-status.js"
-import { insideRoot } from "./project-catalog.js"
-import { createClaudeSessionModeReader } from "./claude-session-activity.js"
+import { classifyProjectDirectory, insideRoot, mapBounded } from "./project-catalog.js"
+import { createClaudeSessionActivityReader, createClaudeSessionModeReader, createClaudeTranscriptLocator } from "./claude-session-activity.js"
 import { allowedOrigin, applyCorsHeaders, matchesCredentials, guardRequestHandler, writeJSON } from "./http-policy.js"
 
 const ATTACHMENT_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
@@ -150,15 +150,24 @@ function sameListedDirectory(left, right) {
   return normalize(left) === normalize(right)
 }
 
-function listedSessionView(session, status, liveUpdatedAt = 0, historyUpdatedAt = 0) {
-  const listedUpdated = Date.parse(session.updatedAt ?? "")
-  const listedTimestamp = Number.isFinite(listedUpdated) ? listedUpdated : 0
-  const timestamp = Math.max(listedTimestamp, liveUpdatedAt, Number(historyUpdatedAt) || 0)
+function sessionTimestamp(value) {
+  const parsed = typeof value === "number" || (typeof value === "string" && /^\d+$/.test(value))
+    ? Number(value)
+    : Date.parse(value ?? "")
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 8.64e15) return 0
+  return parsed >= 1_000_000_000 && parsed < 10_000_000_000 ? parsed * 1_000 : parsed
+}
+
+function listedSessionView(session, status, activityAt) {
   return {
     id: session.sessionId,
     title: session.title || `Session ${String(session.sessionId).slice(0, 8)}`,
     directory: session.cwd,
-    time: { created: timestamp, updated: timestamp },
+    ...(typeof session.parentSessionId === "string" ? { parentID: session.parentSessionId } : {}),
+    time: {
+      created: sessionTimestamp(session.createdAt ?? session.time?.created),
+      updated: activityAt
+    },
     summary: { additions: 0, deletions: 0, files: 0 },
     model: undefined,
     status
@@ -227,12 +236,14 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
   const canUnloadIdleSession = lifecycle?.idleUnloadGuard === "claude-session-registry"
     ? createClaudeSessionIdleGuard()
     : undefined
+  // Claude Code's transcripts answer what its ACP listing gets wrong: when a Session was last used.
+  const claudeTranscript = backend === "claude" ? createClaudeTranscriptLocator() : undefined
   const service = new AcpService(serviceAcp, {
     ...serviceOptions,
     // Claude Code's transcript records the permission mode of each turn; its ACP adapter reopens
     // every Session in the default mode, so the transcript says which mode to put back.
     nativeModeReader: serviceOptions?.nativeModeReader
-      ?? (backend === "claude" ? createClaudeSessionModeReader() : undefined),
+      ?? (claudeTranscript ? createClaudeSessionModeReader({ locate: claudeTranscript }) : undefined),
     idleUnloadMs,
     maxLoadedSessions,
     canUnloadIdleSession,
@@ -255,9 +266,11 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     midTurnPrompt: profile.capabilities?.midTurnPrompt
   })
   const hiddenSessionIDs = serviceOptions?.hiddenSessionIDs
-  const historyUpdatedAt = backend === "deepseek" && typeof serviceOptions?.historyLoader?.updatedAt === "function"
-    ? serviceOptions.historyLoader.updatedAt
-    : undefined
+  // When each Session last had a turn. Claude Code's listing reports the transcript's modification
+  // time, which Claude Desktop bumps by just opening a Session, so its transcripts are read instead.
+  const historyActivityAt = serviceOptions?.historyLoader?.activityAt
+    ?? serviceOptions?.activityAt
+    ?? (claudeTranscript ? createClaudeSessionActivityReader({ locate: claudeTranscript }) : undefined)
   const liveSessionActivity = new Map()
   let sseClients = 0
   const unsubscribeActivity = service.subscribe((event) => {
@@ -266,7 +279,9 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
       liveSessionActivity.delete(event.sessionId)
       return
     }
-    if (["session.created", "session.updated", "message.updated", "todo.updated"].includes(event.type)) {
+    // `session.updated` and `message.updated` also fire while replaying/reconciling old state.
+    // They do not prove that the native conversation had new user activity.
+    if (event.type === "session.created") {
       liveSessionActivity.set(event.sessionId, Date.now())
     }
   })
@@ -315,7 +330,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
   // Live activity is tracked separately so an active Session still sorts to the top without reading
   // its transcript. Invalid or missing harness timestamps stay at zero instead of pretending to be
   // freshly updated on every poll.
-  const listVisibleSessionMetadata = async (directory, cursor) => {
+  const listVisibleSessionMetadata = async (directory, cursor, includeIndexMetadata = false) => {
     const [page, deletedSessionIDs, titleOverrides] = await Promise.all([
       typeof acp.listSessionPage === "function"
         ? acp.listSessionPage(cursor)
@@ -332,11 +347,15 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
       .filter((session) => !deletedSessionIDs.has(session.sessionId))
     const owned = service.ownedSessionIndex(directory)
     const historyUpdatedAtByID = new Map()
-    if (historyUpdatedAt) {
-      await Promise.all(listedSessions.map(async (session) => {
-        const updatedAt = await historyUpdatedAt(session.sessionId).catch(() => undefined)
-        if (Number.isFinite(updatedAt)) historyUpdatedAtByID.set(session.sessionId, updatedAt)
-      }))
+    if (includeIndexMetadata && historyActivityAt) {
+      await mapBounded(listedSessions, 8, async (session) => {
+        try {
+          const updatedAt = sessionTimestamp(await historyActivityAt(session.sessionId, session.cwd))
+          if (updatedAt) historyUpdatedAtByID.set(session.sessionId, updatedAt)
+        } catch {
+          // Listing remains available when a provider's history page cannot be read.
+        }
+      })
     }
     const evidence = await externalEvidence([
       ...listedSessions.map((session) => session.sessionId),
@@ -346,13 +365,13 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
       listedSessions
         .map((session) => {
           const liveUpdatedAt = liveSessionActivity.get(session.sessionId) ?? 0
-          const listedUpdated = Date.parse(session.updatedAt ?? "")
-          const listedTimestamp = Number.isFinite(listedUpdated) ? listedUpdated : 0
+          const nativeUpdatedAt = historyUpdatedAtByID.get(session.sessionId)
+            ?? sessionTimestamp(session.updatedAt ?? session.time?.updated)
+          const activityAt = Math.max(liveUpdatedAt, service.lastPromptAt(session.sessionId), nativeUpdatedAt)
           const view = listedSessionView(
             session,
-            publicSessionStatus(session.sessionId, Math.max(liveUpdatedAt, listedTimestamp, historyUpdatedAtByID.get(session.sessionId) ?? 0), evidence.get(session.sessionId)),
-            liveUpdatedAt,
-            historyUpdatedAtByID.get(session.sessionId) ?? 0
+            publicSessionStatus(session.sessionId, activityAt, evidence.get(session.sessionId)),
+            activityAt
           )
           return [view.id, titleOverrides.has(view.id) ? { ...view, title: titleOverrides.get(view.id) } : view]
         })
@@ -374,8 +393,16 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
         })
       }
     }
+    const sessions = [...visible.values()]
+    if (!includeIndexMetadata) return { sessions }
+    // Directory classification is additive metadata on this experimental route. Deduplicate by
+    // native cwd and cap filesystem concurrency so a large native index cannot fan out stat calls.
+    const directories = [...new Set(sessions.map((session) => session.directory).filter((value) => typeof value === "string" && value))]
+    const results = await mapBounded(directories, 8, async (value) => [value, await classifyProjectDirectory(value)])
+    const classifications = new Map()
+    for (const [value, classification] of results) classifications.set(value, classification)
     return {
-      sessions: [...visible.values()],
+      sessions: sessions.map((session) => ({ ...session, projectDirectory: classifications.get(session.directory) ?? { kind: "unknown" } })),
       ...(page.nextCursor ? { nextCursor: page.nextCursor } : {})
     }
   }
@@ -460,7 +487,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
         return
       }
       if (request.method === "GET" && url.pathname === "/experimental/session") {
-        const page = await listVisibleSessionMetadata(directory, url.searchParams.get("cursor") || undefined)
+        const page = await listVisibleSessionMetadata(directory, url.searchParams.get("cursor") || undefined, true)
         if (page.nextCursor) response.setHeader("x-next-cursor", page.nextCursor)
         writeJSON(response, 200, page.sessions)
         return

@@ -164,6 +164,7 @@ export function projectFederatedSession(
     identity.agentID,
     project.label,
     identity.projectPath,
+    identity.session.directory,
     identity.session.project?.worktree,
     identity.session.model?.providerID,
     identity.session.model?.id,

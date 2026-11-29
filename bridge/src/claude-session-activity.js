@@ -3,7 +3,7 @@ import path from "node:path"
 import { scanLinesBackward } from "./backward-line-scan.js"
 import { claudeJournalPath, defaultClaudeProjectsRoot, isSafeSessionFileName } from "./live-session-status.js"
 
-// The newest turn is near the end; a long tool result can push it back, but not this far.
+// The newest message is near the end; a long tool result can push it back, but not this far.
 const ACTIVITY_SCAN_BYTES = 4 * 1024 * 1024
 const INDEX_RESCAN_MS = 30_000
 
@@ -52,6 +52,52 @@ export function createClaudeTranscriptLocator({ projectsRoot = defaultClaudeProj
   }
 
   return async (sessionID, cwd) => isSafeSessionFileName(sessionID) ? locate(sessionID, cwd) : undefined
+}
+
+/**
+ * When a Claude Code Session last had a turn: the timestamp of its newest user or assistant record.
+ *
+ * Claude Code's own session listing reports the transcript file's modification time. Claude Desktop
+ * appends bookkeeping records (`last-prompt`, `cost-state`, `tools-used`, titles) whenever it opens,
+ * closes or archives a Session, so months-old conversations read as used an hour ago. Only a message
+ * is activity. Results are cached per file size and modification time, so a listing poll re-reads
+ * only the transcripts that changed.
+ */
+export function createClaudeSessionActivityReader({ projectsRoot, now, locate = createClaudeTranscriptLocator({ projectsRoot, now }) } = {}) {
+  const cache = new Map()
+
+  async function lastMessageAt(file, size) {
+    const handle = await open(file, "r")
+    try {
+      for await (const { line } of scanLinesBackward(handle, { from: size, minOffset: size - ACTIVITY_SCAN_BYTES })) {
+        // Cheap prefilter: bookkeeping lines carry no message timestamp worth parsing.
+        if (!line.includes('"timestamp"')) continue
+        let record
+        try {
+          record = JSON.parse(line.toString("utf8"))
+        } catch {
+          continue
+        }
+        if (record?.type !== "user" && record?.type !== "assistant") continue
+        const timestamp = Date.parse(record.timestamp ?? "")
+        if (Number.isFinite(timestamp) && timestamp > 0) return timestamp
+      }
+    } finally {
+      await handle.close()
+    }
+    return undefined
+  }
+
+  return async function claudeSessionActivityAt(sessionID, cwd) {
+    const file = await locate(sessionID, cwd)
+    if (!file) return undefined
+    const { size, mtimeMs } = await stat(file)
+    const cached = cache.get(file)
+    if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached.at
+    const at = await lastMessageAt(file, size)
+    cache.set(file, { size, mtimeMs, at })
+    return at
+  }
 }
 
 /**

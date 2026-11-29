@@ -383,7 +383,7 @@ async function waitFor(predicate, label, timeoutMs = 15_000) {
 
 async function openSession(page, title, marker) {
   await page.locator('.hr-native-workspace[aria-label="Sessions"]').waitFor({ state: "visible", timeout: 15_000 })
-  const target = page.getByRole("button", { name: new RegExp(title) })
+  const target = page.getByRole("button", { name: new RegExp(title) }).first()
   try {
     await target.click()
   } catch (error) {

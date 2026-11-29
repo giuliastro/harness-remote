@@ -56,14 +56,14 @@ test("DSH journal history keeps visible turns and joins tool results into Activi
         seq: 5,
         time: 50,
         data: { message: { id: "assistant-2", role: "assistant", source: { provider: "deepseek-official", model: "deepseek-flash" }, content: [{ type: "text", text: "done" }] } }
-      })
+      }),
+      frame({ type: "session/title", time: 99, data: { title: "Renamed" } })
     ])
     fs.writeFileSync(path.join(directory, "session.v4.jsonl.zstd"), journal)
 
     const loader = createDeepseekHistoryLoader(root)
-    const journalPath = path.join(directory, "session.v4.jsonl.zstd")
-    assert.equal(await loader.updatedAt(sessionID), fs.statSync(journalPath).mtimeMs, "recent ordering uses the journal mtime, not the session creation time")
-    assert.equal(await loader.updatedAt("missing-session"), undefined)
+    assert.equal(await loader.activityAt(sessionID), 50, "renaming the journal does not change conversation activity")
+    assert.equal(await loader.activityAt("missing-session"), undefined)
     const messages = await loader(sessionID)
     assert.deepEqual(messages.map((message) => [message.info.id, message.info.role]), [
       ["user-1", "user"],

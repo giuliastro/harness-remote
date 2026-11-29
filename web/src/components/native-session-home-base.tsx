@@ -29,12 +29,16 @@ import { useLanguage, useTranslator } from "../useTranslator"
 import type { Translator } from "../i18n"
 import { isListeningStatus, listeningBackgroundCount, quietMinutes } from "../session-status-detail"
 import type { WorkspaceMachine } from "../workspaceMachines"
-import { AgentIcon, AlertIcon, ChatIcon, ChevronDownIcon, FolderIcon, LoadingIcon, PlusIcon, SearchIcon, ServerIcon } from "../Icons"
+import { AgentIcon, AlertIcon, ChatIcon, ChevronDownIcon, FolderIcon, LoadingIcon, PinIcon, PlusIcon, SearchIcon, ServerIcon } from "../Icons"
 import "../native-session-home.css"
 import "../native-session-home-ux.css"
 import { harnessIconUrl } from "../harness-icons"
 import { discoveryPassLands } from "../machine-live-refresh"
 import { activeSkin, APP_PREFERENCES_CHANGED_EVENT, loadHideRules, loadRecentsEnabled, titleMatchesHideRules } from "../appPreferences"
+import {
+  isGeneratedWorkspace, loadProjectPins, projectPinKey, saveProjectPins, secondarySessionReason,
+  sessionActivityTime, workspacePath, type SecondarySessionReason
+} from "../session-library"
 
 type Source = {
   machine: WorkspaceMachine
@@ -53,6 +57,13 @@ type RecordWithMachine = {
 
 /** Sessions shown in each machine's "Recent" group: the ones used last, across every Project. */
 const RECENT_GROUP_SIZE = 8
+const PROJECTS_PER_MACHINE = 12
+/**
+ * Older listing pages are fetched on their own, so the library is the whole history and not only the
+ * newest page: a Project's place and its Session count must not depend on a "load more" button that
+ * belongs to no Project. Bounded per machine for very large histories; past it the button remains.
+ */
+const AUTO_OLDER_PAGE_ROUNDS = 25
 /**
  * The agent filter holds an agent id (the shared harness select) or, from a Mahurley logo,
  * `backend:<name>`, which spans every machine running that backend.
@@ -77,6 +88,8 @@ type ProjectGroup = {
   directory: string
   sessions: RecordWithMachine[]
   updatedAt: number
+  pinKey?: string
+  secondary?: boolean
   /** The machine's "Recent" group rather than a Project. */
   recent?: boolean
 }
@@ -261,11 +274,8 @@ export function firstMatchingOlderPage<T>(pages: Array<{ records: T[] }>, matche
 }
 
 function sessionActivityCompare(left: RecordWithMachine, right: RecordWithMachine): number {
-  const updated = (right.record.session.time?.updated || right.record.session.time?.created || 0)
-    - (left.record.session.time?.updated || left.record.session.time?.created || 0)
+  const updated = sessionActivityTime(right.record.session) - sessionActivityTime(left.record.session)
   if (updated) return updated
-  const created = (right.record.session.time?.created || 0) - (left.record.session.time?.created || 0)
-  if (created) return created
   const machine = left.machine.id.localeCompare(right.machine.id)
   if (machine) return machine
   return left.record.key.localeCompare(right.record.key)
@@ -351,8 +361,22 @@ function relativeTime(timestamp: number): string {
 function fallbackProjectName(record: NativeSessionRecord): string {
   const explicit = record.session.project?.name?.trim()
   if (explicit) return explicit
-  const parts = record.session.directory.split(/[\\/]/).filter(Boolean)
+  const parts = (record.session.directory || "").split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] || record.session.directory || "Ungrouped"
+}
+
+function projectPathForSession(record: NativeSessionRecord): string {
+  const { session } = record
+  if (session.projectDirectory?.root) return session.projectDirectory.root
+  const worktree = session.project?.worktree
+  // Some providers use "/" to mean their global project.
+  if (worktree && workspacePath(worktree) !== "/" && pathContains(worktree, session.directory)) return worktree
+  return session.directory || ""
+}
+
+function reasonForItem(item: RecordWithMachine): SecondarySessionReason | undefined {
+  return secondarySessionReason(item.record.session, Boolean(item.project?.configured
+    && workspacePath(item.project.path) === workspacePath(item.record.session.directory || "")))
 }
 
 function normalizedPath(value: string): { value: string; caseInsensitive: boolean } {
@@ -377,10 +401,13 @@ function pathContains(projectPath: string, sessionDirectory: string): boolean {
 }
 
 function catalogProject(record: NativeSessionRecord, projects: MachineProject[], machineID: string): MachineProject | undefined {
-  const directory = record.session.directory || ""
+  const directory = projectPathForSession(record)
   if (!directory) return undefined
   return projects
-    .filter((project) => project.machineId === machineID && pathContains(project.path, directory))
+    .filter((project) => project.machineId === machineID
+      && (project.configured || !isGeneratedWorkspace(project.path))
+      && (workspacePath(project.path) === workspacePath(directory)
+        || (!record.session.projectDirectory?.root && project.kind === "git" && pathContains(project.path, directory))))
     .sort((left, right) => normalizedPath(right.path).value.length - normalizedPath(left.path).value.length)[0]
 }
 
@@ -390,7 +417,7 @@ function hasHiddenSegment(value: string): boolean {
 }
 
 /**
- * Compact skin's New Session Project list: the catalog plus the folders the user actually has
+ * New Session Project list: the catalog plus the folders the user actually has
  * Sessions in (only inside a configured root, so the daemon accepts them), hidden folders left out,
  * ordered by last use with the chosen agent, then last use overall, then name.
  */
@@ -401,8 +428,8 @@ function projectsByRecentUse(catalog: MachineProject[], records: RecordWithMachi
   const lastUse = new Map<string, number>()
   const lastUseWithAgent = new Map<string, number>()
   for (const item of records) {
-    const directory = item.record.session.directory || item.project?.path || ""
-    if (!directory || hasHiddenSegment(directory)) continue
+    const directory = item.project?.path || projectPathForSession(item.record)
+    if (!directory || hasHiddenSegment(directory) || reasonForItem(item)) continue
     const member = members
       .filter((project) => pathContains(project.path, directory))
       .sort((left, right) => right.path.length - left.path.length)[0]
@@ -427,28 +454,26 @@ function projectsByRecentUse(catalog: MachineProject[], records: RecordWithMachi
         }
       }
     }
-    const at = item.record.session.time?.updated || item.record.session.time?.created || 0
+    const at = sessionActivityTime(item.record.session)
     lastUse.set(key, Math.max(lastUse.get(key) || 0, at))
     if (item.record.agentId === agentID) lastUseWithAgent.set(key, Math.max(lastUseWithAgent.get(key) || 0, at))
   }
   return [...catalog, ...extra.values()]
-    .filter((project) => !project.name.startsWith(".") && !hasHiddenSegment(project.path))
+    .filter((project) => project.configured || (!project.name.startsWith(".") && !isGeneratedWorkspace(project.path)))
     .sort((left, right) =>
       (lastUseWithAgent.get(right.id) || 0) - (lastUseWithAgent.get(left.id) || 0)
       || (lastUse.get(right.id) || 0) - (lastUse.get(left.id) || 0)
       || left.name.localeCompare(right.name))
 }
 
-function projectGroups(records: RecordWithMachine[]): ProjectGroup[] {
+export function projectGroups(records: RecordWithMachine[], secondaryLabel: string): ProjectGroup[] {
   const groups = new Map<string, ProjectGroup>()
   for (const item of records) {
-    const nativeDirectory = item.record.session.directory || ""
     const project = item.project
-    const directory = project?.path || nativeDirectory
-    const key = project
-      ? `${item.machine.id}\u0000project:${project.id}`
-      : `${item.machine.id}\u0000directory:${nativeDirectory}`
-    const updatedAt = item.record.session.time?.updated || item.record.session.time?.created || 0
+    const secondary = Boolean(reasonForItem(item))
+    const directory = secondary ? "" : project?.path || projectPathForSession(item.record)
+    const key = `${item.machine.id}\u0000${secondary ? "secondary" : `project:${workspacePath(directory)}`}`
+    const updatedAt = sessionActivityTime(item.record.session)
     const existing = groups.get(key)
     if (existing) {
       existing.sessions.push(item)
@@ -458,43 +483,30 @@ function projectGroups(records: RecordWithMachine[]): ProjectGroup[] {
     groups.set(key, {
       key,
       machine: item.machine,
-      name: project?.name || fallbackProjectName(item.record),
+      name: secondary ? secondaryLabel : project?.name || item.record.session.project?.name?.trim()
+        || directory.split(/[\\/]+/).filter(Boolean).pop() || fallbackProjectName(item.record),
       directory,
       sessions: [item],
-      updatedAt
+      updatedAt,
+      secondary,
+      pinKey: secondary || !directory ? undefined : projectPinKey(item.machineID, directory)
     })
   }
 
-  // Records are already reconciled into a stable visual order. Preserve that order inside each
-  // Project and preserve first appearance as Project order; native timestamps remain metadata only.
-  return [...groups.values()]
+  return [...groups.values()].map((group) => ({ ...group, sessions: group.sessions.sort(sessionActivityCompare) }))
 }
 
-export function sessionTreeRows(sessions: RecordWithMachine[]): Array<{ item: RecordWithMachine; depth: number }> {
-  const byID = new Map(sessions.map((item) => [item.record.session.id, item]))
-  const children = new Map<string, RecordWithMachine[]>()
-  const roots: RecordWithMachine[] = []
-  for (const item of sessions) {
-    const parentID = item.record.session.parentID
-    if (!parentID || parentID === item.record.session.id || !byID.has(parentID)) {
-      roots.push(item)
-      continue
-    }
-    children.set(parentID, [...(children.get(parentID) || []), item])
-  }
-
-  const rows: Array<{ item: RecordWithMachine; depth: number }> = []
-  const visited = new Set<string>()
-  const visit = (item: RecordWithMachine, depth: number) => {
-    if (visited.has(item.record.session.id)) return
-    visited.add(item.record.session.id)
-    rows.push({ item, depth })
-    for (const child of children.get(item.record.session.id) || []) visit(child, depth + 1)
-  }
-  for (const root of roots) visit(root, 0)
-  // Corrupt or cyclic parent metadata must not hide a native Session.
-  for (const item of sessions) visit(item, 0)
-  return rows
+/**
+ * Library order: pinned Projects first, then every other Project by its most recent Session, with
+ * "Other sessions" last. Nothing else ranks a Project: a configured root or a git checkout that was
+ * used a month ago must not sit above one used today.
+ */
+export function compareProjectGroups(left: ProjectGroup, right: ProjectGroup, pins: ReadonlySet<string>): number {
+  return Number(Boolean(left.secondary)) - Number(Boolean(right.secondary))
+    || Number(pins.has(right.pinKey || "")) - Number(pins.has(left.pinKey || ""))
+    || right.updatedAt - left.updatedAt
+    || left.name.localeCompare(right.name)
+    || left.key.localeCompare(right.key)
 }
 
 function nativeCreateAgents(snapshot: MachineSnapshot): MachineAgentHost[] {
@@ -577,9 +589,11 @@ export function NativeSessionHome({
   const [revision, setRevision] = useState(0)
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set())
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => new Set())
-  // Compact skin: every Project group (Recent included) starts folded; this holds the ones opened.
   const [openedProjects, setOpenedProjects] = useState<Set<string>>(() => new Set())
+  const [pinnedProjects, setPinnedProjects] = useState(loadProjectPins)
+  useEffect(() => saveProjectPins(pinnedProjects), [pinnedProjects])
   const [collapsedMachines, setCollapsedMachines] = useState<Set<string>>(() => new Set())
+  const [projectLimits, setProjectLimits] = useState<Record<string, number>>({})
   const [createOpen, setCreateOpen] = useState(false)
   const [createMachineID, setCreateMachineID] = useState("")
   const [createProjectKey, setCreateProjectKey] = useState("")
@@ -1002,7 +1016,7 @@ export function NativeSessionHome({
     agentLabel: item.record.agentLabel,
     session: item.record.session,
     projectName: item.project?.name,
-    projectPath: item.project?.path
+    projectPath: item.project?.path || projectPathForSession(item.record)
   }, liveStateForItem(item), unseenKeys.has(recordKey(item))), [liveStateForItem, unseenKeys])
 
   // Compact skin: Sessions whose title matches a hide pattern (helper agents, reviewers, bots) leave
@@ -1017,7 +1031,8 @@ export function NativeSessionHome({
   )
   const hiddenCount = hiddenKeys.size
 
-  const groups = useMemo(() => projectGroups(shownRecords), [shownRecords])
+  const secondaryLabel = t("sf.otherSessions")
+  const groups = useMemo(() => projectGroups(shownRecords, secondaryLabel), [shownRecords, secondaryLabel])
 
   useEffect(() => {
     if (!selectedKey) return
@@ -1043,8 +1058,7 @@ export function NativeSessionHome({
       next.delete(selectedGroup.machine.id)
       return next
     })
-    const selectedIndex = sessionTreeRows(selectedGroup.sessions)
-      .findIndex(({ item }) => recordKey(item) === selectedKey)
+    const selectedIndex = selectedGroup.sessions.findIndex((item) => recordKey(item) === selectedKey)
     if (selectedIndex >= COLLAPSED_PROJECT_SESSION_COUNT) {
       setExpandedProjects((current) => {
         if (current.has(selectedGroup.key)) return current
@@ -1108,19 +1122,24 @@ export function NativeSessionHome({
   )
 
   const projectChoices = useMemo(() => {
-    const choices = new Map<string, { id: string; label: string; count: number }>()
+    const choices = new Map<string, { id: string; label: string; count: number; group: ProjectGroup }>()
+    const byPinKey = new Map(groups.filter((group) => group.pinKey).map((group) => [group.pinKey, group]))
     for (const item of agentScopedRecords) {
+      const directory = item.project?.path || projectPathForSession(item.record)
+      const group = byPinKey.get(projectPinKey(item.machineID, directory))
+      if (!group) continue
       const projection = projectionForItem(item)
       const existing = choices.get(projection.projectKey)
       if (existing) existing.count += 1
       else choices.set(projection.projectKey, {
         id: projection.projectKey,
-        label: sources.length > 1 ? `${projection.projectLabel} · ${item.machine.name}` : projection.projectLabel,
-        count: 1
+        label: sources.length > 1 ? `${group.name} · ${item.machine.name}` : group.name,
+        count: 1,
+        group
       })
     }
-    return [...choices.values()].sort((left, right) => left.label.localeCompare(right.label))
-  }, [agentScopedRecords, projectionForItem, sources.length])
+    return [...choices.values()].sort((left, right) => compareProjectGroups(left.group, right.group, pinnedProjects))
+  }, [agentScopedRecords, groups, pinnedProjects, projectionForItem, sources.length])
 
   useEffect(() => {
     if (projectFilter && !projectChoices.some((choice) => choice.id === projectFilter)) setProjectFilter("")
@@ -1241,28 +1260,29 @@ export function NativeSessionHome({
     .filter(({ machine }) => !machineFilter || machine.id === machineFilter)
     .flatMap(({ machine, snapshot, state, error }) => {
       const machineProjects = filteredGroups.filter((group) => group.machine.id === machine.id)
-      // Compact skin: the folders being worked on come first.
-      const projects = compactSkin ? [...machineProjects].sort((left, right) => right.updatedAt - left.updatedAt) : machineProjects
+      const projects = machineProjects.sort((left, right) => compareProjectGroups(left, right, pinnedProjects))
       const filtering = Boolean(query.trim() || agentFilter || projectFilter || modelFilter || filter !== "all" || machineFilter)
       if (!projects.length && filtering && !machineHasMatchingOlderPage(machine.id)
         && !(!hasSessionFilters && machineHasScopedOlderCursor(machine.id))) return []
       // While searching or filtering the Recent group would only repeat the results below it.
-      const recent = compactSkin && recentsEnabled && !filtering
+      const recent = recentsEnabled && !filtering
         ? projects
+          .filter((group) => !group.secondary)
           .flatMap((group) => group.sessions)
-          .map((item) => ({ item, at: item.record.session.time?.updated || item.record.session.time?.created || 0 }))
-          .sort((left, right) => right.at - left.at)
+          .filter((item) => sessionActivityTime(item.record.session) > 0)
+          .sort(sessionActivityCompare)
           .slice(0, RECENT_GROUP_SIZE)
         : []
       const recentGroup: ProjectGroup | null = recent.length
-        ? { key: `${machine.id}\u0000recent`, machine, name: t("sf.recentGroup"), directory: "", sessions: recent.map(({ item }) => item), updatedAt: recent[0].at, recent: true }
+        ? { key: `${machine.id}\u0000recent`, machine, name: t("sf.recentGroup"), directory: "", sessions: recent, updatedAt: sessionActivityTime(recent[0].record.session), recent: true }
         : null
       return [{
         machine,
         label: snapshot?.machine.name || machine.name,
         state,
         error,
-        projects: recentGroup ? [recentGroup, ...projects] : projects,
+        projects,
+        recentGroup,
         sessionCount: projects.reduce((count, group) => count + group.sessions.length, 0),
         workingCount: projects.reduce((count, group) =>
           count + group.sessions.filter((item) => projectionForItem(item).bucket === "active").length, 0),
@@ -1276,7 +1296,7 @@ export function NativeSessionHome({
           return load ? [{ label: agent.label || agent.id, load }] : []
         })
       }]
-    }), [agentFilter, agentLoad, compactSkin, filter, filteredGroups, machineFilter, modelFilter, projectFilter, projectionForItem, query, recentsEnabled, sources, t, unseenKeys, probingOlderMachines])
+    }), [agentFilter, agentLoad, filter, filteredGroups, machineFilter, modelFilter, pinnedProjects, projectFilter, projectionForItem, query, recentsEnabled, sources, t, unseenKeys, probingOlderMachines])
 
   useEffect(() => {
     if (!hasSessionFilters) {
@@ -1399,6 +1419,19 @@ export function NativeSessionHome({
     setLoadingOlderMachines(new Set(olderRequests.current))
   }
 
+  const autoOlderRounds = useRef(new Map<string, number>())
+  useEffect(() => { autoOlderRounds.current.clear() }, [endpointSignature])
+  const autoLoadingOlder = (machineID: string) =>
+    !hasSessionFilters && (autoOlderRounds.current.get(machineID) ?? 0) < AUTO_OLDER_PAGE_ROUNDS
+  useEffect(() => {
+    if (!loaded || loading || hasSessionFilters) return
+    for (const machineID of new Set(olderPageTargets.map(([, entry]) => entry.machine.id))) {
+      if (olderRequests.current.has(machineID) || olderSessionErrors[machineID] || !autoLoadingOlder(machineID)) continue
+      autoOlderRounds.current.set(machineID, (autoOlderRounds.current.get(machineID) ?? 0) + 1)
+      void loadOlderSessions(machineID)
+    }
+  })
+
   const createMachines = useMemo<CreateMachine[]>(() => sources.flatMap(({ machine, snapshot, state, error }) =>
     snapshot && state === "online" && !error
       ? [{ machine, snapshot, label: snapshot.machine.name || machine.name }]
@@ -1409,14 +1442,17 @@ export function NativeSessionHome({
     if (!selectedCreateMachine) return []
     const machineID = selectedCreateMachine.machine.id
     const catalog = projectsByMachine[machineID] || []
-    const projects = compactSkin ? projectsByRecentUse(catalog, records.filter((item) => item.machine.id === machineID), machineID, createAgentID) : catalog
+    const projects = projectsByRecentUse(catalog, records.filter((item) => item.machine.id === machineID), machineID, createAgentID)
+    projects.sort((left, right) =>
+      Number(pinnedProjects.has(projectPinKey(right.machineId, right.path)))
+      - Number(pinnedProjects.has(projectPinKey(left.machineId, left.path))))
     return projects.map((project) => ({
       key: `${machineID}:${project.id}`,
       machine: selectedCreateMachine.machine,
       snapshot: selectedCreateMachine.snapshot,
       project
     }))
-  }, [compactSkin, createAgentID, projectsByMachine, records, selectedCreateMachine])
+  }, [createAgentID, pinnedProjects, projectsByMachine, records, selectedCreateMachine])
   // Compact skin: until the Project is picked by hand, the default follows the chosen agent.
   const createProjectTouched = useRef(false)
   useEffect(() => {
@@ -1464,12 +1500,26 @@ export function NativeSessionHome({
     })
   }
 
-  function toggleProjectCollapsed(groupKey: string) {
-    const setter = compactSkin ? setOpenedProjects : setCollapsedProjects
-    setter((current) => {
+  function toggleProjectCollapsed(groupKey: string, collapsed: boolean) {
+    setOpenedProjects((current) => {
       const next = new Set(current)
-      if (next.has(groupKey)) next.delete(groupKey)
+      if (collapsed) next.add(groupKey)
+      else next.delete(groupKey)
+      return next
+    })
+    setCollapsedProjects((current) => {
+      const next = new Set(current)
+      if (collapsed) next.delete(groupKey)
       else next.add(groupKey)
+      return next
+    })
+  }
+
+  function toggleProjectPin(pinKey: string) {
+    setPinnedProjects((current) => {
+      const next = new Set(current)
+      if (next.has(pinKey)) next.delete(pinKey)
+      else next.add(pinKey)
       return next
     })
   }
@@ -1581,7 +1631,7 @@ export function NativeSessionHome({
             <h2>{t("nav.sessions")}</h2>
             {loaded ? <span>{activeCount
                 ? t("sf.workingShown", { working: activeCount, shown: scopedRecords.length })
-                : t("sf.recentCount", { count: scopedRecords.length })}</span> : null}
+                : t("sf.shownSessionCount", { count: scopedRecords.length })}</span> : null}
           </div>
           <div className="hr-native-home-actions">
             <button
@@ -1661,7 +1711,7 @@ export function NativeSessionHome({
             </div>
             <div className="hr-native-session-scopes">
               {sources.length > 1 ? (
-                <label className="hr-native-scope">
+                <label className="hr-native-scope hr-native-machine-scope">
                   <ServerIcon size={13} />
                   <select value={machineFilter} onChange={(event) => setMachineFilter(event.target.value)} aria-label={t("sf.filterByMachine")}>
                     <option value="">{t("sf.allMachinesCount", { count: shownRecords.length })}</option>
@@ -1811,8 +1861,10 @@ export function NativeSessionHome({
           </div>
         ) : null}
         <div className="hr-native-machine-list">
-          {machineGroups.map(({ machine, label, state, error, projects, sessionCount, workingCount, attentionCount: machineAttentionCount, unseenCount, pendingAgents }) => {
-            const machineCollapsed = collapsedMachines.has(machine.id)
+          {machineGroups.map(({ machine, label, state, error, projects, recentGroup, sessionCount, workingCount, attentionCount: machineAttentionCount, unseenCount, pendingAgents }) => {
+            const revealingResults = Boolean(query.trim() || projectFilter || modelFilter || agentFilter || filter !== "all")
+            const machineDisclosureKey = revealingResults ? `filtered:${machine.id}` : machine.id
+            const machineCollapsed = collapsedMachines.has(machineDisclosureKey)
             const loadingOlder = loadingOlderMachines.has(machine.id)
             const olderSessionError = olderSessionErrors[machine.id]
             const pendingAgentsFailed = pendingAgents.every(({ load }) => load.state === "failed")
@@ -1823,12 +1875,19 @@ export function NativeSessionHome({
               && !probingOlderMachines.has(machine.id)
               && olderPageTargets.some(([, entry]) => entry.machine.id === machine.id)
             const reconnecting = state === "online" && Boolean(error)
+            const projectLimit = projectLimits[machine.id] || PROJECTS_PER_MACHINE
+            const visibleProjects = projects.filter((group, index) => revealingResults || index < projectLimit
+              || group.secondary || (group.pinKey && pinnedProjects.has(group.pinKey))
+              || group.sessions.some((item) => recordKey(item) === selectedKey))
+            const hiddenProjects = projects.length - visibleProjects.length
+            // Recent always heads the machine: it is the shortcut to what was used last.
+            const displayedGroups = recentGroup ? [recentGroup, ...visibleProjects] : visibleProjects
             return (
               <section className={`hr-native-machine-group ${state}${machineCollapsed ? " collapsed" : ""}`} key={machine.id} aria-label={t("sf.groupSessions", { name: label })}>
                 <button
                   type="button"
                   className="hr-native-machine-heading"
-                  onClick={() => toggleMachineCollapsed(machine.id)}
+                  onClick={() => toggleMachineCollapsed(machineDisclosureKey)}
                   aria-expanded={!machineCollapsed}
                   aria-label={t(machineCollapsed ? "sf.expandGroup" : "sf.collapseGroup", { name: label })}
                 >
@@ -1887,35 +1946,62 @@ export function NativeSessionHome({
                       </div>
                     ) : null}
 
-                    {projects.map((group) => {
+                    {displayedGroups.map((group, index) => {
                       const expanded = expandedProjects.has(group.key)
-                      const collapsed = compactSkin ? !openedProjects.has(group.key) : collapsedProjects.has(group.key)
-                      const treeRows = sessionTreeRows(group.sessions)
-                      const visibleRows = expanded ? treeRows : treeRows.slice(0, COLLAPSED_PROJECT_SESSION_COUNT)
-                      const hiddenCount = Math.max(0, treeRows.length - COLLAPSED_PROJECT_SESSION_COUNT)
+                      const hasSelection = group.sessions.some((item) => recordKey(item) === selectedKey)
+                      const pinKey = group.pinKey
+                      const pinned = Boolean(pinKey && pinnedProjects.has(pinKey))
+                      const disclosureKey = revealingResults ? `filtered:${group.key}` : group.key
+                      const openByDefault = group.secondary
+                        ? group.sessions.some((item) => {
+                          const bucket = projectionForItem(item).bucket
+                          return bucket === "active" || bucket === "attention"
+                        })
+                        : !compactSkin && (group.recent || (!recentGroup && index === 0))
+                      const collapsed = collapsedProjects.has(disclosureKey)
+                        || !(openedProjects.has(disclosureKey) || revealingResults || hasSelection || openByDefault)
+                      const visibleRows = expanded ? group.sessions : group.sessions.slice(0, COLLAPSED_PROJECT_SESSION_COUNT)
+                      const hiddenCount = Math.max(0, group.sessions.length - COLLAPSED_PROJECT_SESSION_COUNT)
                       const projectUnseen = group.sessions.filter((item) => unseenKeys.has(recordKey(item))).length
                       const projectWorking = group.sessions.some((item) => projectionForItem(item).bucket === "active")
                       return (
-                        <section className={`hr-native-project-group${collapsed ? " collapsed" : ""}${group.recent ? " recent" : ""}`} key={group.key} aria-label={t("sf.groupSessions", { name: group.name })}>
+                        <section className={`hr-native-project-group${collapsed ? " collapsed" : ""}${group.recent ? " recent" : ""}${group.secondary ? " secondary" : ""}${group.pinKey ? " can-pin" : ""}${pinned ? " pinned" : ""}`} key={group.key} aria-label={t("sf.groupSessions", { name: group.name })}>
                           <button
                             type="button"
                             className="hr-native-project-heading"
-                            onClick={() => toggleProjectCollapsed(group.key)}
+                            onClick={() => toggleProjectCollapsed(disclosureKey, collapsed)}
                             aria-expanded={!collapsed}
                             aria-label={t(collapsed ? "sf.expandGroup" : "sf.collapseGroup", { name: group.name })}
                           >
                             <span>
                               <strong>{group.name}</strong>
-                              <small title={group.directory}>{group.recent ? t("sf.recentGroupHint") : group.directory || t("sf.noWorkingDirectory")}</small>
+                              <small title={group.directory || undefined}>{group.recent ? t("sf.recentGroupHint") : group.secondary ? t("sf.otherSessionsHint") : group.directory}</small>
                             </span>
                             <span>{projectWorking ? <i className="hr-native-project-live" aria-hidden="true" /> : null}{projectUnseen ? <em className="hr-native-project-ready" title={t("sf.readyCount", { count: projectUnseen })}>{projectUnseen}</em> : null}<b>{group.sessions.length}</b><i className="hr-native-project-chevron" aria-hidden="true"><ChevronDownIcon size={13} /></i></span>
                           </button>
+                          {pinKey ? (
+                            <button
+                              type="button"
+                              className="hr-native-project-pin"
+                              onClick={() => toggleProjectPin(pinKey)}
+                              aria-pressed={pinned}
+                              aria-label={t("sf.pinProject", { name: group.name })}
+                              title={t(pinned ? "sf.unpinProject" : "sf.pinProject", { name: group.name })}
+                            >
+                              <PinIcon size={15} pinned={pinned} />
+                            </button>
+                          ) : null}
                           {!collapsed ? (
                             <>
                               <div className="hr-native-home-list">
-                                {visibleRows.map(({ item, depth }) => {
+                                {visibleRows.map((item) => {
                                   const status = presentationForItem(item)
                                   const projection = projectionForItem(item)
+                                  const reason = reasonForItem(item)
+                                  const reasonLabel = reason ? t(`sf.sessionReason.${reason}`) : ""
+                                  const directory = item.record.session.directory
+                                  const directoryName = directory?.split(/[\\/]+/).filter(Boolean).pop()
+                                  const projectContext = item.project?.name || fallbackProjectName(item.record)
                                   const operationalLabel = projection.bucket === "failed" || projection.bucket === "completed"
                                     ? federatedOperationalStateLabel(projection.bucket, language)
                                     : status.label
@@ -1926,7 +2012,7 @@ export function NativeSessionHome({
                                   const normalizedTitle = title
                                   const accessibleTitle = normalizedTitle.length > 140 ? `${normalizedTitle.slice(0, 137)}…` : normalizedTitle
                                   const tooltipTitle = normalizedTitle.length > 240 ? `${normalizedTitle.slice(0, 237)}…` : normalizedTitle
-                                  const timestamp = item.record.session.time?.updated || item.record.session.time?.created || 0
+                                  const timestamp = sessionActivityTime(item.record.session)
                                   const summary = item.record.session.summary
                                   const hasChanges = Boolean(summary && (summary.files || summary.additions || summary.deletions))
                                   const nativeAgent = item.record.session.agent?.trim()
@@ -1946,9 +2032,8 @@ export function NativeSessionHome({
                                   return (
                                     <button
                                       type="button"
-                                      ref={selected ? selectedRowRef : undefined}
-                                      className={`hr-native-session-row ${rowState}${selected ? " selected" : ""}${unseen ? " unseen" : ""}${deleting ? " deleting" : ""}${depth ? " child" : ""}`}
-                                      data-depth={Math.min(depth, 3)}
+                                      ref={selected && !group.recent ? selectedRowRef : undefined}
+                                      className={`hr-native-session-row ${rowState}${selected ? " selected" : ""}${unseen ? " unseen" : ""}${deleting ? " deleting" : ""}`}
                                       key={targetKey}
                                       onClick={() => {
                                         if (deleting) return
@@ -1960,9 +2045,9 @@ export function NativeSessionHome({
                                       aria-current={selected ? "page" : undefined}
                                       aria-label={t("sf.openSessionAria", {
                                         title: accessibleTitle,
-                                        agent: `${item.record.agentLabel}${nativeAgent ? ` · ${nativeAgent}` : ""}${restrictionCount ? ` · ${t("sf.restrictionsLabel", { count: restrictionCount })}` : ""}${depth ? ` · ${t("sf.childSession")}` : ""}`,
+                                        agent: `${item.record.agentLabel}${nativeAgent ? ` · ${nativeAgent}` : ""}${restrictionCount ? ` · ${t("sf.restrictionsLabel", { count: restrictionCount })}` : ""}${reasonLabel ? ` · ${reasonLabel}` : ""}`,
                                         status: deleting ? t("sf.deleting") : unseen ? `${operationalLabel} · ${t("sf.unseenResult")}` : operationalLabel,
-                                        project: group.name,
+                                        project: group.secondary || group.recent ? projectContext : group.name,
                                         machine: group.machine.name
                                       })}
                                       title={tooltipTitle}
@@ -1978,7 +2063,11 @@ export function NativeSessionHome({
                                             ? <span><span className="hr-native-session-agent-label">{item.record.agentLabel}</span>{nativeAgent ? <span className="hr-native-session-extra">{nativeAgent}</span> : null}{item.record.session.external === true ? <span className="hr-native-session-extra">{t("sf.external")}</span> : null}</span>
                                             : <span>{item.record.agentLabel}{nativeAgent ? ` · ${nativeAgent}` : ""}{item.record.session.external === true ? ` · ${t("sf.external")}` : ""}</span>}
                                           {restrictionCount ? <span className="hr-native-session-policy">{t("sf.restrictedCount", { count: restrictionCount })}</span> : null}
-                                          {depth ? <span className="hr-native-session-child-label">{t("sf.childSession")}</span> : null}
+                                          {group.secondary || group.recent ? (
+                                            <span className="hr-native-session-context" title={directory || undefined}>
+                                              {reasonLabel && directoryName ? `${reasonLabel} · ${directoryName}` : reasonLabel || projectContext}
+                                            </span>
+                                          ) : null}
                                           {hasChanges ? (
                                             <span className="hr-native-session-changes">
                                               <b>+{summary?.additions || 0}</b>
@@ -1993,9 +2082,9 @@ export function NativeSessionHome({
                                           {deleting ? <><LoadingIcon size={12} /> {t("sf.deleting")}</> : <>{unseen && rowState !== "fresh" ? "✓ " : ""}{rowLabel}</>}
                                         </span>
                                         {deleting ? null : (
-                                          <time dateTime={timestamp ? new Date(timestamp).toISOString() : undefined} title={timestamp ? new Date(timestamp).toLocaleString() : undefined}>
-                                            {relativeTime(timestamp)}
-                                          </time>
+                                          timestamp > 0
+                                            ? <time dateTime={new Date(timestamp).toISOString()} title={new Date(timestamp).toLocaleString()}>{relativeTime(timestamp)}</time>
+                                            : <span className="hr-native-session-unknown-time" title={t("sf.unknownActivity")} aria-label={t("sf.unknownActivity")}>–</span>
                                         )}
                                       </span>
                                     </button>
@@ -2018,13 +2107,21 @@ export function NativeSessionHome({
                         </section>
                       )
                     })}
+                    {hiddenProjects > 0 ? (
+                      <div className="hr-native-home-pagination">
+                        <button type="button" className="tdw-button secondary"
+                          onClick={() => setProjectLimits((current) => ({ ...current, [machine.id]: projectLimit + PROJECTS_PER_MACHINE }))}>
+                          {t("sf.moreProjects", { count: hiddenProjects })}
+                        </button>
+                      </div>
+                    ) : null}
                     {olderSessionError ? (
                       <div className="hr-native-home-notice" role="alert">
                         <span><strong>{t("sf.olderSessionsFailed")}</strong> {olderSessionError}</span>
                         <button type="button" className="tdw-button secondary" onClick={() => void loadOlderSessions(machine.id)} disabled={loading || loadingOlder}>{t("sf.retry")}</button>
                       </div>
                     ) : null}
-                    {loaded && hasOlderSessions ? (
+                    {loaded && hasOlderSessions && !autoLoadingOlder(machine.id) ? (
                       <div className="hr-native-home-pagination">
                         <button type="button" className="tdw-button secondary" onClick={() => void loadOlderSessions(machine.id)} disabled={loading || loadingOlder} aria-busy={loadingOlder}>
                           {loadingOlder ? <LoadingIcon size={14} /> : null}
@@ -2040,7 +2137,17 @@ export function NativeSessionHome({
         </div>
 
         {loaded && records.length > 0 && filteredGroups.length === 0 ? (
-          <div className="hr-native-home-empty compact"><SearchIcon size={18} /><span>{t("sf.noMatch")}</span></div>
+          <div className="hr-native-home-empty compact">
+            <SearchIcon size={18} /><span>{t("sf.noMatch")}</span>
+            <button type="button" className="tdw-button secondary" onClick={() => {
+              setQuery("")
+              setMachineFilter("")
+              setAgentFilter("")
+              setProjectFilter("")
+              setModelFilter("")
+              setFilter("all")
+            }}>{t("sf.clearSessionFilters")}</button>
+          </div>
         ) : null}
 
         {loaded && !loading && !discoveryError && records.length === 0 && sources.length === 0 ? (

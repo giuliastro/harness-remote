@@ -2,6 +2,7 @@ import { api, type NativeSessionLinkRecord } from "./api"
 import { nativeSessionDisplayTitle } from "./native-session-title"
 import { federatedSessionBucket, type FederatedSessionPresentationState } from "./native-session-federation"
 import { liveSessionIndexStatus } from "./session-index-live-state"
+import { sessionActivityTime } from "./session-library"
 import type { BackendKind, MachineAgentHost, MessageEnvelope, ModelSelection, ServerConfig, Session, SessionStatus } from "./types"
 
 /**
@@ -442,5 +443,5 @@ export async function discoverMachineNativeSessions(
   ))
   return groups
     .flat()
-    .sort((left, right) => (right.session.time?.updated || 0) - (left.session.time?.updated || 0))
+    .sort((left, right) => sessionActivityTime(right.session) - sessionActivityTime(left.session))
 }

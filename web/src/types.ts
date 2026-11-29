@@ -179,6 +179,11 @@ export type Session = {
     name?: string
     worktree: string
   } | null
+  /** Directory evidence from the machine that owns the session. */
+  projectDirectory?: {
+    kind: "git" | "directory" | "worktree" | "temporary" | "missing" | "unknown"
+    root?: string
+  }
   revert?: {
     messageID: string
     partID?: string
