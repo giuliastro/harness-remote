@@ -317,7 +317,7 @@ async function sendPrompt(page, text) {
 
 async function openSession(page) {
   await page.locator('.hr-native-workspace[aria-label="Sessions"]').waitFor({ state: "visible", timeout: 15_000 })
-  await page.getByRole("button", { name: new RegExp(TITLE) }).click()
+  await page.getByRole("button", { name: new RegExp(TITLE) }).first().click()
   await page.getByRole("heading", { name: TITLE }).waitFor({ state: "visible", timeout: 15_000 })
   await page.getByText(HISTORY_USER, { exact: true }).waitFor({ state: "visible", timeout: 15_000 })
   await page.getByText(HISTORY_REPLY, { exact: true }).waitFor({ state: "visible", timeout: 15_000 })

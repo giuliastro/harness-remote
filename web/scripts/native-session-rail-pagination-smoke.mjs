@@ -78,36 +78,41 @@ try {
     }, machines)
     await page.goto(origin, { waitUntil: "domcontentloaded" })
     const groups = page.locator(".hr-native-machine-group")
-    await waitFor(async () => await groups.count() === 3 && await page.locator(".hr-native-session-row").count() === 108)
+    await waitFor(async () => await groups.count() === 3 && await page.locator(".hr-native-project-group").count() >= 3)
     const group = (name) => groups.filter({ has: page.locator(".hr-native-machine-heading strong", { hasText: `Machine ${name}` }) })
     const a = group("A"), b = group("B"), c = group("C")
+    // Older listing pages arrive on their own: the library is the whole history, and no "Load older
+    // Sessions" button sits below the Projects belonging to none of them.
     const older = (group) => group.getByRole("button", { name: "Load older Sessions", exact: true })
-    assert.equal(await older(a).count(), 1); assert.equal(await older(b).count(), 1)
-    assert.equal(await older(c).count(), 0, "no cursor means no hidden page")
+    if (viewport.width === 1366) {
+      // A skips its empty page and then fails on the next one; B pages once; C has nothing more.
+      await waitFor(async () => requests.some(({ machine }) => machine === "B") && await a.getByRole("alert").count() === 1)
+      const cursorsA = () => requests.filter(({ machine }) => machine === "A").map(({ cursor }) => cursor)
+      assert.equal(cursorsA()[0], "A1")
+      assert.ok(cursorsA().slice(1).every((cursor) => cursor === "A2"), "A must skip its empty page and keep the failing cursor")
+      assert.equal(requests.some(({ machine }) => machine === "C"), false, "no cursor means no hidden page")
+      assert.equal(await older(a).count(), 0, "a failed page offers Retry, not a second button")
+      for (let attempt = 0; attempt < 3 && await a.getByRole("alert").count() > 0; attempt++) {
+        const before = cursorsA().length
+        await a.getByRole("button", { name: "Retry", exact: true }).click()
+        await waitFor(async () => cursorsA().length > before && await a.getByRole("button", { name: "Retry", exact: true }).isEnabled().catch(() => true))
+        await waitFor(async () => !(await a.locator("[aria-busy=true]").count()))
+      }
+      await waitFor(async () => await a.getByRole("alert").count() === 0)
+      assert.ok(cursorsA().slice(1).every((cursor) => cursor === "A2"), "retries must keep the failing cursor")
+    } else {
+      await waitFor(async () => requests.length > 0 && await page.locator(".hr-native-home-pagination").count() === 0)
+    }
+    for (const machine of [a, b, c]) assert.equal(await older(machine).count(), 0, "older pages load without a button")
     const machineFilter = page.getByRole("combobox", { name: "Filter by machine", exact: true })
     await machineFilter.selectOption("C")
     assert.equal(await page.locator(".hr-native-home-pagination").count(), 0, "a filtered-out machine must not leave its button behind")
-    await machineFilter.selectOption("A")
-    assert.equal(await page.locator(".hr-native-home-pagination").count(), 1)
     await machineFilter.selectOption("")
     for (const machine of [a, b, c]) await machine.locator(".hr-native-machine-heading").click()
     assert.equal(await page.locator(".hr-native-session-row").count(), 0)
     assert.equal(await page.locator(".hr-native-home-pagination").count(), 0, "all collapsed means no dangling pagination")
     for (const machine of [a, b, c]) await machine.locator(".hr-native-machine-heading").click()
     await assertScroll(page)
-    if (viewport.width === 1366) {
-      await older(a).click()
-      await waitFor(async () => requests.length === 2 && await older(a).isEnabled())
-      assert.deepEqual(requests, [{ machine: "A", cursor: "A1" }, { machine: "A", cursor: "A2" }], "A must skip its empty page without paging B")
-      assert.equal(await a.getByRole("alert").count(), 0, "a failed lookahead must preserve manual continuation after a successful empty page")
-      await older(a).click(); await a.getByRole("alert").waitFor({ state: "visible" })
-      await a.getByRole("button", { name: "Retry", exact: true }).click()
-      await waitFor(async () => await a.locator(".hr-native-home-pagination").count() === 0)
-      assert.deepEqual(requests.map(({ cursor }) => cursor), ["A1", "A2", "A2", "A2"], "both automatic lookahead and manual retry must retain the failing cursor")
-      await older(b).click(); await waitFor(async () => await b.locator(".hr-native-home-pagination").count() === 0)
-      assert.equal(await page.locator(".hr-native-home-pagination").count(), 0, "exhausted cursors remove pagination")
-      assert.equal(await a.getByRole("alert").count(), 0)
-    }
     console.log(`Session rail pagination and fixed controls passed at ${viewport.width}x${viewport.height}`)
     await context.close()
   }
