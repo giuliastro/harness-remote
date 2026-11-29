@@ -350,10 +350,14 @@
     min-width: 84px;
     max-width: 220px;
     padding: 0;
-    overflow: hidden;
+    /* The chip anchors its detail panel, so it must not clip it; the label clips inside the toggle. */
+    overflow: visible;
   }
 
   :root .tdw-session-bar.tdw-session-bar.tdw-session-bar .hr-native-outcome.compact .hr-native-outcome-toggle {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
     display: inline-flex;
     align-items: center;
     gap: 8px;

@@ -135,10 +135,10 @@
   margin: 0;
 }
 
-/* Chip in the conversation toolbar. The section stays static so the detail anchors to the toolbar,
-   which is positioned, the same way the model popover does. */
+/* Chip in the conversation toolbar. The detail opens under the chip itself: anchored to the toolbar
+   it sat against the toolbar's right edge, away from what was clicked. */
 .hr-native-outcome.compact {
-  position: static;
+  position: relative;
   flex: 0 1 auto;
   min-width: 0;
   max-width: min(420px, 45%);
@@ -171,9 +171,10 @@
 .hr-native-outcome.compact .hr-native-outcome-body {
   position: absolute;
   z-index: 40;
-  top: calc(100% + 5px);
-  right: 14px;
-  width: min(560px, calc(100% - 28px));
+  top: calc(100% + 6px);
+  /* Right edges aligned: the panel grows leftwards from the chip, so it stays inside the pane. */
+  right: 0;
+  width: min(520px, calc(100vw - 32px));
   max-height: min(420px, 60vh);
   overflow: auto;
   border: 1px solid var(--td3-border, rgba(127, 127, 127, 0.24));

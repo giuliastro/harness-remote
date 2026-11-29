@@ -38,14 +38,17 @@ function messageFromRecord(sessionID, record, offset) {
   if (record?.type !== "event_msg") return undefined
   const payload = record.payload
   const completedItem = payload?.type === "item_completed" ? payload.item : undefined
-  const role = payload?.type === "user_message" || completedItem?.type === "UserMessage" ? "user"
+  // A `/goal` prompt is recorded as the goal it set, not as a user message.
+  const goal = payload?.type === "thread_goal_updated" && payload.goal?.status === "active" && typeof payload.goal.objective === "string"
+    ? payload.goal.objective : undefined
+  const role = goal || payload?.type === "user_message" || completedItem?.type === "UserMessage" ? "user"
     : payload?.type === "agent_message" || payload?.type === "agent_reasoning"
       || completedItem?.type === "AgentMessage" || completedItem?.type === "Reasoning" ? "assistant"
       : undefined
   if (!role) return undefined
 
   const type = payload.type === "agent_reasoning" || completedItem?.type === "Reasoning" ? "reasoning" : "text"
-  const raw = completedItem ? textFromCompletedItem(completedItem)
+  const raw = goal ? `/goal ${goal}` : completedItem ? textFromCompletedItem(completedItem)
     : payload.type === "agent_reasoning" ? payload.text
       : payload.message
   const text = role === "user" ? stripAmbientContext(raw) : raw
