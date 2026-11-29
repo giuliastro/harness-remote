@@ -26,8 +26,30 @@ export type SessionModes = {
 }
 
 /**
- * The selected Session's harness modes. A mode is the harness's own state, so this never keeps a
- * preference of its own: it shows what the bridge reports and asks the bridge to switch.
+ * The last mode state known per Session. A read that answers "not loaded" means the bridge does not
+ * know right now (the transcript was evicted, the Session is reopening), not that the mode changed;
+ * and the toolbar can drop its target for a moment while the conversation re-renders. Either used to
+ * reset the control to "Choose mode" for about a second. Bounded, since it only smooths over gaps.
+ */
+const lastKnownModes = new Map<string, SessionModeState>()
+const LAST_KNOWN_MODES_LIMIT = 64
+
+function rememberModes(key: string, state: SessionModeState): void {
+  lastKnownModes.delete(key)
+  lastKnownModes.set(key, state)
+  if (lastKnownModes.size > LAST_KNOWN_MODES_LIMIT) lastKnownModes.delete(lastKnownModes.keys().next().value!)
+}
+
+/** What a read means for what is shown: an unknown answer keeps the last known modes. */
+export function nextSessionModeState(previous: SessionModeState | null, read: SessionModeState): SessionModeState {
+  if (!read.loaded && previous?.loaded) return previous
+  return read
+}
+
+/**
+ * The selected Session's harness modes. A mode is the harness's own state: this shows what the bridge
+ * reports and asks the bridge to switch. The bridge remembers the choice, per Session and as the
+ * harness's default for new Sessions.
  */
 export function useSessionModes(target: SessionModeTarget | undefined): SessionModes {
   const [state, setState] = useState<SessionModeState | null>(null)
@@ -37,15 +59,20 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
   targetRef.current = target
   const generation = useRef(0)
   const key = target ? `${target.agentID}\n${target.sessionID}\n${target.directory ?? ""}` : ""
+  const keyRef = useRef(key)
+  keyRef.current = key
 
   const read = useCallback(async (openSession: boolean) => {
     const current = targetRef.current
     if (!current) return
     const id = generation.current
+    const readKey = keyRef.current
     try {
       const next = await api.loadSessionModes(current.config, current.sessionID, current.directory, openSession)
       if (generation.current !== id) return
-      setState(next)
+      const shown = nextSessionModeState(lastKnownModes.get(readKey) ?? null, next)
+      if (shown.loaded) rememberModes(readKey, shown)
+      setState(shown)
       setError(null)
     } catch (reason) {
       if (generation.current !== id) return
@@ -56,7 +83,7 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
 
   useEffect(() => {
     generation.current += 1
-    setState(null)
+    setState(key ? lastKnownModes.get(key) ?? null : null)
     setError(null)
     setBusy(false)
     if (key) void read(false)
@@ -82,6 +109,7 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
     setError(null)
     try {
       const next = await api.setSessionMode(current.config, current.sessionID, modeId, current.directory)
+      if (next.loaded) rememberModes(keyRef.current, next)
       if (generation.current === id) setState(next)
     } catch (reason) {
       if (generation.current === id) setError(reason instanceof Error ? reason.message : String(reason))
@@ -95,8 +123,8 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
 }
 
 /**
- * The modes as a list of choices. A mode that removes every approval needs a second tap, so a stray
- * tap on a phone cannot turn approvals off.
+ * The modes as a list of choices. One tap switches, a mode that removes every approval included: it
+ * stays tinted in the list and on the Mode control while it is on.
  */
 export function SessionModeList({ modes, disabled = false, onChosen }: {
   modes: SessionModes
@@ -104,10 +132,7 @@ export function SessionModeList({ modes, disabled = false, onChosen }: {
   onChosen?: () => void
 }) {
   const t = useTranslator()
-  const [confirming, setConfirming] = useState<string | null>(null)
   const { state, busy, error } = modes
-
-  useEffect(() => setConfirming(null), [state?.currentModeId])
 
   if (!state?.loaded && busy) return <p className="tdw-mode-note" role="status">{t("mode.loading")}</p>
   if (state?.loaded && state.modes.length === 0) return <p className="tdw-mode-note">{t("mode.none")}</p>
@@ -116,34 +141,26 @@ export function SessionModeList({ modes, disabled = false, onChosen }: {
     <div className="tdw-mode-list" role="radiogroup" aria-label={t("mode.title")}>
       {state?.modes.map((mode) => {
         const selected = mode.id === state.currentModeId
-        const pending = confirming === mode.id
         return (
           <button
             key={mode.id}
             type="button"
             role="radio"
             aria-checked={selected}
-            className={`tdw-mode-option${selected ? " selected" : ""}${mode.unrestricted ? " unrestricted" : ""}${pending ? " confirming" : ""}`}
+            className={`tdw-mode-option${selected ? " selected" : ""}${mode.unrestricted ? " unrestricted" : ""}`}
             disabled={disabled || busy}
             onClick={() => {
               if (selected) {
                 onChosen?.()
                 return
               }
-              if (mode.unrestricted && !pending) {
-                setConfirming(mode.id)
-                return
-              }
-              setConfirming(null)
               void modes.select(mode.id).then(() => onChosen?.())
             }}
           >
             <span className="tdw-mode-option-radio" aria-hidden="true" />
             <span className="tdw-mode-option-text">
               <strong>{mode.name}</strong>
-              {pending
-                ? <small className="tdw-mode-option-warning">{t("mode.confirmUnrestricted", { mode: mode.name })}</small>
-                : mode.description ? <small>{mode.description}</small> : null}
+              {mode.description ? <small>{mode.description}</small> : null}
             </span>
           </button>
         )

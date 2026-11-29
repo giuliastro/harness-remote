@@ -708,11 +708,15 @@ their own names and descriptions. As advertised today:
   (or `session/set_mode` for an adapter with only the older field). A mode the Session does not
   offer is refused.
 - `unrestricted` marks a mode that removes approvals altogether (Claude Code's Bypass
-  permissions, Codex's Full access). The app asks for a second selection before switching into one
-  and tints the control while it is on.
+  permissions, Codex's Full access). One selection switches into it, like any other mode; the
+  app tints the list entry and the Mode control while it is on.
 - A harness reopens an unloaded Session in its default mode. The bridge remembers the mode chosen
-  through Harness Remote and applies it again after the reopen. When the harness changes mode
-  by itself (Claude Code leaving Plan), that new mode is the one remembered.
+  through Harness Remote and applies it again after the reopen, and after a daemon or machine
+  restart too: the choices are kept in `session-modes.json` in the harness's state directory. When
+  the harness changes mode by itself (Claude Code leaving Plan), that new mode is the one remembered.
+- The mode last chosen through Harness Remote for a harness is that harness's default: a new
+  Session starts in it, as with a harness's own default-mode setting. A mode the harness no longer
+  offers is ignored and the harness default stays. Nothing is applied before a first choice.
 
 ## Contributing
 

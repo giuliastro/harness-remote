@@ -131,3 +131,73 @@ test("the chosen mode is put back after the harness reopens the Session in its d
   assert.equal(acp.current, "acceptEdits")
   assert.equal((await service.modes("s1")).currentModeId, "acceptEdits")
 })
+
+// A harness starts new Sessions in its own default mode, and a restart forgets what Harness Remote
+// switched. The mode picked here is kept on disk: per Session, put back when the Session is reopened
+// after a restart, and as the harness's default for new Sessions.
+class NewSessionModeAcp extends ModeAcp {
+  created = 0
+  async request(method, params) {
+    if (method === "session/new") {
+      this.current = "default"
+      this.created += 1
+      this.calls.push([method, params])
+      return { sessionId: `new-${this.created}`, ...(await super.request("session/load", params)) }
+    }
+    return super.request(method, params)
+  }
+}
+
+async function withStateDirectory(run) {
+  const { mkdtemp, rm } = await import("node:fs/promises")
+  const { tmpdir } = await import("node:os")
+  const path = await import("node:path")
+  const directory = await mkdtemp(path.join(tmpdir(), "hr-session-modes-"))
+  try {
+    await run(directory)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+test("a Session's mode is put back after a restart", async () => withStateDirectory(async (directory) => {
+  const before = new AcpService(new ModeAcp(), { snapshotDirectory: directory })
+  await before.setMode("s1", "auto")
+
+  const acp = new ModeAcp()
+  const after = new AcpService(acp, { snapshotDirectory: directory })
+  await after.messagePage("s1", { refresh: true })
+  assert.equal(acp.current, "auto", "the reopened Session is switched back from the harness default")
+  assert.equal((await after.modes("s1")).currentModeId, "auto")
+}))
+
+test("a new Session starts in the mode last picked for that harness, across a restart too", async () => withStateDirectory(async (directory) => {
+  const acp = new NewSessionModeAcp()
+  const service = new AcpService(acp, { snapshotDirectory: directory })
+  const untouched = await service.createSession({ directory: "/repo" })
+  assert.equal(acp.current, "default", "with nothing picked yet the harness default stays")
+  assert.equal((await service.modes(untouched.id)).currentModeId, "default")
+
+  await service.setMode("s1", "bypassPermissions")
+  const created = await service.createSession({ directory: "/repo" })
+  assert.equal(acp.current, "bypassPermissions")
+  assert.equal((await service.modes(created.id)).currentModeId, "bypassPermissions")
+
+  const restartedAcp = new NewSessionModeAcp()
+  const restarted = new AcpService(restartedAcp, { snapshotDirectory: directory })
+  const later = await restarted.createSession({ directory: "/repo" })
+  assert.equal((await restarted.modes(later.id)).currentModeId, "bypassPermissions")
+}))
+
+test("a remembered mode the harness no longer offers is left alone", async () => withStateDirectory(async (directory) => {
+  const { writeFile } = await import("node:fs/promises")
+  const path = await import("node:path")
+  await writeFile(path.join(directory, "session-modes.json"), JSON.stringify({ version: 1, preferred: "yolo", sessions: { s1: "yolo" } }))
+  const acp = new NewSessionModeAcp()
+  const service = new AcpService(acp, { snapshotDirectory: directory })
+  const created = await service.createSession({ directory: "/repo" })
+  assert.equal((await service.modes(created.id)).currentModeId, "default")
+  await service.messagePage("s1", { refresh: true })
+  assert.equal(acp.current, "default")
+  assert.deepEqual(acp.switches(), [])
+}))
