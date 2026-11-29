@@ -418,8 +418,8 @@ async function seed(page) {
 
 async function openPrimary(page) {
   await page.locator('.hr-native-workspace[aria-label="Sessions"]').waitFor({ state: "visible" })
-  const primaryButton = page.getByRole("button", { name: new RegExp(`Open ${PRIMARY_TITLE}`) })
-  const olderButton = page.getByRole("button", { name: new RegExp(`Open ${OLDER_TITLE}`) })
+  const primaryButton = page.getByRole("button", { name: new RegExp(`Open ${PRIMARY_TITLE}`) }).first()
+  const olderButton = page.getByRole("button", { name: new RegExp(`Open ${OLDER_TITLE}`) }).first()
   await primaryButton.waitFor({ state: "visible", timeout: 5_000 })
   await olderButton.waitFor({ state: "visible", timeout: 5_000 })
 

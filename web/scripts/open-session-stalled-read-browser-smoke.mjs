@@ -176,7 +176,7 @@ try {
     }]))
   }, { key: STORAGE_KEY, port: DAEMON_PORT })
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
-  await page.getByRole("button", { name: new RegExp(TITLE) }).click()
+  await page.getByRole("button", { name: new RegExp(TITLE) }).first().click()
   await page.getByText(HISTORY_REPLY, { exact: true }).waitFor({ state: "visible", timeout: 20_000 })
 
   // The next transcript read stalls mid-body. Meanwhile the phone adds a turn and the daemon keeps

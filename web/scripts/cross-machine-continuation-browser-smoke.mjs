@@ -403,7 +403,7 @@ try {
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
 
   await page.locator('.hr-native-workspace[aria-label="Sessions"]').waitFor({ state: "visible", timeout: 12_000 })
-  await page.getByRole("button", { name: new RegExp(SESSION_TITLE) }).click()
+  await page.getByRole("button", { name: new RegExp(SESSION_TITLE) }).first().click()
   await page.getByRole("heading", { name: SESSION_TITLE }).waitFor({ state: "visible", timeout: 12_000 })
   await page.getByText(TRANSCRIPT_MARKER, { exact: true }).waitFor({ state: "visible", timeout: 12_000 })
 
