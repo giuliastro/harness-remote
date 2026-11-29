@@ -7,6 +7,7 @@ import { AcpService } from "./acp-service.js"
 import { harnessProfile } from "./harness-profiles.js"
 import { createClaudeSessionIdleGuard, createLiveStatusProbe, overlayLiveStatus, probeLiveStatuses } from "./live-session-status.js"
 import { insideRoot } from "./project-catalog.js"
+import { createClaudeSessionModeReader } from "./claude-session-activity.js"
 import { allowedOrigin, applyCorsHeaders, matchesCredentials, guardRequestHandler, writeJSON } from "./http-policy.js"
 
 const ATTACHMENT_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
@@ -228,6 +229,10 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     : undefined
   const service = new AcpService(serviceAcp, {
     ...serviceOptions,
+    // Claude Code's transcript records the permission mode of each turn; its ACP adapter reopens
+    // every Session in the default mode, so the transcript says which mode to put back.
+    nativeModeReader: serviceOptions?.nativeModeReader
+      ?? (backend === "claude" ? createClaudeSessionModeReader() : undefined),
     idleUnloadMs,
     maxLoadedSessions,
     canUnloadIdleSession,

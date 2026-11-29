@@ -708,6 +708,11 @@ export class AcpService {
   // switches (Claude Code leaving Plan), and it outlives unloads but not the Session. It is kept on
   // disk with the harness's preferred mode (see #modeIndexPath), so it also outlives a restart.
   #modeChoices = new Map()
+  // When each choice above was made, so a mode picked later in the harness itself can win over it.
+  #modeChoiceAt = new Map()
+  // The mode a Session last ran a turn in, read from the harness's own transcript (Claude Code):
+  // `(sessionID, cwd) => ({ modeId, at })`. A reopened Session goes back to it instead of the default.
+  #nativeModeReader
   // The mode last picked in Harness Remote for any Session of this harness: what a new Session starts
   // in, the way a harness's own default mode setting works.
   #preferredMode
@@ -807,6 +812,7 @@ export class AcpService {
   constructor(acp, {
     snapshotDirectory,
     historyLoader,
+    nativeModeReader,
     preserveListedTimestamps = false,
     reloadOnHistoryRefresh = true,
     replaySettleMs = 0,
@@ -887,6 +893,7 @@ export class AcpService {
     this.#acp = acp
     this.#snapshotDirectory = snapshotDirectory
     this.#historyLoader = historyLoader
+    this.#nativeModeReader = typeof nativeModeReader === "function" ? nativeModeReader : undefined
     this.#preserveListedTimestamps = preserveListedTimestamps
     this.#reloadOnHistoryRefresh = reloadOnHistoryRefresh
     this.#replaySettleMs = replaySettleMs
@@ -1496,7 +1503,7 @@ export class AcpService {
     await this.#persistTitleIndex()
     this.#configOptions.delete(sessionID)
     this.#legacyModes.delete(sessionID)
-    if (this.#modeChoices.delete(sessionID)) await this.#persistModeIndex()
+    if (this.#forgetModeChoice(sessionID)) await this.#persistModeIndex()
     this.#commandCatalogs.delete(sessionID)
     for (const resolve of this.#commandCatalogWaiters.get(sessionID) ?? []) resolve()
     this.#commandCatalogWaiters.delete(sessionID)
@@ -1743,7 +1750,7 @@ export class AcpService {
       await this.#loadForConfigOptions(sessionID)
       await this.#applyMode(sessionID, modeID)
     })
-    this.#modeChoices.set(sessionID, modeID)
+    this.#chooseMode(sessionID, modeID)
     this.#preferredMode = modeID
     await this.#persistModeIndex()
     this.#emit("session.updated", sessionID)
@@ -1778,8 +1785,28 @@ export class AcpService {
     if (!this.#modeChoices.has(sessionID) || !this.#loaded.has(sessionID) || this.#replaying.has(sessionID)) return
     const current = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))?.currentModeId
     if (!current || this.#modeChoices.get(sessionID) === current) return
-    this.#modeChoices.set(sessionID, current)
+    this.#chooseMode(sessionID, current)
     void this.#persistModeIndex()
+  }
+
+  #chooseMode(sessionID, modeID, at = Date.now()) {
+    this.#modeChoices.set(sessionID, modeID)
+    this.#modeChoiceAt.set(sessionID, at)
+  }
+
+  #forgetModeChoice(sessionID) {
+    this.#modeChoiceAt.delete(sessionID)
+    return this.#modeChoices.delete(sessionID)
+  }
+
+  async #nativeMode(sessionID) {
+    if (!this.#nativeModeReader) return undefined
+    try {
+      const mode = await this.#nativeModeReader(sessionID, this.#sessions.get(sessionID)?.cwd)
+      return typeof mode?.modeId === "string" && mode.modeId ? mode : undefined
+    } catch {
+      return undefined
+    }
   }
 
   /**
@@ -1794,7 +1821,7 @@ export class AcpService {
     if (!state?.modes.some((mode) => mode.id === preferred)) return
     try {
       await this.#applyMode(sessionID, preferred)
-      this.#modeChoices.set(sessionID, preferred)
+      this.#chooseMode(sessionID, preferred)
       await this.#persistModeIndex()
     } catch {
       // The Session is usable in the harness's default mode, which the app then shows.
@@ -1808,13 +1835,17 @@ export class AcpService {
    */
   async #restoreModeChoice(sessionID) {
     await this.#restoreModeIndex()
-    const choice = this.#modeChoices.get(sessionID)
+    const stored = this.#modeChoices.get(sessionID)
+    // Whichever is newer wins: the mode picked here, or the one the last turn ran in, wherever it
+    // was sent from (the harness's own app included).
+    const native = await this.#nativeMode(sessionID)
+    const fromHarness = Boolean(native && (!stored || native.at > (this.#modeChoiceAt.get(sessionID) ?? 0)))
+    const choice = fromHarness ? native.modeId : stored
     if (!choice) return
     const state = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
     if (!state || state.currentModeId === choice) return
     if (!state.modes.some((mode) => mode.id === choice)) {
-      this.#modeChoices.delete(sessionID)
-      void this.#persistModeIndex()
+      if (!fromHarness && this.#forgetModeChoice(sessionID)) void this.#persistModeIndex()
       return
     }
     try {
@@ -2714,7 +2745,9 @@ export class AcpService {
         if (typeof state.preferred === "string" && state.preferred && this.#preferredMode === undefined) this.#preferredMode = state.preferred
         if (state.sessions && typeof state.sessions === "object" && !Array.isArray(state.sessions)) {
           for (const [sessionID, modeID] of Object.entries(state.sessions)) {
-            if (sessionID && typeof modeID === "string" && modeID && !this.#modeChoices.has(sessionID)) this.#modeChoices.set(sessionID, modeID)
+            if (!sessionID || typeof modeID !== "string" || !modeID || this.#modeChoices.has(sessionID)) continue
+            const at = Number(state.chosenAt?.[sessionID])
+            this.#chooseMode(sessionID, modeID, Number.isFinite(at) && at > 0 ? at : 0)
           }
         }
       } catch {
@@ -2732,8 +2765,10 @@ export class AcpService {
       await mkdir(this.#snapshotDirectory, { recursive: true })
       const target = this.#modeIndexPath()
       const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`
-      const sessions = Object.fromEntries([...this.#modeChoices.entries()].sort(([left], [right]) => left.localeCompare(right)))
-      await writeFile(temporary, JSON.stringify({ version: 1, ...(this.#preferredMode ? { preferred: this.#preferredMode } : {}), sessions }), { mode: 0o600 })
+      const ids = [...this.#modeChoices.keys()].sort((left, right) => left.localeCompare(right))
+      const sessions = Object.fromEntries(ids.map((id) => [id, this.#modeChoices.get(id)]))
+      const chosenAt = Object.fromEntries(ids.flatMap((id) => this.#modeChoiceAt.get(id) ? [[id, this.#modeChoiceAt.get(id)]] : []))
+      await writeFile(temporary, JSON.stringify({ version: 1, ...(this.#preferredMode ? { preferred: this.#preferredMode } : {}), sessions, chosenAt }), { mode: 0o600 })
       await rename(temporary, target)
     })
     this.#modeIndexWrite = writing

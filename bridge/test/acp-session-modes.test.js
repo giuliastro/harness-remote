@@ -156,7 +156,8 @@ async function withStateDirectory(run) {
   try {
     await run(directory)
   } finally {
-    await rm(directory, { recursive: true, force: true })
+    // A mode the harness reports back is written in the background; let that write land first.
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }
 
@@ -201,3 +202,37 @@ test("a remembered mode the harness no longer offers is left alone", async () =>
   assert.equal(acp.current, "default")
   assert.deepEqual(acp.switches(), [])
 }))
+
+// Claude Code records the permission mode of every turn in its transcript, but its ACP adapter
+// reopens a Session in the default mode. The newer of the two wins: the mode the last turn ran in
+// (wherever it was sent from) or the one picked here.
+test("a reopened Session takes the mode its last turn ran in, unless one was picked here later", async () => withStateDirectory(async (directory) => {
+  let native = { modeId: "auto", at: Date.parse("2026-11-20T10:00:00Z") }
+  const acp = new ModeAcp()
+  const service = new AcpService(acp, { snapshotDirectory: directory, nativeModeReader: async () => native })
+  await service.messagePage("s1", { refresh: true })
+  assert.equal(acp.current, "auto", "a Session used in Auto elsewhere does not open as Manual")
+  assert.equal((await service.modes("s1")).currentModeId, "auto")
+
+  await service.setMode("s1", "plan")
+  const reopenedAcp = new ModeAcp()
+  const reopened = new AcpService(reopenedAcp, { snapshotDirectory: directory, nativeModeReader: async () => native })
+  await reopened.messagePage("s1", { refresh: true })
+  assert.equal(reopenedAcp.current, "plan", "the mode picked here is newer than the transcript's")
+
+  native = { modeId: "bypassPermissions", at: Date.now() + 60_000 }
+  const laterAcp = new ModeAcp()
+  const later = new AcpService(laterAcp, { snapshotDirectory: directory, nativeModeReader: async () => native })
+  await later.messagePage("s1", { refresh: true })
+  assert.equal(laterAcp.current, "bypassPermissions", "a turn run later in the harness's own app wins")
+}))
+
+test("a transcript mode the harness does not offer, or an unreadable transcript, keeps the default", async () => {
+  for (const reader of [async () => ({ modeId: "yolo", at: 1 }), async () => { throw new Error("unreadable") }]) {
+    const acp = new ModeAcp()
+    const service = new AcpService(acp, { nativeModeReader: reader })
+    await service.messagePage("s1", { refresh: true })
+    assert.equal(acp.current, "default")
+    assert.deepEqual(acp.switches(), [])
+  }
+})
