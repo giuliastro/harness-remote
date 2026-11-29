@@ -69,8 +69,11 @@ test("an early empty assistant envelope stays behind the shared getting-started 
   assert.match(controller, /const presentedTimeline = useMemo/)
   assert.match(controller, /message\.info\.role === "assistant"[\s\S]*!assistantMessageHasSignal\(message\)/)
   assert.match(controller, /const preparingReply = replyPending\s*\|\| \(sending && !working && !replySettling\)/)
-  assert.match(controller, /sending=\{preparingReply\}/)
-  assert.match(controller, /const freshSend = \(replyPending \|\| sending\) && sentInCurrentView/, "the getting-started label needs a reply sent while the user was watching this view, not merely a live turn whose assistant envelope has not landed yet")
+  // A prompt steered into the running turn is not a new reply: it adds no pending bubble and never
+  // reads "getting started" (the turn carries on above it, and its next words land below it).
+  assert.match(controller, /sending=\{preparingReply && !steeredReply\}/)
+  assert.match(controller, /if \(midTurn\) \{\s*(\/\/[^\n]*\n\s*)*setSteeredReply\(true\)/)
+  assert.match(controller, /const freshSend = \(replyPending \|\| sending\) && sentInCurrentView && !steeredReply/,"the getting-started label needs a reply sent while the user was watching this view, not merely a live turn whose assistant envelope has not landed yet")
   const waitingExpression = controller.match(/const waitingLabel = hasAttention[\s\S]*?is working`/)?.[0] || ""
   assert.doesNotMatch(waitingExpression, /preparingReply/, "a Session already working when it was reopened must read 'is working', never 'is getting started'")
   assert.match(waitingExpression, /freshSend/, "only a fresh Send may show the getting-started label")
