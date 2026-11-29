@@ -360,6 +360,10 @@ export function WorkThreadConversation({
   // OpenCode can acknowledge quickly and publish an empty assistant envelope before React commits
   // the transient `sending` frame. The user must still see the same pending row as every harness.
   const [replyPending, setReplyPending] = useState(false)
+  // The pending reply is the running turn carrying on after a prompt was steered into it, not a new
+  // reply starting: it reads "is working", never "getting started".
+  const [steeredReply, setSteeredReply] = useState(false)
+  useEffect(() => { if (!replyPending) setSteeredReply(false) }, [replyPending])
   // Whether the reply currently being prepared was requested from *this* view of the Session. A Send
   // made before the user navigated away must not keep labelling the live turn "getting started" when
   // they come back; only a Send made while they are watching may.
@@ -1095,7 +1099,12 @@ export function WorkThreadConversation({
           onConversationUpdateRef.current(next)
           conversationRef.current = next
           setAwaitingReplyTurnID(next.currentTurn?.id ?? null)
-          if (midTurn) setReplyPending(true)
+          if (midTurn) {
+            // Joined the live turn (Claude Code steers a prompt into the turn it is running): the
+            // work goes on below the prompt, so the reply below it is "working", not starting.
+            setSteeredReply(true)
+            setReplyPending(true)
+          }
           // The tail refresh is coalesced: while a turn streams, every event extends the same drain,
           // so awaiting it held this Send "in flight" for as long as the turn kept writing - the
           // composer stayed locked until the reply ended, which is why a prompt typed meanwhile was
@@ -1180,7 +1189,7 @@ ${current}` : text) : current)
   // of the Session. Returning to a Session that is already working - a re-opened OpenCode turn whose
   // assistant envelope has not landed yet - also enters the preparing state, but it has long since
   // started, so it must read "is working" instead.
-  const freshSend = (replyPending || sending) && sentInCurrentView
+  const freshSend = (replyPending || sending) && sentInCurrentView && !steeredReply
   // A send made while a turn runs is not a reply getting started: the daemon may queue it, and the
   // running turn keeps its own state until a new turn actually begins (see send). Counting that
   // in-flight request here flashed "getting started" over a reply that was already streaming.
@@ -1499,7 +1508,9 @@ ${current}` : text) : current)
         onAttachmentsChange={setAttachments}
         onAttachmentError={setError}
         onSend={send}
-        sending={preparingReply}
+        // A prompt steered into the running turn adds no "reply" bubble of its own: the turn keeps
+        // showing its work where it is, and what it says next lands below the prompt.
+        sending={preparingReply && !steeredReply}
         canSendWhileWaiting={midTurnSendAllowed && !routeChanged}
         sendDisabled={!interactionEnabled || hasAttention || routeBlockedByAttachments || modelBootstrapBlocked}
         composerDisabled={!interactionEnabled || modelBootstrapBlocked}

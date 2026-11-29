@@ -153,6 +153,10 @@ export const HARNESS_PROFILES = {
     }
   }),
   claude: defineAcpProvider({
+    // The harness names its Sessions (Claude Code and Codex generate titles and keep renames), and
+    // its listing carries that name. A name derived here from the first prompt made a Session show
+    // one name in the library and switch to another once opened.
+    preferListedTitles: true,
     id: "claude",
     label: "Claude Code",
     // Uses the official ACP adapter for the Claude Agent SDK. The adapter speaks ACP JSON-RPC
@@ -362,6 +366,10 @@ export const HARNESS_PROFILES = {
     }
   }),
   codex: defineAcpProvider({
+    // The harness names its Sessions (Claude Code and Codex generate titles and keep renames), and
+    // its listing carries that name. A name derived here from the first prompt made a Session show
+    // one name in the library and switch to another once opened.
+    preferListedTitles: true,
     id: "codex",
     label: "Codex",
     // Uses the official ACP adapter for the OpenAI Codex CLI. The adapter speaks ACP JSON-RPC
