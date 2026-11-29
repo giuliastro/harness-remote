@@ -134,7 +134,8 @@ export function SessionModeList({ modes, disabled = false, onChosen }: {
   const t = useTranslator()
   const { state, busy, error } = modes
 
-  if (!state?.loaded && busy) return <p className="tdw-mode-note" role="status">{t("mode.loading")}</p>
+  // A Session not opened yet may already report the mode it will open in: list that while it opens.
+  if (!state?.loaded && busy && !state?.modes.length) return <p className="tdw-mode-note" role="status">{t("mode.loading")}</p>
   if (state?.loaded && state.modes.length === 0) return <p className="tdw-mode-note">{t("mode.none")}</p>
 
   return (

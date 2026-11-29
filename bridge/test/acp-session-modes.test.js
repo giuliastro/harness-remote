@@ -236,3 +236,27 @@ test("a transcript mode the harness does not offer, or an unreadable transcript,
     assert.deepEqual(acp.switches(), [])
   }
 })
+
+// The app reads modes without opening the Session. Answering "unknown" made the control show
+// "Choose mode" until it was clicked, although the mode the Session opens in is already known.
+test("a Session not opened yet reports the mode it will open in, from the remembered catalog", async () => withStateDirectory(async (directory) => {
+  const first = new AcpService(new ModeAcp(), { snapshotDirectory: directory })
+  assert.deepEqual(await first.modes("s1"), { loaded: false, modes: [] }, "nothing is known before the harness was ever opened")
+  await first.modes("s1", { load: true })
+
+  // After a restart, nothing is open, and reading still opens nothing.
+  const acp = new ModeAcp()
+  let native
+  const restarted = new AcpService(acp, { snapshotDirectory: directory, nativeModeReader: async () => native })
+  const plain = await restarted.modes("s1")
+  assert.equal(plain.loaded, false)
+  assert.equal(plain.currentModeId, "default", "with no choice anywhere it opens in the harness default")
+  assert.equal(plain.modes.length, 5)
+
+  native = { modeId: "auto", at: Date.now() }
+  assert.equal((await restarted.modes("s1")).currentModeId, "auto", "the mode its last turn ran in")
+  await restarted.setMode("s1", "plan")
+  const again = new AcpService(new ModeAcp(), { snapshotDirectory: directory, nativeModeReader: async () => ({ modeId: "auto", at: 1 }) })
+  assert.equal((await again.modes("s1")).currentModeId, "plan", "a later choice made here")
+  assert.equal(acp.calls.filter(([method]) => method === "session/load").length, 1, "only setMode opened it")
+}))
