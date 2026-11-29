@@ -37,6 +37,13 @@ export const FolderIcon = ({ className = "", size = 20 }: { className?: string; 
   </svg>
 )
 
+export const PinIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M16 3l5 5-3 1-3 5v3l-8-8h3l5-3zM11 13l-7 7" />
+  </svg>
+)
+
 export const ChatIcon = ({ className = "", size = 20 }: { className?: string; size?: number }) => (
   <svg 
     width={size} 

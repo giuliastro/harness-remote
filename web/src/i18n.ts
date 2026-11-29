@@ -130,6 +130,19 @@ export type TranslationKey =
   | 'settings.recentsOn'
   | 'settings.recentsOff'
   | 'sf.recentGroup'
+  | 'sf.otherSessions'
+  | 'sf.moreProjects'
+  | 'sf.shownSessionCount'
+  | 'sf.clearSessionFilters'
+  | 'sf.otherSessionsHint'
+  | 'sf.pinProject'
+  | 'sf.unpinProject'
+  | 'sf.unknownActivity'
+  | 'sf.sessionReason.missing'
+  | 'sf.sessionReason.temporary'
+  | 'sf.sessionReason.worktree'
+  | 'sf.sessionReason.helper'
+  | 'sf.sessionReason.noDirectory'
   | 'settings.hideAuto'
   | 'settings.aboutSkins'
   | 'settings.aboutSkinsCount'
@@ -967,6 +980,19 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.recentsOn': 'On',
     'settings.recentsOff': 'Off',
     'sf.recentGroup': 'Recent',
+    'sf.otherSessions': 'Other sessions',
+    'sf.shownSessionCount': '{count} sessions shown',
+    'sf.clearSessionFilters': 'Clear filters',
+    'sf.moreProjects': 'Show more projects ({count})',
+    'sf.otherSessionsHint': 'Worktrees, helpers and unavailable folders',
+    'sf.pinProject': 'Pin {name}',
+    'sf.unpinProject': 'Unpin {name}',
+    'sf.unknownActivity': 'Activity date unavailable',
+    'sf.sessionReason.missing': 'Folder unavailable',
+    'sf.sessionReason.temporary': 'Temporary workspace',
+    'sf.sessionReason.worktree': 'Worktree',
+    'sf.sessionReason.helper': 'Helper session',
+    'sf.sessionReason.noDirectory': 'No working folder',
     'settings.hideAuto': 'Hide automatic Sessions',
     'settings.aboutSkins': 'Skins',
     'settings.aboutSkinsCount': '{count} skins',
@@ -1783,6 +1809,19 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.recentsOn': 'Attivo',
     'settings.recentsOff': 'Disattivo',
     'sf.recentGroup': 'Recenti',
+    'sf.otherSessions': 'Altre sessioni',
+    'sf.shownSessionCount': '{count} sessioni in vista',
+    'sf.clearSessionFilters': 'Azzera i filtri',
+    'sf.moreProjects': 'Mostra altri progetti ({count})',
+    'sf.otherSessionsHint': 'Worktree, ausiliarie e cartelle assenti',
+    'sf.pinProject': 'Fissa {name}',
+    'sf.unpinProject': 'Rimuovi {name} dai fissati',
+    'sf.unknownActivity': 'Data di attività non disponibile',
+    'sf.sessionReason.missing': 'Cartella non disponibile',
+    'sf.sessionReason.temporary': 'Cartella temporanea',
+    'sf.sessionReason.worktree': 'Worktree',
+    'sf.sessionReason.helper': 'Sessione ausiliaria',
+    'sf.sessionReason.noDirectory': 'Cartella di lavoro assente',
     'settings.hideAuto': 'Nascondi Sessioni automatiche',
     'settings.aboutSkins': 'Aspetti',
     'settings.aboutSkinsCount': '{count} aspetti',
@@ -2646,6 +2685,19 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'card.searchModels': '搜尋模型',
     'action.dismiss': '關閉',
     'sf.recentGroupHint': '所有專案中最近使用',
+    'sf.otherSessions': '其他工作階段',
+    'sf.shownSessionCount': '顯示 {count} 個工作階段',
+    'sf.clearSessionFilters': '清除篩選',
+    'sf.moreProjects': '顯示更多專案（{count}）',
+    'sf.otherSessionsHint': '工作樹、輔助工作階段與無法使用的資料夾',
+    'sf.pinProject': '釘選 {name}',
+    'sf.unpinProject': '取消釘選 {name}',
+    'sf.unknownActivity': '無活動日期',
+    'sf.sessionReason.missing': '資料夾無法使用',
+    'sf.sessionReason.temporary': '暫存工作區',
+    'sf.sessionReason.worktree': '工作樹',
+    'sf.sessionReason.helper': '輔助工作階段',
+    'sf.sessionReason.noDirectory': '無工作資料夾',
     'settings.thisComputer': '這台電腦',
     'settings.projectFolders': '專案資料夾',
     'settings.projectFoldersHint': '選擇建立本機工作階段時可用的資料夾。若未列出資料夾，會使用您的家目錄。',
@@ -3462,6 +3514,19 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'card.searchModels': '搜索模型',
     'action.dismiss': '关闭',
     'sf.recentGroupHint': '所有项目中最近使用',
+    'sf.otherSessions': '其他会话',
+    'sf.shownSessionCount': '显示 {count} 个会话',
+    'sf.clearSessionFilters': '清除筛选',
+    'sf.moreProjects': '显示更多项目（{count}）',
+    'sf.otherSessionsHint': '工作树、辅助会话和不可用文件夹',
+    'sf.pinProject': '固定 {name}',
+    'sf.unpinProject': '取消固定 {name}',
+    'sf.unknownActivity': '无活动日期',
+    'sf.sessionReason.missing': '文件夹不可用',
+    'sf.sessionReason.temporary': '临时工作区',
+    'sf.sessionReason.worktree': '工作树',
+    'sf.sessionReason.helper': '辅助会话',
+    'sf.sessionReason.noDirectory': '无工作文件夹',
     'settings.thisComputer': '这台电脑',
     'settings.projectFolders': '项目文件夹',
     'settings.projectFoldersHint': '选择创建本地会话时可用的文件夹。未列出文件夹时，会使用您的主目录。',
@@ -4231,6 +4296,19 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.recentsOn': 'Ligado',
     'settings.recentsOff': 'Desligado',
     'sf.recentGroup': 'Recentes',
+    'sf.otherSessions': 'Outras sessões',
+    'sf.shownSessionCount': '{count} sessões exibidas',
+    'sf.clearSessionFilters': 'Limpar filtros',
+    'sf.moreProjects': 'Mostrar mais projetos ({count})',
+    'sf.otherSessionsHint': 'Worktrees, sessões auxiliares e pastas indisponíveis',
+    'sf.pinProject': 'Fixar {name}',
+    'sf.unpinProject': 'Desafixar {name}',
+    'sf.unknownActivity': 'Data de atividade indisponível',
+    'sf.sessionReason.missing': 'Pasta indisponível',
+    'sf.sessionReason.temporary': 'Área de trabalho temporária',
+    'sf.sessionReason.worktree': 'Worktree',
+    'sf.sessionReason.helper': 'Sessão auxiliar',
+    'sf.sessionReason.noDirectory': 'Sem pasta de trabalho',
     'settings.hideAuto': 'Ocultar sessões automáticas',
     'settings.aboutSkins': 'Visuais',
     'settings.aboutSkinsCount': '{count} visuais',

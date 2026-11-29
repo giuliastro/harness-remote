@@ -74,8 +74,7 @@
     border-radius: 16px;
   }
 
-  /* Group heading: icon tile, name, live dot, unseen badge, count pill, turning chevron. The full path
-     is noise on a phone (it stays in the tooltip). */
+  /* Keep the path visible under the name so equally named checkouts can be distinguished. */
   :root[data-skin="compact"] .hr-native-project-heading {
     display: flex !important;
     align-items: center !important;
@@ -86,9 +85,10 @@
   }
 
   :root[data-skin="compact"] .hr-native-project-heading > span:first-child {
-    display: flex !important;
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    gap: 11px;
+    gap: 1px 10px;
     flex: 1;
     min-width: 0;
   }
@@ -96,6 +96,7 @@
   :root[data-skin="compact"] .hr-native-project-heading > span:first-child::before {
     content: "";
     flex: none;
+    grid-row: span 2;
     width: 30px;
     height: 30px;
     border-radius: 9px;
@@ -121,7 +122,12 @@
   }
 
   :root[data-skin="compact"] .hr-native-project-heading > span:first-child small {
-    display: none !important;
+    display: block !important;
+    grid-column: 2;
+    max-width: none;
+    font-size: 10.5px;
+    margin: 0;
+    color: var(--td3-muted);
   }
 
   :root[data-skin="compact"] .hr-native-project-heading > span:last-child {

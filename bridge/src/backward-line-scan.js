@@ -8,11 +8,12 @@ const BACKWARD_READ_BYTES = 64 * 1024
  * how far back the scan has reached). Breaking out of the loop stops the scan; the caller
  * keeps owning the handle.
  */
-export async function* scanLinesBackward(handle, { from }) {
+export async function* scanLinesBackward(handle, { from, minOffset = 0 }) {
+  const floor = Math.max(0, minOffset)
   let cursor = from
   let carry = Buffer.alloc(0)
-  while (cursor > 0) {
-    const start = Math.max(0, cursor - BACKWARD_READ_BYTES)
+  while (cursor > floor) {
+    const start = Math.max(floor, cursor - BACKWARD_READ_BYTES)
     const chunk = Buffer.allocUnsafe(cursor - start)
     const { bytesRead } = await handle.read(chunk, 0, chunk.length, start)
     const data = carry.length > 0

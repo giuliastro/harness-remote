@@ -364,9 +364,10 @@ class ExtensionActionAcp extends EventEmitter {
   notify() {}
 }
 
-async function startServer({ acp = new FakeAcp(), ...options } = {}) {
+async function startServer({ acp = new FakeAcp(), serviceOptions, ...options } = {}) {
   const server = createBridgeServer({
     acp,
+    serviceOptions,
     config: {
       host: "127.0.0.1",
       port: 0,
@@ -384,6 +385,37 @@ async function startServer({ acp = new FakeAcp(), ...options } = {}) {
     close: () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
   }
 }
+
+test("native session index keeps creation time unknown and uses journal activity time", async () => {
+  class TimestampAcp extends EventEmitter {
+    async start() {}
+    async listSessionPage() {
+      return { sessions: [
+        { sessionId: "pi-session", title: "PI", cwd: process.cwd(), updatedAt: "2026-01-01T00:00:00.000Z" },
+        { sessionId: "deepseek-session", title: "DeepSeek", cwd: process.cwd(), updatedAt: "2026-11-02T00:00:00.000Z" }
+      ] }
+    }
+    async listSessions() { return [] }
+    async request() { return {} }
+    notify() {}
+  }
+
+  const historyLoader = async () => []
+  historyLoader.activityAt = async (sessionID) => sessionID === "pi-session" ? 1_780_000_000_000 : 1_780_100_000_000
+  historyLoader.page = async () => assert.fail("The index must not load a transcript page")
+  const bridge = await startServer({ acp: new TimestampAcp(), backend: "pi", serviceOptions: { historyLoader } })
+  try {
+    const sessions = await readJSON(bridge.baseURL, "/experimental/session")
+    const pi = sessions.find(({ id }) => id === "pi-session")
+    const deepseek = sessions.find(({ id }) => id === "deepseek-session")
+    assert.equal(pi.time.created, 0)
+    assert.equal(pi.time.updated, 1_780_000_000_000)
+    assert.equal(deepseek.time.created, 0)
+    assert.equal(deepseek.time.updated, 1_780_100_000_000)
+  } finally {
+    await bridge.close()
+  }
+})
 
 function authHeaders() {
   return { authorization: `Basic ${Buffer.from("omp:secret").toString("base64")}` }
@@ -2605,12 +2637,17 @@ test("lightweight Session index exposes one ACP page and forwards its opaque cur
     const first = await fetch(`${bridge.baseURL}/experimental/session`, { headers: authHeaders() })
     assert.equal(first.status, 200)
     assert.equal(first.headers.get("x-next-cursor"), "opaque+/cursor==")
-    assert.deepEqual((await first.json()).map((session) => session.id), ["recent"])
+    const firstSessions = await first.json()
+    assert.deepEqual(firstSessions.map((session) => session.id), ["recent"])
+    assert.equal(firstSessions[0].directory, process.cwd(), "classification must preserve the native cwd")
+    assert.ok(["git", "directory", "worktree", "temporary", "missing", "unknown"].includes(firstSessions[0].projectDirectory?.kind))
 
     const second = await fetch(`${bridge.baseURL}/experimental/session?cursor=${encodeURIComponent("opaque+/cursor==")}`, { headers: authHeaders() })
     assert.equal(second.status, 200)
     assert.equal(second.headers.get("x-next-cursor"), null)
-    assert.deepEqual((await second.json()).map((session) => session.id), ["older"])
+    const secondSessions = await second.json()
+    assert.deepEqual(secondSessions.map((session) => session.id), ["older"])
+    assert.ok(secondSessions[0].projectDirectory, "each page receives additive directory classification")
 
     const statuses = await readJSON(bridge.baseURL, "/session/status")
     assert.deepEqual(Object.keys(statuses), ["recent"], "status polling must remain bounded to the first page")

@@ -1,10 +1,42 @@
-import { readdir, readFile, stat } from "node:fs/promises"
+import { open, readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import * as zlib from "node:zlib"
 
 const ZSTD_MAGIC = 0xfd2fb528
 const SESSION_FILE = "session.v4.jsonl.zstd"
+const ZSTD_FRAME_MARKER = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+const ACTIVITY_EVENTS = new Set(["user/message", "assistant/message", "tool/result"])
+
+async function readActivityAt(file) {
+  if (typeof zlib.zstdDecompressSync !== "function") return undefined
+  const handle = await open(file, "r")
+  try {
+    const { size } = await handle.stat()
+    const tail = Buffer.allocUnsafe(Math.min(size, 256 * 1024))
+    const { bytesRead } = await handle.read(tail, 0, tail.length, size - tail.length)
+    const buffer = tail.subarray(0, bytesRead)
+    let cursor = buffer.length
+    while (cursor > 0) {
+      const start = buffer.lastIndexOf(ZSTD_FRAME_MARKER, cursor - 1)
+      if (start < 0) break
+      const end = zstdFrameEnd(buffer, start)
+      cursor = start
+      if (!end) continue
+      try {
+        const record = JSON.parse(zlib.zstdDecompressSync(buffer.subarray(start, end), { maxOutputLength: 4 * 1024 * 1024 }))
+        if (!ACTIVITY_EVENTS.has(record?.type) || !Number.isFinite(record.time) || record.time <= 0) continue
+        if (record.type === "user/message" && record.data?.source?.kind !== "user") continue
+        return record.time
+      } catch {
+        // The tail can start in the middle of a frame or end in a frame still being appended.
+      }
+    }
+    return undefined
+  } finally {
+    await handle.close()
+  }
+}
 
 function zstdFrameEnd(buffer, start) {
   if (start + 5 > buffer.length || buffer.readUInt32LE(start) !== ZSTD_MAGIC) return undefined
@@ -189,23 +221,26 @@ function defaultSessionRoot() {
 export function createDeepseekHistoryLoader(sessionRoot = defaultSessionRoot()) {
   const files = new Map()
   const cache = new Map()
+  let indexRead
+  let indexedAt = 0
 
   async function locateSession(sessionID) {
     if (!/^[A-Za-z0-9._-]+$/.test(sessionID)) return undefined
     const known = files.get(sessionID)
     if (known) return known
     try {
-      const entries = await readdir(sessionRoot, { recursive: true, withFileTypes: true })
-      const entry = entries.find((candidate) => {
-        if (!candidate.isFile() || candidate.name !== SESSION_FILE) return false
-        const parent = candidate.parentPath ?? candidate.path
-        return parent ? path.basename(parent) === sessionID : false
-      })
-      if (!entry) return undefined
-      const parent = entry.parentPath ?? entry.path
-      const file = path.join(parent, entry.name)
-      files.set(sessionID, file)
-      return file
+      if (!indexRead && Date.now() - indexedAt >= 1_000) {
+        indexRead = readdir(sessionRoot, { recursive: true, withFileTypes: true }).then((entries) => {
+          for (const entry of entries) {
+            if (!entry.isFile() || entry.name !== SESSION_FILE) continue
+            const parent = entry.parentPath ?? entry.path
+            if (parent) files.set(path.basename(parent), path.join(parent, entry.name))
+          }
+          indexedAt = Date.now()
+        }).finally(() => { indexRead = undefined })
+      }
+      await indexRead
+      return files.get(sessionID)
     } catch (error) {
       if (error?.code === "ENOENT") return undefined
       throw error
@@ -243,14 +278,9 @@ export function createDeepseekHistoryLoader(sessionRoot = defaultSessionRoot()) 
     }
   }
 
-  loadDeepseekHistory.updatedAt = async (sessionID) => {
+  loadDeepseekHistory.activityAt = async (sessionID) => {
     const file = await locateSession(sessionID)
-    if (!file) return undefined
-    try {
-      return (await stat(file)).mtimeMs
-    } catch {
-      return undefined
-    }
+    return file ? readActivityAt(file) : undefined
   }
 
   return loadDeepseekHistory

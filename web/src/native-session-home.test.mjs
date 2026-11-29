@@ -3,53 +3,10 @@ import { readFileSync } from "node:fs"
 import { needsRailLifecycleStream } from "./components/native-session-home.tsx"
 import { createTranslator } from "./i18n.ts"
 import { federatedSessionBucket } from "./native-session-federation.ts"
-import { agentLoadAfterRead, sessionPresentation, appendCursorPage, firstMatchingOlderPage, reconcileStableSessionRecords, refreshCursorPage, sameCursorPageLineage, sessionTreeRows } from "./components/native-session-home-base.tsx"
+import { agentLoadAfterRead, sessionPresentation, appendCursorPage, compareProjectGroups, firstMatchingOlderPage, projectGroups, reconcileStableSessionRecords, refreshCursorPage, sameCursorPageLineage } from "./components/native-session-home-base.tsx"
 import { mergedAttentionSessionCount } from "./components/native-session-home-attention.tsx"
 import { canCreateNativeSession } from "./native-session-create.ts"
 import { classifyNativeSessionAttention, sessionNeedsAttention } from "./native-session-attention.ts"
-
-function item(id, parentID) {
-  return {
-    machine: { id: "machine-1", name: "Machine" },
-    record: {
-      key: id,
-      agentId: "opencode",
-      agentLabel: "OpenCode",
-      backend: "opencode",
-      transport: "http",
-      abortSupported: true,
-      modelsSupported: true,
-      session: {
-        id,
-        parentID,
-        title: id,
-        directory: "/repo",
-        time: { created: 1, updated: 1 }
-      }
-    }
-  }
-}
-
-const rows = sessionTreeRows([
-  item("child-2", "root"),
-  item("root"),
-  item("orphan", "missing"),
-  item("child-1", "root"),
-  item("cycle-a", "cycle-b"),
-  item("cycle-b", "cycle-a"),
-  item("self", "self")
-])
-
-assert.deepEqual(rows.map(({ item: row, depth }) => [row.record.session.id, depth]), [
-  ["root", 0],
-  ["child-2", 1],
-  ["child-1", 1],
-  ["orphan", 0],
-  ["self", 0],
-  ["cycle-a", 0],
-  ["cycle-b", 1]
-])
-assert.equal(new Set(rows.map(({ item: row }) => row.record.session.id)).size, 7, "cycles or missing parents must never hide or duplicate a native Session")
 
 const byID = (record) => record.id
 assert.equal(sameCursorPageLineage({ firstPageCursor: "page-2", nextCursor: "page-4" }, { firstPageCursor: "page-2", nextCursor: "page-4" }), true,
@@ -133,6 +90,43 @@ function stableItem(backend, id, updated, status = "idle", directory = "/repo") 
 }
 
 const stableKeys = (records) => records.map((entry) => entry.record.session.id)
+
+const workspaceItem = (backend, id, updated, directory, kind, root, machineID = "daemon-1") => {
+  const item = stableItem(backend, id, updated, "idle", directory)
+  item.machine = { ...item.machine, id: machineID }
+  item.machineID = machineID
+  item.record.session.projectDirectory = { kind, root }
+  return item
+}
+const mainPath = "C:/Software/Harness"
+const mainItems = [
+  workspaceItem("deepseek", "deepseek-old", 400, mainPath, "git", mainPath),
+  workspaceItem("pi", "pi-later", 800, "C:/Software/Harness/src", "git", "c:/software/harness"),
+  workspaceItem("omp", "omp-undated", 0, mainPath, "git", mainPath),
+  workspaceItem("opencode", "opencode", 600, mainPath, "git", mainPath)
+]
+const helper = workspaceItem("opencode", "helper", 950, mainPath, "git", mainPath)
+helper.record.session.parentID = "opencode"
+const library = projectGroups([
+  ...mainItems,
+  helper,
+  workspaceItem("codex", "linked", 1_200, "C:/Software/Harness-feature", "worktree", mainPath),
+  workspaceItem("claude", "gone", 1_300, "C:/Software/gone", "missing"),
+  workspaceItem("claude", "temporary", 1_400, "C:/Temp/sandbox", "temporary"),
+  workspaceItem("pi", "notes", 1_100, "C:/Notes", "directory"),
+  workspaceItem("pi", "other-machine", 1_000, mainPath, "git", mainPath, "daemon-2")
+], "Other sessions")
+const ranked = library.filter((group) => group.machine.id === "daemon-1")
+  .sort((left, right) => compareProjectGroups(left, right, new Set()))
+assert.deepEqual(ranked.map((group) => group.name), ["Harness", "Notes", "Other sessions"])
+assert.deepEqual(stableKeys(ranked[0].sessions), ["pi-later", "opencode", "deepseek-old", "omp-undated"])
+assert.deepEqual(stableKeys(ranked[2].sessions), ["temporary", "gone", "linked", "helper"])
+assert.notEqual(library.find((group) => group.machine.id === "daemon-2").pinKey, ranked[0].pinKey)
+const pin = new Set([ranked[1].pinKey])
+assert.deepEqual(ranked.sort((left, right) => compareProjectGroups(left, right, pin)).map((group) => group.name), ["Notes", "Harness", "Other sessions"])
+mainItems[0].record.session.time.updated = 900
+assert.deepEqual(stableKeys(projectGroups(mainItems, "Other sessions")[0].sessions), ["deepseek-old", "pi-later", "opencode", "omp-undated"])
+
 for (const backend of ["opencode", "codex", "claude", "omp", "pi"]) {
   let rail = reconcileStableSessionRecords([], [
     stableItem(backend, "older", 100),
@@ -407,4 +401,4 @@ assert.match(attentionSource, /If you do nothing, this request remains blocked/,
   assert.match(source, /else if \(!answeredScopes\.current\.scopes\.has\(scope\)\) next\[scope\] = AGENT_LOADING/, "the indicator follows answered harnesses, not the page cache an adapter restart clears")
 }
 
-console.log("native Session Home tree, stable rail lifecycle, create parity, attention semantics and selection UX tests passed")
+console.log("native Session Home library, stable rail lifecycle, create parity, attention semantics and selection UX tests passed")

@@ -34,6 +34,8 @@ test("PI journal loader reads the authoritative current branch without opening A
     { role: "user", text: "First prompt" },
     { role: "assistant", text: "Complete PI answer" }
   ])
+  assert.equal(await loader.activityAt(sessionID), Date.parse("2026-08-18T10:00:02.000Z"),
+    "session_info records for renames must not change the last activity")
 })
 
 test("PI journal loader follows the current leaf instead of replaying abandoned branches", async () => {

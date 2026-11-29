@@ -105,3 +105,97 @@
     grid-column: 1;
   }
 }
+
+.hr-native-project-group {
+  --hr-project-pin-space: 38px;
+  position: relative;
+}
+
+.hr-native-machine-group .hr-native-project-group.can-pin > .hr-native-project-heading {
+  padding-inline-end: var(--hr-project-pin-space) !important;
+}
+
+.hr-native-project-pin {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: 1px;
+  inset-inline-end: 1px;
+  display: grid;
+  place-items: center;
+  width: calc(var(--hr-project-pin-space) - 3px);
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--td3-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.hr-native-project-pin:hover,
+.hr-native-project-pin:focus-visible,
+.hr-native-project-pin[aria-pressed="true"] {
+  color: var(--td3-blue-text, var(--td3-text));
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.hr-native-project-pin:focus-visible {
+  outline: 2px solid var(--td3-focus, currentColor);
+  outline-offset: -2px;
+}
+
+.hr-native-project-pin[aria-pressed="true"] svg {
+  fill: color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.hr-native-project-group.secondary > .hr-native-project-heading {
+  color: var(--td3-muted);
+  border-block-start: 1px solid var(--td3-border, transparent);
+}
+
+.hr-native-session-context {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--td3-muted);
+}
+
+:root:not([data-skin="compact"]) .hr-native-project-group > .hr-native-project-heading {
+  min-height: 44px;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 9px;
+  padding-inline-start: 9px;
+  background: var(--td3-control);
+}
+
+:root:not([data-skin="compact"]) .hr-native-project-heading strong {
+  font-size: 13px;
+}
+
+:root:not([data-skin="compact"]) .hr-native-project-pin {
+  inset-block-start: 6px;
+}
+
+.hr-native-session-unknown-time {
+  color: var(--td3-muted);
+  font-size: 11px;
+}
+
+:root[data-skin="compact"] .hr-native-project-pin {
+  inset-block-start: 4px;
+  height: 44px;
+}
+
+@media (max-width: 780px), (pointer: coarse) {
+  .hr-native-project-group {
+    --hr-project-pin-space: 49px;
+  }
+
+  .hr-native-project-group > .hr-native-project-heading {
+    min-height: 46px;
+  }
+
+  .hr-native-project-pin {
+    height: 44px;
+  }
+}

@@ -53,7 +53,7 @@ test("primary product surface is Machine -> Project -> native Session", () => {
   assert.match(home, /hr-native-machine-group/)
   assert.match(home, /hr-native-project-group/)
   assert.match(home, /hr-native-session-row/)
-  assert.match(home, /sessionTreeRows/)
+  assert.match(home, /projectGroups\(shownRecords, secondaryLabel\)/)
   assert.match(attentionHome, /<NativeSessionHomeBase/, 'the Inbox must wrap rather than replace the mature Session browser')
   assert.match(attentionHome, /Authorization required/, 'permissions must be globally visible as authorization, not generic attention')
   assert.match(observer, /<WorkThreadConversation/)

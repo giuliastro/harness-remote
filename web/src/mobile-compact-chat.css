@@ -96,7 +96,7 @@
   content: none;
 }
 
-:root[data-skin="compact"] .hr-native-session-copy small:not(:has(.hr-native-session-extra, .hr-native-session-policy, .hr-native-session-child-label, .hr-native-session-changes)) {
+:root[data-skin="compact"] .hr-native-session-copy small:not(:has(.hr-native-session-extra, .hr-native-session-policy, .hr-native-session-context, .hr-native-session-changes)) {
   display: none;
 }
 
@@ -1387,9 +1387,21 @@
     display: none !important;
   }
 
-  /* Closed: only the All / Live / Attention tabs stay inline. */
-  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) > :not(.hr-native-session-filters) {
+  /* Keep the machine switcher available while the rest of search is closed. */
+  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) > :not(.hr-native-session-filters, .hr-native-session-scopes:has(.hr-native-machine-scope)) {
     display: none !important;
+  }
+
+  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) > .hr-native-session-scopes {
+    display: block !important;
+  }
+
+  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) .hr-native-scope:not(.hr-native-machine-scope) {
+    display: none !important;
+  }
+
+  :root[data-skin="compact"] .hr-native-home .hr-native-machine-scope {
+    min-height: 44px;
   }
 
   /* Open: search and every filter expand in the list's own column, above the results. A fixed
