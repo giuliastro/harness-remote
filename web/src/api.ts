@@ -290,6 +290,12 @@ function modelWireName(model?: ModelSelection) {
 }
 
 const sessionPageReads = new Map<string, ReturnType<typeof requestWithHeaders<Session[]>>>()
+function sessionPageReadKey(config: ServerConfig, path: string): string {
+  // Match the request's effective identity. This key stays in memory only until the read settles.
+  const authorization = hasCredentials(config) ? authHeader(config) : ""
+  const routing = routingHeaders(config, { preflight: !Capacitor.isNativePlatform() })
+  return JSON.stringify([baseUrl(config), config.agentId?.trim() ?? "", path, authorization, config.backend, routing])
+}
 
 export const api = {
   eventStream(config: ServerConfig) {
@@ -313,7 +319,7 @@ export const api = {
   async listGlobalSessionPage(config: ServerConfig, cursor?: string): Promise<SessionPage> {
     const path = cursor ? `/experimental/session?cursor=${encodeURIComponent(cursor)}` : "/experimental/session"
     // A machine's state change re-reads every harness: share a page read still in flight instead of queueing another.
-    const key = JSON.stringify([baseUrl(config), config.username ?? "", config.agentId ?? "", path])
+    const key = sessionPageReadKey(config, path)
     let reading = sessionPageReads.get(key)
     if (!reading) {
       reading = requestWithHeaders<Session[]>(config, path)
