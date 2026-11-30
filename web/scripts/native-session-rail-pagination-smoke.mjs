@@ -59,9 +59,10 @@ async function assertScroll(page) {
   assert.ok(await scroll.evaluate((element) => element.scrollTop > 100), "list must scroll independently")
   assert.deepEqual(await filters.boundingBox(), before, "the toolbar must remain fixed")
   assert.equal(await page.locator(".hr-native-workspace-list").evaluate((element) => element.scrollTop), 0)
+  const listTop = await scroll.evaluate((element) => element.scrollTop)
   await page.getByRole("button", { name: "New Session", exact: true }).click()
   await page.locator(".hr-native-create-panel").waitFor({ state: "visible" })
-  assert.equal(await scroll.evaluate((element) => element.scrollTop), 0, "New Session must reveal its form from the bottom")
+  assert.equal(await scroll.evaluate((element) => element.scrollTop), listTop, "New Session opens over the list without moving it")
   await page.getByRole("button", { name: "Close new Session" }).click()
 }
 try {
