@@ -184,8 +184,8 @@ export type TranslationKey =
   | 'mode.title'
   | 'mode.unknown'
   | 'mode.loading'
+  | 'mode.resolving'
   | 'mode.none'
-  | 'mode.confirmUnrestricted'
   | 'mode.failed'
   | 'card.searchModels'
   | 'action.dismiss'
@@ -1034,8 +1034,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'mode.title': 'Permission mode',
     'mode.unknown': 'Choose mode',
     'mode.loading': 'Loading the harness modes…',
+    'mode.resolving': 'Loading…',
     'mode.none': 'This harness does not offer modes.',
-    'mode.confirmUnrestricted': '{mode} skips every approval. Select it again to confirm.',
     'mode.failed': 'The mode could not be changed: {error}',
     'card.searchModels': 'Search models',
     'action.dismiss': 'Dismiss',
@@ -1863,8 +1863,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'mode.title': 'Modalità dei permessi',
     'mode.unknown': 'Scegli modalità',
     'mode.loading': 'Caricamento delle modalità dell\'harness…',
+    'mode.resolving': 'Caricamento…',
     'mode.none': 'Questo harness non offre modalità.',
-    'mode.confirmUnrestricted': '{mode} salta ogni approvazione. Selezionala di nuovo per confermare.',
     'mode.failed': 'Impossibile cambiare modalità: {error}',
     'card.searchModels': 'Cerca modelli',
     'action.dismiss': 'Chiudi',
@@ -2679,8 +2679,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'mode.title': '權限模式',
     'mode.unknown': '選擇模式',
     'mode.loading': '正在載入 harness 模式…',
+    'mode.resolving': '載入中…',
     'mode.none': '這個 harness 沒有提供模式。',
-    'mode.confirmUnrestricted': '{mode} 會略過所有核准。再選一次以確認。',
     'mode.failed': '無法變更模式：{error}',
     'card.searchModels': '搜尋模型',
     'action.dismiss': '關閉',
@@ -3508,8 +3508,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'mode.title': '权限模式',
     'mode.unknown': '选择模式',
     'mode.loading': '正在加载 harness 模式…',
+    'mode.resolving': '加载中…',
     'mode.none': '此 harness 不提供模式。',
-    'mode.confirmUnrestricted': '{mode} 会跳过所有批准。再选一次以确认。',
     'mode.failed': '无法更改模式：{error}',
     'card.searchModels': '搜索模型',
     'action.dismiss': '关闭',
@@ -4350,8 +4350,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'mode.title': 'Modo de permissões',
     'mode.unknown': 'Escolher modo',
     'mode.loading': 'Carregando os modos do harness…',
+    'mode.resolving': 'Carregando…',
     'mode.none': 'Este harness não oferece modos.',
-    'mode.confirmUnrestricted': '{mode} ignora todas as aprovações. Selecione de novo para confirmar.',
     'mode.failed': 'Não foi possível mudar o modo: {error}',
     'card.searchModels': 'Buscar modelos',
     'action.dismiss': 'Dispensar',

@@ -671,8 +671,13 @@ export class AcpService {
       this.#loaded.delete(sessionID)
       this.#restoredSnapshots.delete(sessionID)
       this.#todos.delete(sessionID)
-      this.#configOptions.delete(sessionID)
-      this.#legacyModes.delete(sessionID)
+      // Evicting a transcript does not close the harness Session: its modes and options are still
+      // what the harness holds. Dropping them made the app's mode read answer "unknown" until the
+      // transcript was read again, so the Mode control flashed "Choose mode" on large Sessions.
+      if (!this.#acpOpenSessions.has(sessionID)) {
+        this.#configOptions.delete(sessionID)
+        this.#legacyModes.delete(sessionID)
+      }
       this.#commandCatalogs.delete(sessionID)
       for (const resolve of this.#commandCatalogWaiters.get(sessionID) ?? []) resolve()
       this.#commandCatalogWaiters.delete(sessionID)
@@ -700,8 +705,23 @@ export class AcpService {
   #legacyModes = new Map()
   // The mode the user picked here. A harness reopens an unloaded Session in its own default mode, so
   // this is what is put back after an idle unload; it follows the harness when the harness itself
-  // switches (Claude Code leaving Plan), and it outlives unloads but not the Session.
+  // switches (Claude Code leaving Plan), and it outlives unloads but not the Session. It is kept on
+  // disk with the harness's preferred mode (see #modeIndexPath), so it also outlives a restart.
   #modeChoices = new Map()
+  // When each choice above was made, so a mode picked later in the harness itself can win over it.
+  #modeChoiceAt = new Map()
+  // The mode a Session last ran a turn in, read from the harness's own transcript (Claude Code):
+  // `(sessionID, cwd) => ({ modeId, at })`. A reopened Session goes back to it instead of the default.
+  #nativeModeReader
+  // The mode last picked in Harness Remote for any Session of this harness: what a new Session starts
+  // in, the way a harness's own default mode setting works.
+  #preferredMode
+  // The harness's modes and the one it reopens a Session in, as last seen on any of its Sessions:
+  // enough to say which mode a Session not opened yet will be in, without opening it.
+  #modeCatalog
+  #modeIndexLoaded = false
+  #modeIndexLoading
+  #modeIndexWrite = Promise.resolve()
   #modelSwitchMethods = new Map()
   #commandCatalogs = new Map()
   #commandCatalogWaiters = new Map()
@@ -796,6 +816,7 @@ export class AcpService {
   constructor(acp, {
     snapshotDirectory,
     historyLoader,
+    nativeModeReader,
     preserveListedTimestamps = false,
     reloadOnHistoryRefresh = true,
     replaySettleMs = 0,
@@ -876,6 +897,7 @@ export class AcpService {
     this.#acp = acp
     this.#snapshotDirectory = snapshotDirectory
     this.#historyLoader = historyLoader
+    this.#nativeModeReader = typeof nativeModeReader === "function" ? nativeModeReader : undefined
     this.#preserveListedTimestamps = preserveListedTimestamps
     this.#reloadOnHistoryRefresh = reloadOnHistoryRefresh
     this.#replaySettleMs = replaySettleMs
@@ -1234,6 +1256,7 @@ export class AcpService {
     const result = await this.#acp.request("session/new", { cwd: directory, mcpServers: [] })
     this.#acpOpenSessions.add(result.sessionId)
     this.#rememberSessionConfiguration(result.sessionId, result)
+    await this.#applyPreferredMode(result.sessionId)
     const session = {
       sessionId: result.sessionId,
       cwd: directory,
@@ -1488,7 +1511,7 @@ export class AcpService {
     await this.#persistTitleIndex()
     this.#configOptions.delete(sessionID)
     this.#legacyModes.delete(sessionID)
-    this.#modeChoices.delete(sessionID)
+    if (this.#forgetModeChoice(sessionID)) await this.#persistModeIndex()
     this.#commandCatalogs.delete(sessionID)
     for (const resolve of this.#commandCatalogWaiters.get(sessionID) ?? []) resolve()
     this.#commandCatalogWaiters.delete(sessionID)
@@ -1721,7 +1744,50 @@ export class AcpService {
     }
     const loaded = this.#configOptions.has(sessionID) || this.#legacyModes.has(sessionID)
     const state = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
-    return { loaded, ...(state ? { currentModeId: state.currentModeId, modes: state.modes } : { modes: [] }) }
+    if (state) return { loaded, currentModeId: state.currentModeId, modes: state.modes }
+    if (!loaded) {
+      // Not opened yet: answer with the mode opening it would put it in, so the control shows the
+      // Session's mode instead of "Choose mode" until someone clicks it.
+      const predicted = await this.#predictedModes(sessionID)
+      if (predicted) return { loaded, ...predicted }
+    }
+    return { loaded, modes: [] }
+  }
+
+  async #predictedModes(sessionID) {
+    await this.#restoreModeIndex()
+    const catalog = this.#modeCatalog
+    if (!catalog?.modes?.length) return undefined
+    const { choice } = await this.#modeToRestore(sessionID)
+    const offered = (modeID) => typeof modeID === "string" && catalog.modes.some((mode) => mode.id === modeID)
+    const currentModeId = offered(choice) ? choice : offered(catalog.defaultModeId) ? catalog.defaultModeId : undefined
+    return currentModeId ? { currentModeId, modes: catalog.modes } : undefined
+  }
+
+  /**
+   * Remember the harness's modes. Its default is learned only from a Session it has just created: a
+   * reopened one can report the mode its harness process already had it in (Claude Code keeps a
+   * Session it still holds in Bypass), which is not what a Session opens in.
+   */
+  async #rememberModeCatalog(state, { created = false } = {}) {
+    if (!state?.modes?.length) return
+    const defaultModeId = created && typeof state.currentModeId === "string" ? state.currentModeId : this.#modeCatalog?.defaultModeId
+    const catalog = { modes: state.modes, ...(defaultModeId ? { defaultModeId } : {}), createdDefault: true }
+    if (JSON.stringify(catalog) === JSON.stringify(this.#modeCatalog)) return
+    this.#modeCatalog = catalog
+    await this.#persistModeIndex()
+  }
+
+  /**
+   * The mode a Session is put in when opened. Whichever is newer wins: the mode picked here, or the
+   * one the last turn ran in, wherever it was sent from (the harness's own app included).
+   */
+  async #modeToRestore(sessionID) {
+    await this.#restoreModeIndex()
+    const stored = this.#modeChoices.get(sessionID)
+    const native = await this.#nativeMode(sessionID)
+    const fromHarness = Boolean(native && (!stored || native.at > (this.#modeChoiceAt.get(sessionID) ?? 0)))
+    return { choice: fromHarness ? native.modeId : stored, fromHarness }
   }
 
   /**
@@ -1730,12 +1796,15 @@ export class AcpService {
    */
   async setMode(sessionID, modeID) {
     if (typeof modeID !== "string" || !modeID) throw new Error("A mode id is required")
+    await this.#restoreModeIndex()
     await this.#requireSession(sessionID)
     await this.#withNativeSession(sessionID, async () => {
       await this.#loadForConfigOptions(sessionID)
       await this.#applyMode(sessionID, modeID)
     })
-    this.#modeChoices.set(sessionID, modeID)
+    this.#chooseMode(sessionID, modeID)
+    this.#preferredMode = modeID
+    await this.#persistModeIndex()
     this.#emit("session.updated", sessionID)
     return this.modes(sessionID)
   }
@@ -1767,7 +1836,50 @@ export class AcpService {
   #followHarnessMode(sessionID) {
     if (!this.#modeChoices.has(sessionID) || !this.#loaded.has(sessionID) || this.#replaying.has(sessionID)) return
     const current = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))?.currentModeId
-    if (current) this.#modeChoices.set(sessionID, current)
+    if (!current || this.#modeChoices.get(sessionID) === current) return
+    this.#chooseMode(sessionID, current)
+    void this.#persistModeIndex()
+  }
+
+  #chooseMode(sessionID, modeID, at = Date.now()) {
+    this.#modeChoices.set(sessionID, modeID)
+    this.#modeChoiceAt.set(sessionID, at)
+  }
+
+  #forgetModeChoice(sessionID) {
+    this.#modeChoiceAt.delete(sessionID)
+    return this.#modeChoices.delete(sessionID)
+  }
+
+  async #nativeMode(sessionID) {
+    if (!this.#nativeModeReader) return undefined
+    try {
+      const mode = await this.#nativeModeReader(sessionID, this.#sessions.get(sessionID)?.cwd)
+      return typeof mode?.modeId === "string" && mode.modeId ? mode : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * A new Session starts in the mode last picked for this harness. A preferred mode the harness no
+   * longer offers is left alone: the Session keeps the harness's own default.
+   */
+  async #applyPreferredMode(sessionID) {
+    await this.#restoreModeIndex()
+    const created = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
+    await this.#rememberModeCatalog(created, { created: true })
+    const preferred = this.#preferredMode
+    if (!preferred) return
+    const state = created
+    if (!state?.modes.some((mode) => mode.id === preferred)) return
+    try {
+      await this.#applyMode(sessionID, preferred)
+      this.#chooseMode(sessionID, preferred)
+      await this.#persistModeIndex()
+    } catch {
+      // The Session is usable in the harness's default mode, which the app then shows.
+    }
   }
 
   /**
@@ -1776,12 +1888,16 @@ export class AcpService {
    * for every edit. A mode the harness no longer offers is dropped rather than retried forever.
    */
   async #restoreModeChoice(sessionID) {
-    const choice = this.#modeChoices.get(sessionID)
-    if (!choice) return
+    // Loaded first: remembering the catalog writes the index, which must not drop stored choices.
+    await this.#restoreModeIndex()
     const state = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
+    // Just reopened, so the harness reports its own default here.
+    await this.#rememberModeCatalog(state)
+    const { choice, fromHarness } = await this.#modeToRestore(sessionID)
+    if (!choice) return
     if (!state || state.currentModeId === choice) return
     if (!state.modes.some((mode) => mode.id === choice)) {
-      this.#modeChoices.delete(sessionID)
+      if (!fromHarness && this.#forgetModeChoice(sessionID)) void this.#persistModeIndex()
       return
     }
     try {
@@ -2664,6 +2780,61 @@ export class AcpService {
     })
     this.#titleIndexWrite = writing
     await writing
+  }
+
+  #modeIndexPath() {
+    return path.join(this.#snapshotDirectory, "session-modes.json")
+  }
+
+  async #restoreModeIndex() {
+    if (this.#modeIndexLoading) return this.#modeIndexLoading
+    if (!this.#snapshotDirectory || this.#modeIndexLoaded) return
+    const loading = (async () => {
+      this.#modeIndexLoaded = true
+      try {
+        const state = JSON.parse(await readFile(this.#modeIndexPath(), "utf8"))
+        if (state?.version !== 1) return
+        if (typeof state.preferred === "string" && state.preferred && this.#preferredMode === undefined) this.#preferredMode = state.preferred
+        const catalog = state.catalog
+        if (this.#modeCatalog === undefined && Array.isArray(catalog?.modes) && catalog.modes.length) {
+          // A default recorded before `createdDefault` may come from a reopened Session: not trusted.
+          const defaultModeId = catalog.createdDefault === true && typeof catalog.defaultModeId === "string" ? catalog.defaultModeId : undefined
+          this.#modeCatalog = { modes: catalog.modes.filter((mode) => typeof mode?.id === "string" && mode.id), ...(defaultModeId ? { defaultModeId } : {}), createdDefault: true }
+        }
+        if (state.sessions && typeof state.sessions === "object" && !Array.isArray(state.sessions)) {
+          for (const [sessionID, modeID] of Object.entries(state.sessions)) {
+            if (!sessionID || typeof modeID !== "string" || !modeID || this.#modeChoices.has(sessionID)) continue
+            const at = Number(state.chosenAt?.[sessionID])
+            this.#chooseMode(sessionID, modeID, Number.isFinite(at) && at > 0 ? at : 0)
+          }
+        }
+      } catch {
+        // A missing or unreadable index only means nothing was remembered yet; the harness defaults apply.
+      }
+    })()
+    this.#modeIndexLoading = loading
+    try { await loading } finally { this.#modeIndexLoading = undefined }
+  }
+
+  async #persistModeIndex() {
+    if (!this.#snapshotDirectory) return
+    const previous = this.#modeIndexWrite
+    const writing = previous.catch(() => undefined).then(async () => {
+      await mkdir(this.#snapshotDirectory, { recursive: true })
+      const target = this.#modeIndexPath()
+      const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`
+      const ids = [...this.#modeChoices.keys()].sort((left, right) => left.localeCompare(right))
+      const sessions = Object.fromEntries(ids.map((id) => [id, this.#modeChoices.get(id)]))
+      const chosenAt = Object.fromEntries(ids.flatMap((id) => this.#modeChoiceAt.get(id) ? [[id, this.#modeChoiceAt.get(id)]] : []))
+      await writeFile(temporary, JSON.stringify({ version: 1, ...(this.#preferredMode ? { preferred: this.#preferredMode } : {}), ...(this.#modeCatalog ? { catalog: this.#modeCatalog } : {}), sessions, chosenAt }), { mode: 0o600 })
+      await rename(temporary, target)
+    })
+    this.#modeIndexWrite = writing
+    try {
+      await writing
+    } catch {
+      // Remembering the mode is a convenience; failing to write it must not fail the switch itself.
+    }
   }
 
   #deletedSessionIndexPath() {

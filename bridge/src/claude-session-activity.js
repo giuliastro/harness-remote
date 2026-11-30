@@ -100,3 +100,40 @@ export function createClaudeSessionActivityReader({ projectsRoot, now, locate = 
   }
 }
 
+/**
+ * The permission mode a Claude Code Session last ran a turn in, wherever that turn was sent from.
+ * Claude Code records it on each user message (`permissionMode`) but the ACP adapter reopens every
+ * Session in its default mode, so without this a Session used in Auto read as Manual here.
+ * Returns `{ modeId, at }`, `at` being when that message was sent.
+ */
+export function createClaudeSessionModeReader({ projectsRoot, now, locate = createClaudeTranscriptLocator({ projectsRoot, now }) } = {}) {
+  const cache = new Map()
+  return async function claudeSessionMode(sessionID, cwd) {
+    const file = await locate(sessionID, cwd)
+    if (!file) return undefined
+    const { size, mtimeMs } = await stat(file)
+    const cached = cache.get(file)
+    if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached.mode
+    let mode
+    const handle = await open(file, "r")
+    try {
+      for await (const { line } of scanLinesBackward(handle, { from: size, minOffset: size - ACTIVITY_SCAN_BYTES })) {
+        if (!line.includes('"permissionMode"')) continue
+        let record
+        try {
+          record = JSON.parse(line.toString("utf8"))
+        } catch {
+          continue
+        }
+        if (typeof record?.permissionMode !== "string" || !record.permissionMode) continue
+        const at = Date.parse(record.timestamp ?? "")
+        mode = { modeId: record.permissionMode, at: Number.isFinite(at) ? at : 0 }
+        break
+      }
+    } finally {
+      await handle.close()
+    }
+    cache.set(file, { size, mtimeMs, mode })
+    return mode
+  }
+}

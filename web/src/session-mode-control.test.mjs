@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { api } from './api.ts'
-import { SessionModeList, SessionModeMenu } from './components/session-mode-control.tsx'
+import { SessionModeList, SessionModeMenu, nextSessionModeState } from './components/session-mode-control.tsx'
 
 const config = { backend: 'claude', host: 'mode-machine.invalid', port: 4097, username: 'harness', password: 'secret' }
 const originalFetch = globalThis.fetch
@@ -69,6 +69,26 @@ assert.equal(renderToStaticMarkup(createElement(SessionModeMenu, { modes: modes(
 // Before the Session is open the toolbar still offers the picker, which is what opens it.
 const unknown = renderToStaticMarkup(createElement(SessionModeMenu, { modes: modes({ loaded: false, modes: [] }) }))
 assert.match(unknown, /class="tdw-mode-trigger"/)
+
+// While the mode is still being read the control says so and cannot be used: a working "Choose mode"
+// that the real mode then replaced seconds later read as a choice that did not stick.
+const resolving = renderToStaticMarkup(createElement(SessionModeMenu, { modes: modes(null, { resolving: true }) }))
+assert.match(resolving, /class="tdw-mode-trigger"[^>]*disabled=""/)
+assert.match(resolving, /aria-busy="true"/)
+assert.doesNotMatch(resolving, /Choose mode/)
+assert.doesNotMatch(unknown, /disabled=""/, "once the read gave up, the picker opens the Session")
+
+// A read that answers "not loaded" means the bridge does not know right now (a large transcript was
+// evicted, the Session is reopening), not that the mode changed. Showing it reset the control to
+// "Choose mode" for about a second while the user was typing.
+const notKnownNow = { loaded: false, modes: [] }
+assert.equal(nextSessionModeState(claudeModes, notKnownNow), claudeModes, 'an unknown answer keeps the last known modes')
+assert.equal(nextSessionModeState(null, notKnownNow), notKnownNow, 'with nothing known yet the unknown answer is shown')
+const switched = { ...claudeModes, currentModeId: 'acceptEdits' }
+assert.equal(nextSessionModeState(claudeModes, switched), switched, 'a real answer always wins')
+
+// One tap switches, an unrestricted mode included: there is no confirmation step any more.
+assert.doesNotMatch(list, /confirming|tdw-mode-option-warning|again to confirm/i)
 
 // An unrestricted current mode tints the toolbar control.
 const bypass = { ...claudeModes, currentModeId: 'bypassPermissions' }

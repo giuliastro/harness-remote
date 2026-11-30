@@ -45,7 +45,10 @@ export type SessionMode = {
   unrestricted?: boolean
 }
 
-/** `loaded: false` means the bridge has not opened the Session yet, so its modes are not known. */
+/**
+ * `loaded: false` means the bridge has not opened the Session yet. Its modes may still be given: the
+ * harness's known modes and the one opening the Session would put it in.
+ */
 export type SessionModeState = {
   loaded: boolean
   currentModeId?: string

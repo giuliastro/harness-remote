@@ -23,11 +23,42 @@ export type SessionModes = {
   /** The user opened the picker: open the Session if its modes are not known yet. */
   open: () => Promise<void>
   select: (modeId: string) => Promise<void>
+  /**
+   * The Session's mode is not known yet. It is being read, or the Session is still opening and the
+   * bridge answers once it is open. The control shows "Loading" and cannot be used meanwhile; a
+   * "Choose mode" that worked and was then overwritten by the real mode a few seconds later
+   * looked like a choice that did not stick.
+   */
+  resolving: boolean
 }
 
 /**
- * The selected Session's harness modes. A mode is the harness's own state, so this never keeps a
- * preference of its own: it shows what the bridge reports and asks the bridge to switch.
+ * The last mode state known per Session. A read that answers "not loaded" means the bridge does not
+ * know right now (the transcript was evicted, the Session is reopening), not that the mode changed;
+ * and the toolbar can drop its target for a moment while the conversation re-renders. Either used to
+ * reset the control to "Choose mode" for about a second. Bounded, since it only smooths over gaps.
+ */
+const lastKnownModes = new Map<string, SessionModeState>()
+const MODE_RESOLVE_INTERVAL_MS = 1_500
+const MODE_RESOLVE_POLLS = 20
+const LAST_KNOWN_MODES_LIMIT = 64
+
+function rememberModes(key: string, state: SessionModeState): void {
+  lastKnownModes.delete(key)
+  lastKnownModes.set(key, state)
+  if (lastKnownModes.size > LAST_KNOWN_MODES_LIMIT) lastKnownModes.delete(lastKnownModes.keys().next().value!)
+}
+
+/** What a read means for what is shown: an unknown answer keeps the last known modes. */
+export function nextSessionModeState(previous: SessionModeState | null, read: SessionModeState): SessionModeState {
+  if (!read.loaded && previous?.loaded) return previous
+  return read
+}
+
+/**
+ * The selected Session's harness modes. A mode is the harness's own state: this shows what the bridge
+ * reports and asks the bridge to switch. The bridge remembers the choice, per Session and as the
+ * harness's default for new Sessions.
  */
 export function useSessionModes(target: SessionModeTarget | undefined): SessionModes {
   const [state, setState] = useState<SessionModeState | null>(null)
@@ -37,15 +68,20 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
   targetRef.current = target
   const generation = useRef(0)
   const key = target ? `${target.agentID}\n${target.sessionID}\n${target.directory ?? ""}` : ""
+  const keyRef = useRef(key)
+  keyRef.current = key
 
   const read = useCallback(async (openSession: boolean) => {
     const current = targetRef.current
     if (!current) return
     const id = generation.current
+    const readKey = keyRef.current
     try {
       const next = await api.loadSessionModes(current.config, current.sessionID, current.directory, openSession)
       if (generation.current !== id) return
-      setState(next)
+      const shown = nextSessionModeState(lastKnownModes.get(readKey) ?? null, next)
+      if (shown.loaded) rememberModes(readKey, shown)
+      setState(shown)
       setError(null)
     } catch (reason) {
       if (generation.current !== id) return
@@ -56,13 +92,35 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
 
   useEffect(() => {
     generation.current += 1
-    setState(null)
+    setState(key ? lastKnownModes.get(key) ?? null : null)
     setError(null)
     setBusy(false)
     if (key) void read(false)
   }, [key, read])
 
   const refresh = useCallback(() => read(false), [read])
+
+  // Until the mode is known, ask again often: answering is a cheap in-memory read on the bridge, and
+  // the Session opening (for its models or its first prompt) is what makes it known. Bounded, so a
+  // harness that cannot say before the Session is opened ends on "Choose mode" instead.
+  const known = Boolean(state && (state.loaded || state.currentModeId))
+  const [pollingDone, setPollingDone] = useState(false)
+  useEffect(() => {
+    setPollingDone(false)
+    if (!key || known) return
+    let tries = 0
+    const timer = window.setInterval(() => {
+      tries += 1
+      if (tries > MODE_RESOLVE_POLLS) {
+        window.clearInterval(timer)
+        setPollingDone(true)
+        return
+      }
+      void read(false)
+    }, MODE_RESOLVE_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [key, known, read])
+  const resolving = Boolean(key) && !known && !pollingDone
 
   const open = useCallback(async () => {
     if (state?.loaded) return
@@ -82,6 +140,7 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
     setError(null)
     try {
       const next = await api.setSessionMode(current.config, current.sessionID, modeId, current.directory)
+      if (next.loaded) rememberModes(keyRef.current, next)
       if (generation.current === id) setState(next)
     } catch (reason) {
       if (generation.current === id) setError(reason instanceof Error ? reason.message : String(reason))
@@ -91,12 +150,12 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
   }, [])
 
   const current = state?.modes.find((mode) => mode.id === state.currentModeId)
-  return { state, busy, error, current, refresh, open, select }
+  return { state, busy, error, current, refresh, open, select, resolving }
 }
 
 /**
- * The modes as a list of choices. A mode that removes every approval needs a second tap, so a stray
- * tap on a phone cannot turn approvals off.
+ * The modes as a list of choices. One tap switches, a mode that removes every approval included: it
+ * stays tinted in the list and on the Mode control while it is on.
  */
 export function SessionModeList({ modes, disabled = false, onChosen }: {
   modes: SessionModes
@@ -104,46 +163,36 @@ export function SessionModeList({ modes, disabled = false, onChosen }: {
   onChosen?: () => void
 }) {
   const t = useTranslator()
-  const [confirming, setConfirming] = useState<string | null>(null)
   const { state, busy, error } = modes
 
-  useEffect(() => setConfirming(null), [state?.currentModeId])
-
-  if (!state?.loaded && busy) return <p className="tdw-mode-note" role="status">{t("mode.loading")}</p>
+  // A Session not opened yet may already report the mode it will open in: list that while it opens.
+  if (!state?.loaded && busy && !state?.modes.length) return <p className="tdw-mode-note" role="status">{t("mode.loading")}</p>
   if (state?.loaded && state.modes.length === 0) return <p className="tdw-mode-note">{t("mode.none")}</p>
 
   return (
     <div className="tdw-mode-list" role="radiogroup" aria-label={t("mode.title")}>
       {state?.modes.map((mode) => {
         const selected = mode.id === state.currentModeId
-        const pending = confirming === mode.id
         return (
           <button
             key={mode.id}
             type="button"
             role="radio"
             aria-checked={selected}
-            className={`tdw-mode-option${selected ? " selected" : ""}${mode.unrestricted ? " unrestricted" : ""}${pending ? " confirming" : ""}`}
+            className={`tdw-mode-option${selected ? " selected" : ""}${mode.unrestricted ? " unrestricted" : ""}`}
             disabled={disabled || busy}
             onClick={() => {
               if (selected) {
                 onChosen?.()
                 return
               }
-              if (mode.unrestricted && !pending) {
-                setConfirming(mode.id)
-                return
-              }
-              setConfirming(null)
               void modes.select(mode.id).then(() => onChosen?.())
             }}
           >
             <span className="tdw-mode-option-radio" aria-hidden="true" />
             <span className="tdw-mode-option-text">
               <strong>{mode.name}</strong>
-              {pending
-                ? <small className="tdw-mode-option-warning">{t("mode.confirmUnrestricted", { mode: mode.name })}</small>
-                : mode.description ? <small>{mode.description}</small> : null}
+              {mode.description ? <small>{mode.description}</small> : null}
             </span>
           </button>
         )
@@ -179,7 +228,8 @@ export function SessionModeMenu({ modes, disabled = false }: { modes: SessionMod
         aria-haspopup="dialog"
         aria-expanded={open}
         title={current?.description || t("mode.title")}
-        disabled={disabled}
+        disabled={disabled || modes.resolving}
+        aria-busy={modes.resolving || undefined}
         onClick={() => {
           const next = !open
           setOpen(next)
@@ -188,7 +238,7 @@ export function SessionModeMenu({ modes, disabled = false }: { modes: SessionMod
       >
         <ShieldIcon size={13} className="tdw-bar-field-icon" />
         <span className="tdw-mode-control-label">{t("mode.label")}</span>
-        <span className="tdw-mode-value">{current?.name ?? t("mode.unknown")}</span>
+        <span className="tdw-mode-value">{current?.name ?? t(modes.resolving ? "mode.resolving" : "mode.unknown")}</span>
         <ChevronDownIcon size={12} />
       </button>
       {open ? (
