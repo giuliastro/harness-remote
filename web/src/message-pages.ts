@@ -120,14 +120,21 @@ export function mergeLatestMessagePage(
       .map(visibleText)
       .join("")
       .replace(/\s+/g, "")
+    const latestAssistantCreated = new Set(latest
+      .filter((message) => message.info.role === "assistant")
+      .map((message) => Number(message.info.time?.created) || 0)
+      .filter(Boolean))
     for (const message of existing.slice(firstOverlap)) {
       if (latestIDs.has(message.info.id) || message.info.role !== "assistant") continue
       const text = visibleText(message).trim()
       if (!text) continue
       if (latestText.includes(text.replace(/\s+/g, ""))) continue
+      const created = Number(message.info.time?.created) || 0
+      // The page already carries the assistant step at this clock: it is the same step under a new
+      // id (a live-to-journal switch), not a step the journal has not filed yet. Its text wins.
+      if (created && latestAssistantCreated.has(created)) continue
       // Put it back where it happened: the page may already carry the next user prompt, and
       // appending the answer after it would attach the previous reply to the new turn.
-      const created = Number(message.info.time?.created) || 0
       const at = created > 0
         ? merged.findIndex((candidate) => (Number(candidate.info.time?.created) || 0) > created)
         : -1
