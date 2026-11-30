@@ -546,13 +546,10 @@ async function assertStartupTransitionContract(browser, viewport, mobile) {
   assert.equal(await page.locator(".hr-native-workspace-empty.hr-native-startup.offline").count(), 0, "startup must not claim all machines are disconnected while Sessions are still loading")
   assert.equal(await page.locator(".hr-native-machine-group.offline").count(), 0, "an already-connected machine must not render offline during Session discovery")
   const newSession = page.getByRole("button", { name: "New Session" })
-  if (mobile) {
-    await newSession.waitFor({ state: "visible", timeout: 12_000 })
-    assert.equal(await newSession.isDisabled(), true, "New Session must remain disabled until Session discovery settles")
-  } else {
-    assert.equal(await newSession.isVisible().catch(() => false), false,
-      "the desktop rail must not show New Session while the first Session discovery is blocked")
-  }
+  // The classic skin has no top-bar New Session: on phone and desktop alike the only one lives in
+  // the rail toolbar, which stays hidden until the first discovery settles.
+  assert.equal(await newSession.isVisible().catch(() => false), false,
+    "the rail must not show New Session while the first Session discovery is blocked")
 
   releaseBlockedSessionList?.()
   await page.getByRole("button", { name: /PI v3-first regression session/ }).waitFor({ state: "visible", timeout: 12_000 })
@@ -826,7 +823,7 @@ async function assertCreateSessionContract(browser, viewport, mobile) {
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
 
   await page.getByRole("button", { name: "New Session" }).click()
-  await page.getByRole("group", { name: "Create native Session" }).waitFor({ state: "visible" })
+  await page.getByRole("dialog", { name: "Create native Session" }).waitFor({ state: "visible" })
   await page.getByPlaceholder("New PI Session").fill(CREATE_TITLE)
   await page.getByRole("button", { name: "Create Session" }).click()
 

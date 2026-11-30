@@ -240,7 +240,8 @@ async function assertSessionFirstHome(page, mobile) {
     await sessionsButton.waitFor({ state: "visible" })
     assert.equal(await sessionsButton.getAttribute("aria-current"), "page", "Sessions must be the mobile product entry")
   } else {
-    await sessions.getByText("Sessions", { exact: true }).first().waitFor({ state: "visible" })
+    // The rail no longer carries a "Sessions" heading; its home surface is the desktop entry marker.
+    await sessions.locator(".hr-native-home").first().waitFor({ state: "visible" })
   }
   await noOverflow(page, mobile ? "Session-first mobile home" : "Session-first desktop home")
 }
@@ -254,7 +255,7 @@ async function assertConfiguredMachines(page, label) {
 
 async function newSessionAudit(page, label) {
   await page.getByRole("button", { name: "New Session" }).click()
-  const group = page.getByRole("group", { name: "Create native Session" })
+  const group = page.getByRole("dialog", { name: "Create native Session" })
   await group.waitFor({ state: "visible" })
 
   // New Session is machine-scoped: one machine is chosen first and the Projects and agents offered
