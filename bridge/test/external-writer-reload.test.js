@@ -84,3 +84,21 @@ test("a harness without a transcript reader never reopens on its own", async () 
   await texts(service)
   assert.equal(acp.calls.filter((method) => method === "session/close").length, 0)
 })
+
+test("while the other client still holds the Session, nothing is replayed until it lets go", async () => {
+  const acp = new TranscriptAcp()
+  let otherClientBusy = false
+  const service = new AcpService(acp, { nativeActivityReader: async () => acp.journalAt, canUnloadIdleSession: async () => !otherClientBusy })
+  await texts(service)
+  const loads = () => acp.calls.filter((method) => method === "session/load").length
+  const before = loads()
+
+  otherClientBusy = true
+  acp.writeElsewhere("still working", "partial")
+  await texts(service)
+  await texts(service)
+  assert.equal(loads(), before, "replaying the adapter's own memory would bring nothing new, at the cost of the whole transcript")
+
+  otherClientBusy = false
+  assert.deepEqual(await texts(service), ["first", "one", "still working", "partial"], "the next read after it lets go reopens the Session")
+})

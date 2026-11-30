@@ -1619,9 +1619,11 @@ export class AcpService {
     let reloaded = false
     if (!refresh && !before && await this.#writtenElsewhere(sessionID)) {
       // Close the adapter's copy so the next read opens the Session from its transcript: an adapter
-      // that still holds it open replays its own memory, without the other client's turns.
-      reloaded = true
-      if (!await this.#unloadSession(sessionID)) refresh = true
+      // that still holds it open replays its own memory, without the other client's turns. While the
+      // other client is still working the close is refused, and replaying that memory would cost a
+      // whole transcript for nothing; the next read tries again.
+      if (await this.#unloadSession(sessionID)) reloaded = true
+      else this.#externalReloadAt.delete(sessionID)
     }
     const journalUnknown = Boolean(this.#nativeActivityReader) && !this.#knownJournalAt.has(sessionID)
     if (

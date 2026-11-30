@@ -1075,6 +1075,8 @@ export function NativeSessionHome({
 
   useEffect(() => {
     if (!selectedKey || clickedRowKeyRef.current === selectedKey) return
+    // Selected from elsewhere (a notification, a link): that row is not where the user is looking.
+    clickedRowKeyRef.current = null
     const frame = window.requestAnimationFrame(() => {
       selectedRowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
     })
