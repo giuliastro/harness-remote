@@ -1922,6 +1922,14 @@ export class AcpService {
   async commands(sessionID) {
     if (sessionID) {
       if (!this.#commandCatalogs.has(sessionID)) {
+        // Commands only arrive with an ACP session/load, which replays a journal-backed transcript
+        // and can serialize or outright fail behind another writer. Opening a Session is a read:
+        // it must not be made to wait on a replay just so the slash menu can be populated. The
+        // catalog is harness-wide, so another open Session answers instead; the real catalog
+        // arrives with the first prompt that opens this one.
+        if (this.#historyLoader && this.#journalSeedsOwnedTranscript()) {
+          return commandInfoList([...this.#commandCatalogs.values()].at(-1) ?? [])
+        }
         await this.#load(sessionID, true, true)
         await this.#waitForCommandCatalog(sessionID)
       }
