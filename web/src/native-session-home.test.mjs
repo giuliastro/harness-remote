@@ -6,6 +6,7 @@ import { federatedSessionBucket } from "./native-session-federation.ts"
 import { agentLoadAfterRead, sessionPresentation, appendCursorPage, compareProjectGroups, firstMatchingOlderPage, projectGroups, reconcileStableSessionRecords, refreshCursorPage, sameCursorPageLineage } from "./components/native-session-home-base.tsx"
 import { mergedAttentionSessionCount } from "./components/native-session-home-attention.tsx"
 import { canCreateNativeSession } from "./native-session-create.ts"
+import { secondarySessionReason } from "./session-library.ts"
 import { classifyNativeSessionAttention, sessionNeedsAttention } from "./native-session-attention.ts"
 
 const byID = (record) => record.id
@@ -99,6 +100,21 @@ const workspaceItem = (backend, id, updated, directory, kind, root, machineID = 
   return item
 }
 const mainPath = "C:/Software/Harness"
+// A linked worktree is a real checkout the user chose, not a helper workspace. Only the paths
+// Harness Remote generates for tasks (".worktrees/...", ".claude/worktrees/...") stay secondary.
+assert.equal(secondarySessionReason({
+  directory: "C:/Software/Harness-feature",
+  projectDirectory: { kind: "worktree", root: mainPath }
+}), undefined, "a user-created git worktree must remain a first-class Project")
+assert.equal(secondarySessionReason({
+  directory: "C:/Software/Harness/.worktrees/task",
+  projectDirectory: { kind: "worktree", root: mainPath }
+}), "worktree", "a generated worktree remains a secondary Session")
+assert.equal(secondarySessionReason({
+  directory: "C:/Software/Harness/.claude/worktrees/task"
+}), "worktree", "legacy discovery without projectDirectory still recognises generated workspaces")
+assert.equal(secondarySessionReason({ directory: "C:/Software/Harness-feature" }), undefined,
+  "legacy discovery without projectDirectory keeps a real checkout first-class")
 const mainItems = [
   workspaceItem("deepseek", "deepseek-old", 400, mainPath, "git", mainPath),
   workspaceItem("pi", "pi-later", 800, "C:/Software/Harness/src", "git", "c:/software/harness"),
@@ -110,7 +126,10 @@ helper.record.session.parentID = "opencode"
 const library = projectGroups([
   ...mainItems,
   helper,
+  // Recently used linked worktree: must join its Project and be eligible for Recent.
   workspaceItem("codex", "linked", 1_200, "C:/Software/Harness-feature", "worktree", mainPath),
+  // Generated task workspace: stays in "Other sessions".
+  workspaceItem("codex", "generated", 1_250, "C:/Software/Harness/.worktrees/task", "worktree", mainPath),
   workspaceItem("claude", "gone", 1_300, "C:/Software/gone", "missing"),
   workspaceItem("claude", "temporary", 1_400, "C:/Temp/sandbox", "temporary"),
   workspaceItem("pi", "notes", 1_100, "C:/Notes", "directory"),
@@ -119,12 +138,14 @@ const library = projectGroups([
 const ranked = library.filter((group) => group.machine.id === "daemon-1")
   .sort((left, right) => compareProjectGroups(left, right, new Set()))
 // Recency alone orders unpinned Projects: a git checkout does not outrank a folder used later.
-assert.deepEqual(ranked.map((group) => group.name), ["Notes", "Harness", "Other sessions"])
-assert.deepEqual(stableKeys(ranked[1].sessions), ["pi-later", "opencode", "deepseek-old", "omp-undated"])
-assert.deepEqual(stableKeys(ranked[2].sessions), ["temporary", "gone", "linked", "helper"])
+assert.deepEqual(ranked.map((group) => group.name), ["Harness", "Notes", "Other sessions"])
+assert.equal(ranked[0].secondary, false, "a linked worktree joins its Project instead of Other sessions")
+assert.equal(ranked[2].secondary, true)
+assert.deepEqual(stableKeys(ranked[0].sessions), ["linked", "pi-later", "opencode", "deepseek-old", "omp-undated"])
+assert.deepEqual(stableKeys(ranked[2].sessions), ["temporary", "gone", "generated", "helper"])
 assert.notEqual(library.find((group) => group.machine.id === "daemon-2").pinKey, ranked[1].pinKey)
 const pin = new Set([ranked[1].pinKey])
-assert.deepEqual(ranked.sort((left, right) => compareProjectGroups(left, right, pin)).map((group) => group.name), ["Harness", "Notes", "Other sessions"])
+assert.deepEqual(ranked.sort((left, right) => compareProjectGroups(left, right, pin)).map((group) => group.name), ["Notes", "Harness", "Other sessions"])
 mainItems[0].record.session.time.updated = 900
 assert.deepEqual(stableKeys(projectGroups(mainItems, "Other sessions")[0].sessions), ["deepseek-old", "pi-later", "opencode", "omp-undated"])
 
