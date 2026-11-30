@@ -798,6 +798,27 @@
   animation: hr-rail-panel-in .14s ease-out;
 }
 
+/* A landscape phone is too short for either form: the toolbar does not scroll, so the panel ran
+   under the bottom navigation with Cancel and Create out of reach. Float it over the screen above
+   the navigation, in every skin, and let it scroll on its own. */
+@media (pointer: coarse) and (min-width: 600px) and (max-height: 640px) {
+  :root .hr-native-home .hr-native-home-controls > .hr-native-create-panel {
+    position: fixed;
+    z-index: 1001;
+    /* Below the 44px landscape top bar, which paints over the Session workspace. */
+    inset: 52px 12px calc(var(--hr-mobile-nav-height, 44px) + 8px);
+    max-height: none;
+    align-content: start;
+    margin: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--td3-border-strong);
+    border-radius: 14px;
+    background: var(--td3-panel);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, .5);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hr-native-filter-panel,
   .hr-native-create-panel,
