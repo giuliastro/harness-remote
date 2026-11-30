@@ -1671,8 +1671,6 @@ export function NativeSessionHome({
   // key press never sees the values from the render that mounted it.
   const shortcutState = useRef({
     compactSkin: false,
-    filterOpen: false,
-    createOpen: false,
     query: "",
     openCreate: () => {},
     focusSearch: () => {},
@@ -1681,8 +1679,6 @@ export function NativeSessionHome({
   })
   shortcutState.current = {
     compactSkin,
-    filterOpen,
-    createOpen,
     query,
     openCreate: openCreatePanel,
     focusSearch: () => {
@@ -1711,13 +1707,16 @@ export function NativeSessionHome({
     }
     const onKeyDown = (event: KeyboardEvent) => {
       // The rail can be hidden (mobile detail open, desktop focus mode). Its shortcuts must not
-      // fire into a panel nobody can see.
+      // fire into a panel nobody can see. A visible dialog (New Session, filters, machine manager,
+      // settings, model picker) owns the keyboard while it is open.
       if (!document.querySelector(".hr-native-home")?.getClientRects().length) return
+      const dialog = document.querySelector('[role="dialog"]')
+      if (dialog?.getClientRects().length) return
       const state = shortcutState.current
       const meta = event.metaKey || event.ctrlKey
       if (meta && !event.altKey && event.key.toLowerCase() === "n") {
         event.preventDefault()
-        if (!state.createOpen) state.openCreate()
+        state.openCreate()
         return
       }
       if (meta && !event.altKey && event.key.toLowerCase() === "f") {
@@ -1725,11 +1724,6 @@ export function NativeSessionHome({
         state.focusSearch()
         return
       }
-      if (state.createOpen) return
-      // Another visible modal (machine manager, settings, model picker) owns the keyboard; do not
-      // move the rail underneath it. Hidden dialogs left in the DOM must not disable the rail.
-      const dialog = document.querySelector('[role="dialog"]')
-      if (dialog?.getClientRects().length) return
       if (event.key === "Escape" && isTextEntry(event.target) && state.query) {
         state.clearSearch()
         return
