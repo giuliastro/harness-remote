@@ -59,7 +59,20 @@ function textMovedToAnotherMessage(current: MessageEnvelope, incoming: MessageEn
     if (message.info.role !== "assistant") continue
     if (owners.has(message.info.id) || visibleText(message).includes(missingText)) return true
   }
-  return false
+  // Claude Code streams a whole turn into one message while it runs, then its journal files every
+  // step (text, then tool call) as its own message, the first one keeping the live message's id. The
+  // missing text is then spread over the later steps, none of which holds it all. Keeping the old
+  // copy drew the narration twice: inside Activity from the live copy, and as the final answer from
+  // the journal steps. A tool call the old copy has and the incoming one lacks, found later in the
+  // page, proves the steps moved (call ids are unique); so does the later steps' text covering it.
+  const incomingCalls = new Set(incoming.parts.flatMap((part) => part.type === "tool" && part.callID ? [part.callID] : []))
+  const movedCalls = current.parts.flatMap((part) => part.type === "tool" && part.callID && !incomingCalls.has(part.callID) ? [part.callID] : [])
+  const later = page.slice(start + 1).filter((message) => message.info.role === "assistant")
+  if (movedCalls.length && later.some((message) => message.parts.some((part) => part.type === "tool" && part.callID && movedCalls.includes(part.callID)))) {
+    return true
+  }
+  const compact = (text: string) => text.replace(/\s+/g, "")
+  return compact(later.map(visibleText).join("")).includes(compact(missingText))
 }
 
 /**
