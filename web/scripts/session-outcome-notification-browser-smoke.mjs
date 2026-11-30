@@ -167,7 +167,7 @@ try {
     document.hasFocus = () => false
   }, { key: STORAGE_KEY, port: DAEMON_PORT })
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
-  await page.getByRole("button", { name: new RegExp(TITLE) }).waitFor({ state: "visible", timeout: 20_000 })
+  await page.getByRole("button", { name: new RegExp(TITLE) }).first().waitFor({ state: "visible", timeout: 20_000 })
 
   // An idle baseline announces nothing.
   await page.waitForTimeout(6_000)

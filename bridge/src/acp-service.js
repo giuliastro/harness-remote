@@ -745,6 +745,7 @@ export class AcpService {
   // the adapter keeps them open. Track when each one was last touched so idle ones can be closed
   // and reopened transparently on the next prompt.
   #lastActivity = new Map()
+  #lastPrompt = new Map()
   #idleUnloadMs = 0
   #maxLoadedSessions = 0
   #canUnloadIdleSession
@@ -1204,6 +1205,10 @@ export class AcpService {
     })
   }
 
+  lastPromptAt(sessionID) {
+    return this.#lastPrompt.get(sessionID) ?? 0
+  }
+
   /**
    * Seed lightweight ACP listing metadata without restoring a transcript snapshot.
    *
@@ -1506,6 +1511,7 @@ export class AcpService {
     this.#active.delete(sessionID)
     this.#acpOpenSessions.delete(sessionID)
     this.#lastActivity.delete(sessionID)
+    this.#lastPrompt.delete(sessionID)
     this.#dirtySnapshots.delete(sessionID)
     this.#dirtyStart.delete(sessionID)
     this.#snapshotWriteStart.delete(sessionID)
@@ -3147,10 +3153,12 @@ export class AcpService {
    */
   #recordPrompt(sessionID, text, attachments = [], { queued = false } = {}) {
     const messageID = randomUUID()
+    const created = Date.now()
+    this.#lastPrompt.set(sessionID, created)
     const messages = this.#messages.get(sessionID) ?? []
     this.#messages.set(sessionID, messages)
     messages.push({
-      info: { id: messageID, role: "user", sessionID, time: { created: Date.now() }, ...(queued ? { queued: true } : {}) },
+      info: { id: messageID, role: "user", sessionID, time: { created }, ...(queued ? { queued: true } : {}) },
       parts: [
         { id: `${messageID}:text`, type: "text", text },
         ...attachments.map((attachment, index) => ({

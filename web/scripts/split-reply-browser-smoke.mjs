@@ -44,7 +44,7 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: "en-US" })).newPage()
   await page.addInitScript((port) => localStorage.setItem("harness-remote.workspace.machines.v1", JSON.stringify([{ id: "m-split", name: "Split Test", config: { backend: "deepseek", host: "127.0.0.1", port, username: "h", password: "p" } }])), DAEMON_PORT)
   await page.goto(APP_ORIGIN)
-  await page.getByRole("button", { name: new RegExp(TITLE) }).click()
+  await page.getByRole("button", { name: new RegExp(TITLE) }).first().click()
   await page.getByText("SPLIT-REPLY-OK").first().waitFor({ timeout: 20_000 })
   assert.equal(await page.getByText("SPLIT-REPLY-OK", { exact: true }).count(), 1, "the merged form shows the reply once")
   split = true

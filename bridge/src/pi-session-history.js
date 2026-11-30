@@ -197,19 +197,26 @@ async function readPiPage(file, sessionID, { limit = 100, before } = {}) {
 
 export function createPiHistoryLoader(sessionRoot = defaultSessionRoot()) {
   const sessionFiles = new Map()
+  let indexRead
+  let indexedAt = 0
 
   async function locateSession(sessionID) {
     const known = sessionFiles.get(sessionID)
     if (known) return known
     if (!/^[A-Za-z0-9._-]+$/.test(sessionID)) return undefined
     try {
-      const suffix = `_${sessionID}.jsonl`
-      const entries = await readdir(sessionRoot, { recursive: true, withFileTypes: true })
-      const entry = entries.find((candidate) => candidate.isFile() && candidate.name.endsWith(suffix))
-      if (!entry) return undefined
-      const file = path.join(entry.parentPath ?? entry.path, entry.name)
-      sessionFiles.set(sessionID, file)
-      return file
+      if (!indexRead && Date.now() - indexedAt >= 1_000) {
+        indexRead = readdir(sessionRoot, { recursive: true, withFileTypes: true }).then((entries) => {
+          for (const entry of entries) {
+            if (!entry.isFile()) continue
+            const id = /_(.+)\.jsonl$/.exec(entry.name)?.[1]
+            if (id) sessionFiles.set(id, path.join(entry.parentPath ?? entry.path, entry.name))
+          }
+          indexedAt = Date.now()
+        }).finally(() => { indexRead = undefined })
+      }
+      await indexRead
+      return sessionFiles.get(sessionID)
     } catch (error) {
       if (error?.code === "ENOENT") return undefined
       throw error
@@ -242,6 +249,23 @@ export function createPiHistoryLoader(sessionRoot = defaultSessionRoot()) {
     const file = await locateSession(sessionID)
     if (!file) return { messages: [], before: null, hasMore: false }
     return readPiPage(file, sessionID, options)
+  }
+
+  loadPiHistory.activityAt = async (sessionID) => {
+    const file = await locateSession(sessionID)
+    if (!file) return undefined
+    const handle = await open(file, "r")
+    try {
+      const { size } = await handle.stat()
+      for await (const { line } of scanLinesBackward(handle, { from: size, minOffset: size - 256 * 1024 })) {
+        const record = parseRecordBuffer(line)
+        if (record?.type !== "message" || !["user", "assistant", "toolResult"].includes(record.message?.role)) continue
+        const timestamp = Date.parse(record.timestamp ?? "")
+        if (Number.isFinite(timestamp) && timestamp > 0) return timestamp
+      }
+    } finally {
+      await handle.close()
+    }
   }
 
   // PI's JSONL journal remains the source of truth for transcript reads even after ACP takes

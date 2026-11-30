@@ -780,9 +780,14 @@ async function assertMobileDeleteTransitionContract(browser) {
   }
   assert.equal(typeof releaseBlockedSessionDelete, "function", "delete fixture never reached the server DELETE")
 
-  const deletingRow = page.locator(".hr-native-session-row.deleting")
+  // Recent repeats the Session under its Project: the Project row is the one to check, and every
+  // deleting row (that one and its Recent copy) must be the same Session.
+  const deletingRow = page.locator(".hr-native-project-group:not(.recent) .hr-native-session-row.deleting")
   await deletingRow.waitFor({ state: "visible", timeout: 10_000 })
   assert.equal(await deletingRow.count(), 1, "exactly one Session row must own the deletion transition")
+  for (const text of await page.locator(".hr-native-session-row.deleting").allInnerTexts()) {
+    assert.match(text, /PI v3-first regression session/, "only the Session being deleted may show the deletion transition")
+  }
   assert.equal(await deletingRow.isDisabled(), true, "a deleting Session must not remain clickable")
   const deletingText = await deletingRow.innerText()
   assert.match(deletingText, /PI v3-first regression session/, "deletion transition must stay attached to the Session being deleted")

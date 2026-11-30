@@ -195,7 +195,7 @@ test("plugin host detects an external Token Harness, auto-enables it and exposes
     assert.equal(opened.url, "http://127.0.0.1:45678/")
   } finally {
     await host.close()
-    await rm(env.root, { recursive: true, force: true })
+    await rm(env.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -219,7 +219,7 @@ test("Token Harness 0.1.32 uses budget and savings without claiming observe supp
     await assert.rejects(readFile(env.log, "utf8"), { code: "ENOENT" })
   } finally {
     await host.close()
-    await rm(env.root, { recursive: true, force: true })
+    await rm(env.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -263,7 +263,7 @@ test("plugin host persists settings, hides views while disabled and keeps an ext
     assert.equal(after.plugins[0].dependency.state, "external")
   } finally {
     await host.close()
-    await rm(env.root, { recursive: true, force: true })
+    await rm(env.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -316,7 +316,7 @@ print(json.dumps({"ok": True, "result": {
     assert.equal(snapshot.plugins[0].enabled, true)
   } finally {
     await host.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -348,7 +348,7 @@ test("a missing external application stays visible as installable without exposi
     assert.equal(plugin.settings, null)
   } finally {
     await host.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -407,7 +407,7 @@ process.stdout.write(JSON.stringify({ ok: true, result: request.method === "stat
     assert.equal(await readFile(calls, "utf8"), before)
   } finally {
     await host.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -438,7 +438,7 @@ process.stdout.write(JSON.stringify({ ok: true, result: request.method === "stat
     assert.match(await readFile(calls, "utf8"), /status\ndeactivate\nstatus/)
   } finally {
     await host.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -484,6 +484,6 @@ process.stdout.write(JSON.stringify({ ok: true, result: { ready: true } }))
     assert.equal(await readFile(calls, "utf8"), "[]\n")
   } finally {
     await host.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })

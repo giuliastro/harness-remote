@@ -379,8 +379,8 @@ try {
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
 
   await page.locator('.hr-native-workspace[aria-label="Sessions"]').waitFor({ state: "visible" })
-  const aButton = page.getByRole("button", { name: new RegExp(`Open ${TITLE_A}`) })
-  const bButton = page.getByRole("button", { name: new RegExp(`Open ${TITLE_B}`) })
+  const aButton = page.getByRole("button", { name: new RegExp(`Open ${TITLE_A}`) }).first()
+  const bButton = page.getByRole("button", { name: new RegExp(`Open ${TITLE_B}`) }).first()
   await aButton.waitFor({ state: "visible", timeout: 5_000 })
   await bButton.waitFor({ state: "visible", timeout: 5_000 })
 

@@ -37,6 +37,18 @@ export const FolderIcon = ({ className = "", size = 20 }: { className?: string; 
   </svg>
 )
 
+/** A push pin: tilted and hollow when it can be pinned, upright and solid once it is. */
+export const PinIcon = ({ size = 16, pinned = false }: { size?: number; pinned?: boolean }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+    data-pinned={pinned ? "true" : undefined}>
+    <g transform={pinned ? undefined : "rotate(45 12 12)"}>
+      <path d="M12 17v5" />
+      <path fill={pinned ? "currentColor" : "none"} d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+    </g>
+  </svg>
+)
+
 export const ChatIcon = ({ className = "", size = 20 }: { className?: string; size?: number }) => (
   <svg 
     width={size} 

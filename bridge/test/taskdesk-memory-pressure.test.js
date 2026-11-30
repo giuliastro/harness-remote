@@ -103,8 +103,8 @@ test("TaskDesk session indexing stays metadata-only under historical snapshot pr
     assert.deepEqual(await previewResponse.json(), [])
     assert.equal(serviceEvents.length, 0, "a TaskDesk preview request must not materialize history")
 
-    // Raw ACP listings may keep an old timestamp while a Session is active through this daemon.
-    // A lightweight service event must update only the metadata clock, not force transcript reads.
+    // Harness bookkeeping (command catalogs, mode or config updates, replays) is not activity: a
+    // Session the daemon merely opened must keep its native timestamp instead of jumping to "now".
     const beforeActivity = Date.now()
     acp.emit("notification", {
       method: "session/update",
@@ -119,7 +119,7 @@ test("TaskDesk session indexing stays metadata-only under historical snapshot pr
     assert.equal(activeResponse.status, 200)
     const activeSessions = await activeResponse.json()
     const recentlyActive = activeSessions.find((session) => session.id === sessionIDs[0])
-    assert.ok(recentlyActive.time.updated >= beforeActivity, "live daemon activity must win over a stale ACP listing timestamp")
+    assert.ok(recentlyActive.time.updated < beforeActivity, "a bookkeeping update must not make an old Session look recently used")
     assert.equal(serviceEvents.filter((event) => event.type === "session.error").length, 0, "activity sorting must not restore snapshots")
 
     const diagnosticsResponse = await fetch(`${baseURL}/v1/diagnostics`)
