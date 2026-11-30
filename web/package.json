@@ -16,7 +16,7 @@
     "build:desktop-renderer": "tsc -p tsconfig.app.json && vite build --base=./",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:desktop": "npm run build:desktop-renderer && npm run build:electron",
-    "electron:dev": "npm run build:desktop && electron .",
+    "electron:dev": "npm run build:desktop && node scripts/run-electron.mjs .",
     "package:win:dir": "npm run build:desktop && electron-builder --publish never --win dir",
     "package:win": "npm run build:desktop && electron-builder --publish never --win",
     "package:mac": "npm run build:desktop && electron-builder --publish never --mac",

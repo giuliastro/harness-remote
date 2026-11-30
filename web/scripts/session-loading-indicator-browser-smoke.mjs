@@ -196,14 +196,16 @@ async function run(browser, viewport, tag) {
   // The fast harness is on screen while the slow one is still being retried. The same card stays
   // in place; its harness rows update instead of a second coloured panel replacing it. A harness that
   // is still being started - first read or quick retries - keeps reading "Starting…", never "Retrying…".
-  const machineCount = page.locator(".hr-native-machine-metrics small").first()
-  await waitFor(async () => (await machineCount.innerText()).trim() === "1", "the fast harness Session counted")
+  // A lone machine has no heading in the rail, so the Session count is read from the "All" tab.
+  const allCount = page.locator('.hr-native-session-filters button[aria-keyshortcuts="1"] b')
+  const sessionCount = async () => (await allCount.count()) ? (await allCount.first().innerText({ timeout: 1_000 })).trim() : ""
+  await waitFor(async () => (await sessionCount()) === "1", "the fast harness Session counted")
   assert.match(await retryRow.innerText(), /Starting…/)
   assert.equal(/Retrying…/.test(await retryRow.innerText()), false)
   await assertNoScrollbars(retryRow, `${tag} retrying`)
   await shoot(page, `${tag}-2-retrying`)
 
-  await waitFor(async () => (await machineCount.innerText()).trim() === "2", "the slow harness Session counted", 40_000)
+  await waitFor(async () => (await sessionCount()) === "2", "the slow harness Session counted", 40_000)
   await page.locator(".hr-native-machine-loading").first().waitFor({ state: "detached", timeout: 5_000 })
   await shoot(page, `${tag}-3-loaded`)
   await context.close()

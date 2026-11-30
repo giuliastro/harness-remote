@@ -503,9 +503,7 @@ export function NativeSessionHome(props: Props) {
     props.onAttentionCountChange?.(totalAttentionCount)
   }, [props.onAttentionCountChange, totalAttentionCount])
 
-  const attentionInbox = (
-    <>
-      {inbox.length || openError ? (
+  const attentionInbox = inbox.length || openError ? (
         <section className="hr-native-attention-inbox" aria-label="Session attention" aria-live="polite">
           {inbox.length ? (
             <div className="hr-native-attention-list">
@@ -542,13 +540,12 @@ export function NativeSessionHome(props: Props) {
           ) : null}
           {openError ? <div className="hr-native-attention-error" role="alert">{openError}</div> : null}
         </section>
-      ) : null}
-    </>
-  )
+  ) : null
   return (
     <NativeSessionHomeBase
       {...props}
       attentionInbox={attentionInbox}
+      attentionInboxCount={inbox.length}
       attentionSessionKeys={inboxSessionKeys}
       onAttentionCountChange={() => {}}
       onAttentionKeysChange={setBaseAttentionKeys}

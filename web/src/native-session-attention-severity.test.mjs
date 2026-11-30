@@ -28,7 +28,7 @@ assert.match(source, /Authorization required/, "authorization must keep its expl
 assert.match(source, /Needs input/, "question-driven recoverable attention must be visibly identified as input")
 assert.match(source, /Request rejected/, "rejected\/fail-closed attention must not look retryable")
 assert.match(source, /This request was rejected and will not proceed automatically/, "rejected attention must explain that it will not resume by itself")
-assert.match(source, /\{inbox\.length \|\| openError \?/, "the actionable list should appear only for pending items, with an open error shown when relevant")
+assert.match(source, /const attentionInbox = inbox\.length \|\| openError \?/, "the actionable list should appear only for pending items, with an open error shown when relevant")
 assert.doesNotMatch(source, /hr-native-attention-heading|hr-native-attention-counts|Some status may be stale|pending<\/small>/, "the redundant global summary and stale-only warning must not occupy the workspace")
 assert.match(source, /inbox\.map\(\(entry\) => sessionKey\(entry\.target, entry\.item\.sessionID\)\)/, "every explicit Inbox entry must contribute its canonical Session identity to the mobile badge")
 assert.match(source, /mergedAttentionSessionCount\(baseAttentionKeys, inboxSessionKeys\)/, "the mobile badge must include Inbox attention without double-counting Sessions already marked by the rail")

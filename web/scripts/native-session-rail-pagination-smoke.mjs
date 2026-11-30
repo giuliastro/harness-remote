@@ -52,16 +52,17 @@ async function waitFor(check) {
   throw Error("UI condition timed out")
 }
 async function assertScroll(page) {
-  const heading = page.locator(".hr-native-home-heading"), filters = page.locator(".hr-native-home-tools")
-  const before = [await heading.boundingBox(), await filters.boundingBox()]
+  const filters = page.locator(".hr-native-home-tools")
+  const before = await filters.boundingBox()
   const scroll = page.locator(".hr-native-home-scroll")
   await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
   assert.ok(await scroll.evaluate((element) => element.scrollTop > 100), "list must scroll independently")
-  assert.deepEqual([await heading.boundingBox(), await filters.boundingBox()], before, "New Session and filters must remain fixed")
+  assert.deepEqual(await filters.boundingBox(), before, "the toolbar must remain fixed")
   assert.equal(await page.locator(".hr-native-workspace-list").evaluate((element) => element.scrollTop), 0)
+  const listTop = await scroll.evaluate((element) => element.scrollTop)
   await page.getByRole("button", { name: "New Session", exact: true }).click()
   await page.locator(".hr-native-create-panel").waitFor({ state: "visible" })
-  assert.equal(await scroll.evaluate((element) => element.scrollTop), 0, "New Session must reveal its form from the bottom")
+  assert.equal(await scroll.evaluate((element) => element.scrollTop), listTop, "New Session opens over the list without moving it")
   await page.getByRole("button", { name: "Close new Session" }).click()
 }
 try {
@@ -104,10 +105,14 @@ try {
       await waitFor(async () => requests.length > 0 && await page.locator(".hr-native-home-pagination").count() === 0)
     }
     for (const machine of [a, b, c]) assert.equal(await older(machine).count(), 0, "older pages load without a button")
-    const machineFilter = page.getByRole("combobox", { name: "Filter by machine", exact: true })
-    await machineFilter.selectOption("C")
+    // The machine scope moved from a select into the floating filter panel.
+    await page.getByRole("button", { name: "Filters", exact: true }).click()
+    const filterPanel = page.getByRole("dialog", { name: "Filters", exact: true })
+    const machineC = filterPanel.getByRole("button", { name: /Machine C/ })
+    await machineC.click()
     assert.equal(await page.locator(".hr-native-home-pagination").count(), 0, "a filtered-out machine must not leave its button behind")
-    await machineFilter.selectOption("")
+    await machineC.click()
+    await page.keyboard.press("Escape")
     for (const machine of [a, b, c]) await machine.locator(".hr-native-machine-heading").click()
     assert.equal(await page.locator(".hr-native-session-row").count(), 0)
     assert.equal(await page.locator(".hr-native-home-pagination").count(), 0, "all collapsed means no dangling pagination")

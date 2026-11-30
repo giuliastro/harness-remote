@@ -781,7 +781,7 @@ async function assertCreateContract(browser, viewport, mobile) {
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
 
   await page.getByRole("button", { name: "New Session" }).click()
-  const panel = page.getByRole("group", { name: "Create native Session" })
+  const panel = page.getByRole("dialog", { name: "Create native Session" })
   await panel.waitFor({ state: "visible" })
   // Machine, Project, then Coding agent: New Session became machine-scoped, so the harness select
   // is the third combobox in the panel.

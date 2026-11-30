@@ -593,7 +593,14 @@ try {
     const composer = page.getByRole("textbox", { name: `Message ${label}` })
     await composer.waitFor({ state: "visible", timeout: 15_000 })
     assert.equal(await composer.isDisabled(), false, `${title} became unusable after the model-switch sequence`)
-    assert.equal(await page.locator(".tdw-model-trigger").isDisabled(), false, `${title} model picker became unusable`)
+    // The picker is disabled while the reopened Session reloads its model catalog; only a picker
+    // that never comes back is a regression.
+    const trigger = page.locator(".tdw-model-trigger")
+    const pickerDeadline = Date.now() + 15_000
+    while (await trigger.isDisabled() && Date.now() < pickerDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    assert.equal(await trigger.isDisabled(), false, `${title} model picker became unusable`)
   }
 
   // --- explicit same-machine handoff: failure recovery, model isolation and persistent lineage ----

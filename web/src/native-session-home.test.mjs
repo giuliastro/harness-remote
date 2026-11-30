@@ -423,4 +423,30 @@ assert.match(attentionSource, /If you do nothing, this request remains blocked/,
   assert.match(source, /else if \(!answeredScopes\.current\.scopes\.has\(scope\)\) next\[scope\] = AGENT_LOADING/, "the indicator follows answered harnesses, not the page cache an adapter restart clears")
 }
 
+// The rail keeps two rows of chrome: the status tabs are the header, then search + filters + New
+// Session. The filter panel and the New Session popover float over the list instead of pushing it
+// down, and a single machine spends no section header above its Sessions.
+{
+  const scrollAt = source.indexOf('className="hr-native-home-scroll"')
+  assert.ok(source.indexOf('className="hr-native-session-filters"') < source.indexOf('className="hr-native-session-search"'), "status tabs must head the rail above the search row")
+  assert.match(source, /hr-native-filter-panel/, "the rail must offer a filter panel")
+  assert.match(source, /hr-native-filter-chips/, "active filters must stay visible as chips")
+  assert.ok(source.indexOf("hr-native-filter-panel") < scrollAt, "the filter panel must live in the fixed header, not the scrolling list")
+  assert.ok(source.indexOf('className="hr-native-create-panel"') < scrollAt, "New Session must float over the list instead of pushing it down")
+  assert.match(source, /hideMachineHeading/, "one machine must not spend a section header above its Sessions")
+  assert.match(source, /const railConnecting = !loaded \|\| machineGroups\.some/, "the connection phase must hide the stranded New Session button")
+  assert.match(source, /\{showNewSession \? \(/, "the rail toolbar must wait until a harness can create a Session")
+}
+
+// Search is a flat result list; the harness filter is a multi-select; the rail has shortcuts.
+{
+  assert.match(source, /const searchResults = useMemo/, "search must flatten the matches")
+  assert.match(source, /renderSessionRow\(item, group, true\)/, "the flat search list must reuse the row renderer with Project context")
+  assert.match(source, /hr-native-search-results/, "the rail must render a flat results header")
+  assert.match(source, /aria-keyshortcuts="Control\+F Meta\+F \/"/, "the search must advertise its shortcut")
+  assert.match(source, /toggleAgentFilter\(backendFilterValue/, "harness filters must toggle as a multi-select")
+  const workbenchCss = readFileSync(new URL("./session-first-workbench.css", import.meta.url), "utf8")
+  assert.match(workbenchCss, /\.hr-native-session-search input:focus-visible \{[^}]*box-shadow: none !important/, "the inner search input must not draw its own focus ring")
+}
+
 console.log("native Session Home library, stable rail lifecycle, create parity, attention semantics and selection UX tests passed")

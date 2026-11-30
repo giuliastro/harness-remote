@@ -50,4 +50,43 @@ const textOnlyLive = [user('u2', 'Hi'), { info: { id: 'msg_X', role: 'assistant'
 const textOnlyJournal = [user('u2', 'Hi'), { info: { id: 'msg_X', role: 'assistant', sessionID: 's' }, parts: [text('y1', 'First part. ')] }, { info: { id: 'msg_Y', role: 'assistant', sessionID: 's' }, parts: [text('y2', 'Second part,') ] }, { info: { id: 'msg_Z', role: 'assistant', sessionID: 's' }, parts: [text('y3', ' filed later.')] }]
 assert.equal(mergeLatestMessagePage(textOnlyLive, textOnlyJournal)[1].parts.length, 1, 'text spread over later steps counts as moved')
 
+// A journal page that lands before the final text was filed must not erase the live answer.
+const liveTail = [
+  user('u3', 'Go'),
+  { info: { id: 'live-1', role: 'assistant', sessionID: 's' }, parts: [text('l1', 'Checking.'), tool('l2', 'call_live')] },
+  { info: { id: 'live-2', role: 'assistant', sessionID: 's' }, parts: [text('l3', 'The answer is 42.')] }
+]
+const laggingPage = [
+  user('u3', 'Go'),
+  { info: { id: 'journal-1', role: 'assistant', sessionID: 's' }, parts: [text('j1', 'Checking.'), tool('j2', 'call_journal')] }
+]
+const rescued = mergeLatestMessagePage(liveTail, laggingPage)
+assert.ok(rescued.some((message) => message.parts.some((part) => part.text === 'The answer is 42.')), 'a live final text survives a journal page that has not filed it yet')
+
+const caughtUp = [
+  user('u3', 'Go'),
+  { info: { id: 'journal-1', role: 'assistant', sessionID: 's' }, parts: [text('j1', 'Checking.'), tool('j2', 'call_journal')] },
+  { info: { id: 'journal-2', role: 'assistant', sessionID: 's' }, parts: [text('j3', 'The answer is 42.')] }
+]
+const deduped = mergeLatestMessagePage(liveTail, caughtUp)
+assert.equal(deduped.filter((message) => message.parts.some((part) => part.text === 'The answer is 42.')).length, 1, 'the caught-up page does not duplicate the rescued answer')
+
+// The page may already carry the next prompt: the rescued answer must stay before it, or the
+// previous reply is attached to the new turn and its text disappears behind the new Activity.
+const timed = (id, role, created, parts) => ({ info: { id, role, sessionID: 's', time: { created } }, parts })
+const liveBeforeNext = [
+  timed('u3', 'user', 1, [text('t1', 'Go')]),
+  timed('live-1', 'assistant', 2, [text('l1', 'Checking.'), tool('l2', 'call_live')]),
+  timed('live-2', 'assistant', 3, [text('l3', 'The answer is 42.')])
+]
+const pageWithNextPrompt = [
+  timed('u3', 'user', 1, [text('t1', 'Go')]),
+  timed('journal-1', 'assistant', 2, [text('j1', 'Checking.'), tool('j2', 'call_journal')]),
+  timed('u4', 'user', 4, [text('t4', 'Next prompt')])
+]
+const ordered = mergeLatestMessagePage(liveBeforeNext, pageWithNextPrompt)
+const answerAt = ordered.findIndex((message) => message.parts.some((part) => part.text === 'The answer is 42.'))
+const nextAt = ordered.findIndex((message) => message.info.id === 'u4')
+assert.ok(answerAt >= 0 && nextAt >= 0 && answerAt < nextAt, 'a rescued answer stays before the next prompt')
+
 console.log('message page split-turn merge tests passed')
