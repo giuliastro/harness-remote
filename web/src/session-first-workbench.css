@@ -221,7 +221,7 @@
   border-radius: 999px;
   color: var(--td3-on-accent);
   background: var(--td3-blue);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 800;
   line-height: 15px;
   text-align: center;
@@ -555,7 +555,7 @@
 
 .hr-native-filter-label {
   color: var(--td3-muted);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 750;
   letter-spacing: .06em;
   text-transform: uppercase;
