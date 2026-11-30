@@ -48,6 +48,15 @@ function withDirectory(path: string, directory?: string): string {
   return `${path}${joiner}directory=${encodeURIComponent(directory)}`
 }
 
+/**
+ * A cold DeepSeek adapter installs and unpacks its bundled runtime before it answers, which can take
+ * minutes. Session-scoped reads that may start it need the same envelope as its model catalog and
+ * Session creation: the browser default 30s cut off a healthy adapter and surfaced as an ACP timeout.
+ */
+function longStartReadOptions(config: ServerConfig): RequestOptions {
+  return config.backend === "deepseek" ? { readTimeout: 300_000 } : {}
+}
+
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "DELETE"
   body?: unknown
@@ -363,7 +372,7 @@ export const api = {
 
   listCommands(config: ServerConfig, sessionID?: string) {
     const path = sessionID ? `/command?sessionID=${encodeURIComponent(sessionID)}` : "/command"
-    return request<CommandInfo[]>(config, path)
+    return request<CommandInfo[]>(config, path, longStartReadOptions(config))
   },
 
   async listAgents(config: ServerConfig, directory?: string) {
@@ -374,8 +383,7 @@ export const api = {
   async listModels(config: ServerConfig, directory?: string, sessionID?: string) {
     const path = withDirectory("/config/providers", directory)
     const sessionPath = sessionID ? `${path}${path.includes("?") ? "&" : "?"}sessionID=${encodeURIComponent(sessionID)}` : path
-    const response = await request<ConfigProvidersResponse>(config, sessionPath,
-      config.backend === "deepseek" ? { readTimeout: 300_000 } : {})
+    const response = await request<ConfigProvidersResponse>(config, sessionPath, longStartReadOptions(config))
     return response.providers.flatMap((provider) => {
       const defaultModel = response.default?.[provider.id]
       return Object.entries(provider.models).flatMap(([modelID, model]) => {
@@ -403,7 +411,7 @@ export const api = {
       method: "POST",
       body: { title, model: toCreateSessionModel(model) },
       // A fresh DeepSeek npx adapter can install and unpack its runtime during session creation.
-      ...(config.backend === "deepseek" ? { readTimeout: 300_000 } : {})
+      ...longStartReadOptions(config)
     })
   },
 
@@ -440,7 +448,7 @@ export const api = {
    * cheap enough for every refresh; `open` is for the user opening the mode picker.
    */
   loadSessionModes(config: ServerConfig, id: string, directory?: string, open = false) {
-    return request<SessionModeState>(config, withDirectory(`/session/${id}/mode${open ? "?load=1" : ""}`, directory))
+    return request<SessionModeState>(config, withDirectory(`/session/${id}/mode${open ? "?load=1" : ""}`, directory), longStartReadOptions(config))
   },
 
   setSessionMode(config: ServerConfig, id: string, modeId: string, directory?: string) {
@@ -458,7 +466,8 @@ export const api = {
     if (refreshHistory) params.set("refresh", "1")
     const response = await requestWithHeaders<MessageEnvelope[]>(
       config,
-      withDirectory(`/session/${sessionID}/message?${params.toString()}`, directory)
+      withDirectory(`/session/${sessionID}/message?${params.toString()}`, directory),
+      longStartReadOptions(config)
     )
     return {
       messages: response.data,

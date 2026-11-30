@@ -1070,6 +1070,46 @@ test("keeps an external OMP session observational when its journal is empty", as
   assert.equal(acp.loads, 0, "a read-only OMP open must not fall back to a blocking ACP replay")
 })
 
+test("opening a journal-backed Session does not load it just to fill the slash menu", async () => {
+  let loads = 0
+  class CommandsAcp extends EventEmitter {
+    async start() {}
+    async listSessions() {
+      return [{ sessionId: "session-1", cwd: process.cwd(), updatedAt: "2026-11-30T00:00:00.000Z" }]
+    }
+    async request(method) {
+      if (method === "session/load" || method === "session/resume") loads += 1
+      return {}
+    }
+    notify() {}
+  }
+  const historyLoader = async () => []
+  historyLoader.page = async () => ({ messages: [], before: null, hasMore: false })
+  const acp = new CommandsAcp()
+  const service = new AcpService(acp, { historyLoader, journalPageWhileOwned: false })
+
+  // The app asks for the command catalog as soon as a Session is opened. A journal-backed
+  // transcript is already readable, so that read must not wait for session/load just to fill a menu.
+  assert.deepEqual(await service.commands("session-1"), [])
+  assert.equal(loads, 0, "the slash menu must not pay for a replay on open")
+
+  // Commands are harness-wide: another open Session's catalog answers instead of opening this one.
+  acp.emit("notification", {
+    method: "session/update",
+    params: {
+      sessionId: "other-session",
+      update: {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [{ name: "model", description: "Show the current model" }]
+      }
+    }
+  })
+  assert.deepEqual(await service.commands("session-1"), [
+    { name: "model", description: "Show the current model", source: "command" }
+  ])
+  assert.equal(loads, 0, "a harness-wide catalog must answer without opening the Session")
+})
+
 test("falls back to ACP replay when a paged journal cannot locate the Session", async () => {
   class MissingJournalReplayAcp extends ReplayAcp {
     loads = 0

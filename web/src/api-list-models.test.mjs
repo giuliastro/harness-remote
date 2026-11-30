@@ -131,11 +131,11 @@ try {
   // A browser request that survived a suspended tab used to have no abort boundary at all. Exercise
   // the real listSessions path with an accelerated timer and require the request signal to abort.
   const originalSetTimeout = globalThis.setTimeout
-  let timeoutDelay
+  const timeoutDelays = []
   let abortObserved = false
   try {
     globalThis.setTimeout = (callback, delay, ...args) => {
-      timeoutDelay = delay
+      timeoutDelays.push(delay)
       return originalSetTimeout(callback, 0, ...args)
     }
     globalThis.fetch = (_input, init = {}) => new Promise((_resolve, reject) => {
@@ -155,7 +155,10 @@ try {
       /timed out after 30s/,
       'ordinary browser Session reads must not survive indefinitely after idle/suspend'
     )
-    assert.equal(timeoutDelay, 30_000, 'browser API timeout must match the existing native default')
+    assert.ok(
+      timeoutDelays.includes(30_000),
+      `browser API timeout must match the existing native default (saw ${timeoutDelays.join(', ')})`
+    )
     assert.equal(abortObserved, true, 'browser API timeout must abort the underlying fetch transport')
   } finally {
     globalThis.setTimeout = originalSetTimeout
@@ -189,16 +192,19 @@ try {
   }
 
   // A cold DeepSeek npx launch may install and unpack the runtime before either endpoint replies.
-  // Exercise the browser transport's actual abort timer for both UI requests.
-  for (const invoke of [
-    (config) => api.listModels(config),
-    (config) => api.createSession(config, 'cold start')
+  // Exercise the browser transport's actual abort timer for every UI request that can start it.
+  for (const [label, invoke] of [
+    ['listModels', (config) => api.listModels(config)],
+    ['createSession', (config) => api.createSession(config, 'cold start')],
+    ['loadMessagePage', (config) => api.loadMessagePage(config, 'session-1')],
+    ['listCommands', (config) => api.listCommands(config, 'session-1')],
+    ['loadSessionModes', (config) => api.loadSessionModes(config, 'session-1')]
   ]) {
-    let deepseekTimeoutDelay
+    const deepseekTimeoutDelays = []
     let deepseekAborted = false
     try {
       globalThis.setTimeout = (callback, delay, ...args) => {
-        deepseekTimeoutDelay = delay
+        deepseekTimeoutDelays.push(delay)
         return originalSetTimeout(callback, 0, ...args)
       }
       globalThis.fetch = (_input, init = {}) => new Promise((_resolve, reject) => {
@@ -208,7 +214,10 @@ try {
         }, { once: true })
       })
       await assert.rejects(invoke({ backend: 'deepseek', host: 'cold-start.invalid', port: 4098, username: '', password: '' }), /timed out after 300s/)
-      assert.equal(deepseekTimeoutDelay, 300_000)
+      assert.ok(
+        deepseekTimeoutDelays.includes(300_000),
+        `${label} must use the DeepSeek startup envelope (saw ${deepseekTimeoutDelays.join(', ')})`
+      )
       assert.equal(deepseekAborted, true)
     } finally {
       globalThis.setTimeout = originalSetTimeout
