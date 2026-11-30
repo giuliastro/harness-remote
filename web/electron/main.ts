@@ -620,7 +620,10 @@ async function start(): Promise<void> {
 // window instead of starting a second process with its own embedded daemon and tray icon.
 if (!app.requestSingleInstanceLock()) {
   quitting = true
-  app.quit()
+  // The second launch is the one that knows why it is leaving; the first one only gets the
+  // "second-instance" event. Log it and exit non-zero so a dev launcher can say so out loud.
+  log("Harness Remote is already running; quit it from the tray (closing the window only hides it)")
+  app.exit(1)
 } else {
   app.on("second-instance", () => {
     if (app.isReady()) showMainWindow()
