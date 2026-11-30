@@ -238,15 +238,12 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     : undefined
   // Claude Code's transcripts answer what its ACP listing gets wrong: when a Session was last used.
   const claudeTranscript = backend === "claude" ? createClaudeTranscriptLocator() : undefined
-  const claudeActivity = claudeTranscript ? createClaudeSessionActivityReader({ locate: claudeTranscript }) : undefined
   const service = new AcpService(serviceAcp, {
     ...serviceOptions,
     // Claude Code's transcript records the permission mode of each turn; its ACP adapter reopens
     // every Session in the default mode, so the transcript says which mode to put back.
     nativeModeReader: serviceOptions?.nativeModeReader
       ?? (claudeTranscript ? createClaudeSessionModeReader({ locate: claudeTranscript }) : undefined),
-    // A turn another client wrote to the transcript makes the next read reload the Session.
-    nativeActivityReader: serviceOptions?.nativeActivityReader ?? claudeActivity,
     idleUnloadMs,
     maxLoadedSessions,
     canUnloadIdleSession,
@@ -273,7 +270,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
   // time, which Claude Desktop bumps by just opening a Session, so its transcripts are read instead.
   const historyActivityAt = serviceOptions?.historyLoader?.activityAt
     ?? serviceOptions?.activityAt
-    ?? claudeActivity
+    ?? (claudeTranscript ? createClaudeSessionActivityReader({ locate: claudeTranscript }) : undefined)
   const liveSessionActivity = new Map()
   let sseClients = 0
   const unsubscribeActivity = service.subscribe((event) => {
