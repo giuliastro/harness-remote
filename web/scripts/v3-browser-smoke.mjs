@@ -247,8 +247,9 @@ async function assertSessionFirstHome(page, mobile) {
     await sessionsButton.waitFor({ state: "visible" })
     assert.equal(await sessionsButton.getAttribute("aria-current"), "page", "Sessions must be the mobile product entry")
   } else {
-    // The rail's status tabs replaced the old "Sessions" heading as the desktop entry marker.
-    await sessions.locator(".hr-native-session-filters").first().waitFor({ state: "visible" })
+    // The rail header is the stable desktop entry marker: its tabs/search only appear once a
+    // Session is known, while this home surface is present during startup too.
+    await sessions.locator(".hr-native-home").first().waitFor({ state: "visible" })
   }
   await assertNoDocumentOverflow(page, mobile ? "Session-first mobile home" : "Session-first desktop home")
 }
