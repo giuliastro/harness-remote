@@ -213,17 +213,7 @@
 }
 
 /* Recent is a shortcut, not a Project: it repeats Sessions that also sit under their own Project.
-   A light accent tint on its heading sets it apart, so a Session seen twice reads as intended. */
-:root:not([data-skin="compact"]) .hr-native-machine-group .hr-native-project-group.recent > .hr-native-project-heading {
-  border-color: color-mix(in srgb, var(--td3-blue) 32%, var(--td3-border-soft, transparent));
-  background: color-mix(in srgb, var(--td3-blue) 9%, var(--td3-panel, transparent));
-}
-
-/* The compact skin styles its rows with !important; the tint has to match that to show. */
-:root[data-skin="compact"] .hr-native-machine-group .hr-native-project-group.recent > .hr-native-project-heading {
-  background: color-mix(in srgb, var(--td3-blue) 8%, transparent) !important;
-}
-
+   Its title in the accent color sets it apart, so a Session seen twice reads as intended. */
 .hr-native-machine-group .hr-native-project-group.recent > .hr-native-project-heading strong {
   color: var(--td3-blue-text, var(--td3-blue));
 }
