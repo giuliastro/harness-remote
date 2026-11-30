@@ -29,7 +29,7 @@ import { useLanguage, useTranslator } from "../useTranslator"
 import type { Translator } from "../i18n"
 import { isListeningStatus, listeningBackgroundCount, quietMinutes } from "../session-status-detail"
 import type { WorkspaceMachine } from "../workspaceMachines"
-import { AgentIcon, AlertIcon, ChatIcon, ChevronDownIcon, FolderIcon, LoadingIcon, PinIcon, PlusIcon, SearchIcon, ServerIcon } from "../Icons"
+import { AgentIcon, AlertIcon, ChatIcon, ChevronDownIcon, CloseIcon, LoadingIcon, PinIcon, PlusIcon, SearchIcon, ServerIcon, SlidersIcon } from "../Icons"
 import "../native-session-home.css"
 import "../native-session-home-ux.css"
 import { harnessIconUrl } from "../harness-icons"
@@ -128,6 +128,8 @@ type SessionPresentationState = "working" | "attention" | "stopped" | "ready"
 
 type Props = {
   attentionInbox?: ReactNode
+  /** Structured pending requests in `attentionInbox`, shown in the rail banner. */
+  attentionInboxCount?: number
   sources: Source[]
   onOpen: (target: NativeSessionSurfaceTarget) => void
   /** Bumped by the shell after a native mutation (rename/delete) so the list re-reads its Sessions
@@ -559,6 +561,7 @@ function sameAgentLoad(a: Record<string, AgentLoadState>, b: Record<string, Agen
 
 export function NativeSessionHome({
   attentionInbox,
+  attentionInboxCount = 0,
   sources,
   onOpen,
   refreshToken = 0,
@@ -654,7 +657,43 @@ export function NativeSessionHome({
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [searchOpen])
+  // The rail keeps two rows of chrome: status tabs, then search + filters + New Session. Everything
+  // rarer (machine, harness, project, model, extra states, hidden Sessions) lives in the filter
+  // panel, and the filters that are on stay visible as chips under the search field.
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [attentionOpen, setAttentionOpen] = useState(false)
+  const filterPanelRef = useRef<HTMLDivElement | null>(null)
+  const createPanelRef = useRef<HTMLDivElement | null>(null)
+  const filterButtonRef = useRef<HTMLButtonElement | null>(null)
+  const createButtonRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    if (!filterOpen && !createOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (filterOpen && !filterPanelRef.current?.contains(target) && !filterButtonRef.current?.contains(target)) {
+        setFilterOpen(false)
+      }
+      if (createOpen && !creating && !createPanelRef.current?.contains(target) && !createButtonRef.current?.contains(target)) {
+        setCreateOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      if (createOpen && !creating) setCreateOpen(false)
+      if (filterOpen) setFilterOpen(false)
+    }
+    window.addEventListener("pointerdown", onPointerDown)
+    window.addEventListener("keydown", onKeyDown)
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown)
+      window.removeEventListener("keydown", onKeyDown)
+    }
+  }, [createOpen, creating, filterOpen])
   const [filter, setFilter] = useState<SessionFilter>("all")
+  useEffect(() => {
+    if (filter === "attention") setAttentionOpen(false)
+  }, [filter])
   const [machineFilter, setMachineFilter] = useState("")
   const [agentFilter, setAgentFilter] = useState("")
   // More agents than fit beside the status tabs at phone width: show three, keep the filtered one
@@ -670,7 +709,6 @@ export function NativeSessionHome({
   const hiddenFilterAgentCount = onlineAgents.length - visibleFilterAgents.length
   const [projectFilter, setProjectFilter] = useState("")
   const [modelFilter, setModelFilter] = useState("")
-  const homeScrollRef = useRef<HTMLDivElement | null>(null)
   const selectedRowRef = useRef<HTMLButtonElement | null>(null)
   // The Session last opened by clicking its row here. The click already put that row where the user
   // is looking: scrolling to the same Session's row under its Project (Recent lists it twice) moved
@@ -1089,13 +1127,17 @@ export function NativeSessionHome({
     count: shownRecords.filter((item) => item.machine.id === machine.id).length
   })), [shownRecords, sources])
 
+  useEffect(() => {
+    if (machineFilter && !machineChoices.some((choice) => choice.id === machineFilter)) setMachineFilter("")
+  }, [machineChoices, machineFilter])
+
   const machineScopedRecords = useMemo(
     () => machineFilter ? shownRecords.filter((item) => item.machine.id === machineFilter) : shownRecords,
     [machineFilter, shownRecords]
   )
 
   const agentChoices = useMemo(() => {
-    const choices = new Map<string, { id: string; label: string; count: number }>()
+    const choices = new Map<string, { id: string; label: string; backend: string; count: number }>()
     // The machine snapshot is the harness catalog, while records are the source of counts. Build
     // the catalog first so installed agents with no Sessions still appear with a zero count.
     for (const { machine, snapshot } of sources) {
@@ -1103,7 +1145,7 @@ export function NativeSessionHome({
       for (const agent of snapshot?.agents ?? []) {
         const existing = choices.get(agent.id)
         if (existing) continue
-        choices.set(agent.id, { id: agent.id, label: agent.label || agent.id, count: 0 })
+        choices.set(agent.id, { id: agent.id, label: agent.label || agent.id, backend: agent.backend, count: 0 })
       }
     }
     for (const item of machineScopedRecords) {
@@ -1112,6 +1154,7 @@ export function NativeSessionHome({
       else choices.set(item.record.agentId, {
         id: item.record.agentId,
         label: item.record.agentLabel,
+        backend: item.record.backend,
         count: 1
       })
     }
@@ -1216,6 +1259,55 @@ export function NativeSessionHome({
   const operationalFilter: FederatedOperationalBucket | "" =
     filter === "failed" || filter === "completed" || filter === "recent" ? filter : ""
   const showOperationalFilter = bucketCounts.failed + bucketCounts.completed + bucketCounts.recent > 0 || Boolean(operationalFilter)
+
+  // One chip per scope the user turned on. The chips are the visible state of the filter panel:
+  // a filtered list must never look like an empty one, and every scope is one click away from off.
+  const activeFilterChips: Array<{ key: string; label: string; onClear: () => void }> = []
+  if (machineFilter) {
+    activeFilterChips.push({
+      key: "machine",
+      label: machineChoices.find((choice) => choice.id === machineFilter)?.label || machineFilter,
+      onClear: () => setMachineFilter("")
+    })
+  }
+  if (agentFilter) {
+    const backend = isBackendFilter(agentFilter) ? agentFilter.slice(BACKEND_FILTER_PREFIX.length) : ""
+    const label = backend
+      ? onlineAgents.find((agent) => agent.backend === backend)?.label
+        || records.find((item) => item.record.backend === backend)?.record.agentLabel
+        || backend
+      : agentChoices.find((choice) => choice.id === agentFilter)?.label || agentFilter
+    activeFilterChips.push({ key: "agent", label, onClear: () => setAgentFilter("") })
+  }
+  if (projectFilter) {
+    activeFilterChips.push({
+      key: "project",
+      label: projectChoices.find((choice) => choice.id === projectFilter)?.label || projectFilter,
+      onClear: () => setProjectFilter("")
+    })
+  }
+  if (modelFilter) {
+    activeFilterChips.push({
+      key: "model",
+      label: modelChoices.find((choice) => choice.id === modelFilter)?.label || modelFilter,
+      onClear: () => setModelFilter("")
+    })
+  }
+  if (operationalFilter) {
+    activeFilterChips.push({
+      key: "state",
+      label: federatedOperationalStateLabel(operationalFilter, language),
+      onClear: () => setFilter("all")
+    })
+  }
+  if (showHidden) {
+    activeFilterChips.push({
+      key: "hidden",
+      label: t("sf.hiddenChip", { count: hiddenCount }),
+      onClear: () => setShowHidden(false)
+    })
+  }
+  const activeFilterCount = activeFilterChips.length
 
   // Machine and agent filters are already guaranteed by each cursor's discovery scope. Only
   // content filters need to inspect later pages to know whether a matching Session exists.
@@ -1551,9 +1643,17 @@ export function NativeSessionHome({
     setCreateProjectKey("")
     setCreateAgentID("")
     setCreateError(null)
+    setFilterOpen(false)
     setCreateOpen(true)
-    // The creation form is at the start of the scroll area, below the fixed navigation controls.
-    homeScrollRef.current?.scrollTo({ top: 0 })
+  }
+
+  function clearListFilters() {
+    setMachineFilter("")
+    setAgentFilter("")
+    setProjectFilter("")
+    setModelFilter("")
+    setShowHidden(false)
+    setFilter("all")
   }
 
   async function createSession() {
@@ -1632,52 +1732,16 @@ export function NativeSessionHome({
       ) : null}
       {searchOpen ? <button type="button" className="hr-native-search-backdrop" aria-label={t("action.close")} onClick={() => setSearchOpen(false)} /> : null}
       <div className="hr-native-home-controls">
-        <div className="hr-native-home-heading">
-          <div>
-            <h2>{t("nav.sessions")}</h2>
-            {loaded ? <span>{activeCount
-                ? t("sf.workingShown", { working: activeCount, shown: scopedRecords.length })
-                : t("sf.shownSessionCount", { count: scopedRecords.length })}</span> : null}
-          </div>
-          <div className="hr-native-home-actions">
-            <button
-              type="button"
-              className="tdw-button primary hr-native-new-session"
-              onClick={openCreatePanel}
-              aria-label={t("sf.newSession")}
-              disabled={!loaded || createMachines.length === 0}
-            >
-              <PlusIcon size={15} /> <span>{t("sf.newSession")}</span>
-            </button>
-          </div>
-        </div>
-
-
-        {records.length > 0 ? (
-          <div className={`hr-native-home-tools${searchOpen ? " search-open" : ""}`}>
-            <label className="hr-native-session-search">
-              <SearchIcon size={14} />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t("sf.searchSessions")}
-                aria-label={t("sf.searchSessionsLabel")}
-              />
-            </label>
-            {hiddenCount ? (
-              <button type="button" className={`hr-native-hidden-toggle${showHidden ? " active" : ""}`} onClick={() => setShowHidden((value) => !value)} aria-pressed={showHidden}>
-                {showHidden ? t("sf.hideHidden", { count: hiddenCount }) : t("sf.showHidden", { count: hiddenCount })}
-              </button>
-            ) : null}
+        <div className={`hr-native-home-tools${searchOpen ? " search-open" : ""}`}>
+          {records.length > 0 ? (
             <div className="hr-native-session-filters" role="group" aria-label={t("sf.filterSessions")}>
-              <button type="button" className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")} aria-pressed={filter === "all"}>
+              <button type="button" className={filter === "all" ? "active" : ""} onClick={() => { setFilter("all"); setFilterOpen(false) }} aria-pressed={filter === "all"}>
                 <i className="hr-filter-icon all" aria-hidden="true" /><span>{t("sf.filterAll")}</span> <b>{scopedRecords.length}</b>
               </button>
-              <button type="button" className={filter === "active" ? "active" : ""} onClick={() => setFilter("active")} aria-pressed={filter === "active"}>
+              <button type="button" className={filter === "active" ? "active" : ""} onClick={() => { setFilter("active"); setFilterOpen(false) }} aria-pressed={filter === "active"}>
                 <i className="hr-filter-icon live" aria-hidden="true" /><span>{t("sf.filterLive")}</span> <b>{activeCount}</b>
               </button>
-              <button type="button" className={filter === "attention" ? "active" : ""} onClick={() => setFilter("attention")} aria-pressed={filter === "attention"}>
+              <button type="button" className={`${filter === "attention" ? "active" : ""}${attentionCount ? " has-attention" : ""}`} onClick={() => { setFilter("attention"); setFilterOpen(false) }} aria-pressed={filter === "attention"}>
                 <i className={`hr-filter-icon attention${attentionCount ? " alert" : ""}`} aria-hidden="true" /><span>{t("sf.filterAttention")}</span> <b>{attentionCount}</b>
               </button>
               {onlineAgents.length ? (
@@ -1715,74 +1779,191 @@ export function NativeSessionHome({
                 </span>
               ) : null}
             </div>
-            <div className="hr-native-session-scopes">
-              {sources.length > 1 ? (
-                <label className="hr-native-scope hr-native-machine-scope">
-                  <ServerIcon size={13} />
-                  <select value={machineFilter} onChange={(event) => setMachineFilter(event.target.value)} aria-label={t("sf.filterByMachine")}>
-                    <option value="">{t("sf.allMachinesCount", { count: shownRecords.length })}</option>
-                    {machineChoices.map((choice) => <option value={choice.id} key={choice.id}>{choice.label} · {choice.count}</option>)}
-                  </select>
-                  <ChevronDownIcon size={12} />
-                </label>
-              ) : null}
-              <label className="hr-native-scope">
-                <AgentIcon size={13} />
-                <select value={agentFilter} onChange={(event) => setAgentFilter(event.target.value)} aria-label={t("sf.filterByAgent")}>
-                  <option value="">{t("sf.allHarnesses")}</option>
-                  {agentChoices.map((choice) => <option value={choice.id} key={choice.id}>{choice.label} · {choice.count}</option>)}
-                </select>
-                <ChevronDownIcon size={12} />
+          ) : null}
+
+          <div className="hr-native-home-toolrow">
+            {records.length > 0 ? (
+              <label className="hr-native-session-search">
+                <SearchIcon size={14} />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={t("sf.searchSessions")}
+                  aria-label={t("sf.searchSessionsLabel")}
+                />
               </label>
+            ) : null}
+            {records.length > 0 ? (
+              <button
+                type="button"
+                ref={filterButtonRef}
+                className={`hr-native-filter-button${filterOpen ? " open" : ""}${activeFilterCount ? " has-filters" : ""}`}
+                onClick={() => {
+                  setCreateOpen(false)
+                  setFilterOpen((open) => !open)
+                }}
+                aria-expanded={filterOpen}
+                aria-label={activeFilterCount ? `${t("sf.filters")} (${activeFilterCount})` : t("sf.filters")}
+                title={t("sf.filters")}
+              >
+                <SlidersIcon size={15} />
+                {activeFilterCount ? <b>{activeFilterCount}</b> : null}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              ref={createButtonRef}
+              className="hr-native-new-session-icon"
+              onClick={openCreatePanel}
+              aria-label={t("sf.newSession")}
+              title={t("sf.newSession")}
+              disabled={!loaded || createMachines.length === 0}
+            >
+              <PlusIcon size={17} />
+            </button>
+          </div>
+
+          {activeFilterChips.length ? (
+            <div className="hr-native-filter-chips" role="group" aria-label={t("sf.activeFilters")}>
+              {activeFilterChips.map((chip) => (
+                <button
+                  type="button"
+                  key={chip.key}
+                  className="hr-native-filter-chip"
+                  onClick={chip.onClear}
+                  aria-label={t("sf.removeFilter", { name: chip.label })}
+                  title={t("sf.removeFilter", { name: chip.label })}
+                >
+                  <span>{chip.label}</span>
+                  <CloseIcon size={11} />
+                </button>
+              ))}
+              <button type="button" className="hr-native-filter-chips-clear" onClick={clearListFilters}>
+                {t("sf.clearSessionFilters")}
+              </button>
             </div>
-            {projectChoices.length > 1 || modelChoices.length > 1 || projectFilter || modelFilter || showOperationalFilter ? (
-              <div className="hr-native-session-scopes">
-                {projectChoices.length > 1 || projectFilter ? (
-                  <label className="hr-native-scope">
-                    <FolderIcon size={13} />
-                    <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} aria-label={t("sf.project")}>
-                      <option value="">{t("sf.filterAll")} · {t("sf.project")}</option>
-                      {projectChoices.map((choice) => <option value={choice.id} key={choice.id}>{choice.label} · {choice.count}</option>)}
-                    </select>
-                    <ChevronDownIcon size={12} />
-                  </label>
-                ) : null}
-                {modelChoices.length > 1 || modelFilter ? (
-                  <label className="hr-native-scope">
-                    <ChatIcon size={13} />
-                    <select value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} aria-label={t("detail.modelTitle")}>
-                      <option value="">{t("sf.filterAll")} · {t("detail.modelTitle")}</option>
-                      {modelChoices.map((choice) => <option value={choice.id} key={choice.id}>{choice.label} · {choice.count}</option>)}
-                    </select>
-                    <ChevronDownIcon size={12} />
-                  </label>
-                ) : null}
-                {showOperationalFilter ? (
-                  <label className="hr-native-scope">
-                    <ChatIcon size={13} />
-                    <select
-                      value={operationalFilter}
-                      onChange={(event) => setFilter(event.target.value as FederatedOperationalBucket)}
-                      aria-label={federatedMoreStatesLabel(language)}
-                    >
-                      <option value="" disabled>{federatedMoreStatesLabel(language)}</option>
-                      <option value="failed">{federatedOperationalStateLabel("failed", language)} · {bucketCounts.failed}</option>
-                      <option value="completed">{federatedOperationalStateLabel("completed", language)} · {bucketCounts.completed}</option>
-                      <option value="recent">{federatedOperationalStateLabel("recent", language)} · {bucketCounts.recent}</option>
-                    </select>
-                    <ChevronDownIcon size={12} />
-                  </label>
+          ) : null}
+
+          {filterOpen && records.length > 0 ? (
+            <div className="hr-native-filter-panel" role="dialog" aria-label={t("sf.filters")} ref={filterPanelRef}>
+              <div className="hr-native-filter-panel-head">
+                <strong>{t("sf.filters")}</strong>
+                {activeFilterCount ? (
+                  <button type="button" onClick={clearListFilters}>{t("sf.clearSessionFilters")}</button>
                 ) : null}
               </div>
-            ) : null}
-          </div>
-        ) : null}
 
-      </div>
-      <div className="hr-native-home-scroll" ref={homeScrollRef}>
+              {sources.length > 1 ? (
+                <div className="hr-native-filter-section">
+                  <span className="hr-native-filter-label">{t("sf.machines")}</span>
+                  <div className="hr-native-filter-options" role="group" aria-label={t("sf.filterByMachine")}>
+                    <button type="button" className={!machineFilter ? "selected" : undefined} onClick={() => setMachineFilter("")} aria-pressed={!machineFilter}>
+                      <ServerIcon size={13} />
+                      <span>{t("sf.allMachinesCount", { count: shownRecords.length })}</span>
+                    </button>
+                    {machineChoices.map((choice) => {
+                      const state = sources.find(({ machine }) => machine.id === choice.id)?.state
+                      return (
+                        <button
+                          type="button"
+                          key={choice.id}
+                          className={machineFilter === choice.id ? "selected" : undefined}
+                          onClick={() => setMachineFilter(machineFilter === choice.id ? "" : choice.id)}
+                          aria-pressed={machineFilter === choice.id}
+                        >
+                          <i className="hr-native-filter-dot" data-state={state} aria-hidden="true" />
+                          <span>{choice.label}</span>
+                          <b>{choice.count}</b>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="hr-native-filter-section">
+                <span className="hr-native-filter-label">{t("sf.codingAgent")}</span>
+                <div className="hr-native-filter-options" role="group" aria-label={t("sf.filterByAgent")}>
+                  <button type="button" className={!agentFilter ? "selected" : undefined} onClick={() => setAgentFilter("")} aria-pressed={!agentFilter}>
+                    <AgentIcon size={13} />
+                    <span>{t("sf.allHarnesses")}</span>
+                  </button>
+                  {[...agentChoices].sort((left, right) => right.count - left.count || left.label.localeCompare(right.label)).map((choice) => (
+                    <button
+                      type="button"
+                      key={choice.id}
+                      className={agentFilter === choice.id ? "selected" : undefined}
+                      onClick={() => setAgentFilter(agentFilter === choice.id ? "" : choice.id)}
+                      aria-pressed={agentFilter === choice.id}
+                    >
+                      {harnessIconUrl(choice.backend)
+                        ? <img src={harnessIconUrl(choice.backend)} alt="" />
+                        : <AgentIcon size={13} />}
+                      <span>{choice.label}</span>
+                      <b>{choice.count}</b>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {projectChoices.length > 1 || projectFilter ? (
+                <label className="hr-native-filter-select">
+                  <span className="hr-native-filter-label">{t("sf.project")}</span>
+                  <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} aria-label={t("sf.project")}>
+                    <option value="">{t("sf.allProjects")}</option>
+                    {projectChoices.map((choice) => <option value={choice.id} key={choice.id}>{choice.label} · {choice.count}</option>)}
+                  </select>
+                </label>
+              ) : null}
+
+              {modelChoices.length > 1 || modelFilter ? (
+                <label className="hr-native-filter-select">
+                  <span className="hr-native-filter-label">{t("detail.modelTitle")}</span>
+                  <select value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} aria-label={t("detail.modelTitle")}>
+                    <option value="">{t("sf.allModels")}</option>
+                    {modelChoices.map((choice) => <option value={choice.id} key={choice.id}>{choice.label} · {choice.count}</option>)}
+                  </select>
+                </label>
+              ) : null}
+
+              {showOperationalFilter ? (
+                <div className="hr-native-filter-section">
+                  <span className="hr-native-filter-label">{federatedMoreStatesLabel(language)}</span>
+                  <div className="hr-native-filter-options" role="group" aria-label={federatedMoreStatesLabel(language)}>
+                    {(["failed", "completed", "recent"] as const).map((bucket) => (
+                      <button
+                        type="button"
+                        key={bucket}
+                        className={filter === bucket ? "selected" : undefined}
+                        onClick={() => setFilter(filter === bucket ? "all" : bucket)}
+                        aria-pressed={filter === bucket}
+                      >
+                        <span>{federatedOperationalStateLabel(bucket, language)}</span>
+                        <b>{bucketCounts[bucket]}</b>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {hiddenCount ? (
+                <button
+                  type="button"
+                  className={`hr-native-filter-toggle${showHidden ? " selected" : ""}`}
+                  onClick={() => setShowHidden((value) => !value)}
+                  aria-pressed={showHidden}
+                >
+                  <span>{showHidden ? t("sf.hideHidden", { count: hiddenCount }) : t("sf.showHidden", { count: hiddenCount })}</span>
+                  <i aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         {createOpen ? <button type="button" className="hr-native-create-backdrop" aria-label={t("sf.closeNewSession")} onClick={() => !creating && setCreateOpen(false)} /> : null}
         {createOpen ? (
-          <div className="hr-native-create-panel" role="group" aria-label={t("sf.createNativeSession")}>
+          <div className="hr-native-create-panel" role="dialog" aria-label={t("sf.createNativeSession")} ref={createPanelRef}>
             <div className="hr-native-create-heading">
               <div><strong>{t("sf.newSession")}</strong><small>{t("sf.newSessionSubtitle")}</small></div>
               <button type="button" className="tdw-icon-button" onClick={() => !creating && setCreateOpen(false)} disabled={creating} aria-label={t("sf.closeNewSession")}>×</button>
@@ -1858,8 +2039,23 @@ export function NativeSessionHome({
             </div>
           </div>
         ) : null}
-
-        {attentionInbox}
+      </div>
+      <div className="hr-native-home-scroll">
+        {/* The inbox used to sit above the list at full height whatever view was open. It is now one
+            line by default, expands in place, and opens as the queue of the Attention view. */}
+        {attentionInbox && attentionInboxCount > 0 && filter !== "attention" ? (
+          <button
+            type="button"
+            className={`hr-native-attention-banner${attentionOpen ? " open" : ""}`}
+            onClick={() => setAttentionOpen((open) => !open)}
+            aria-expanded={attentionOpen}
+          >
+            <span className="hr-native-attention-banner-icon" aria-hidden="true"><AlertIcon size={14} /></span>
+            <span>{t("sf.attentionBanner", { count: attentionInboxCount })}</span>
+            <ChevronDownIcon size={13} />
+          </button>
+        ) : null}
+        {attentionInbox && (filter === "attention" || attentionOpen || attentionInboxCount === 0) ? attentionInbox : null}
         {discoveryError ? (
           <div className="hr-native-home-notice" role="alert">
             <span><strong>{t("sf.refreshFailed")}</strong> {t("sf.refreshFailedDetail")}</span>
@@ -1869,8 +2065,12 @@ export function NativeSessionHome({
         <div className="hr-native-machine-list">
           {machineGroups.map(({ machine, label, state, error, projects, recentGroup, sessionCount, workingCount, attentionCount: machineAttentionCount, unseenCount, pendingAgents }) => {
             const revealingResults = Boolean(query.trim() || projectFilter || modelFilter || agentFilter || filter !== "all")
+            // One machine needs no section header: the top bar already names it, and the group
+            // header only pushed the first Session further down. With a machine filter on, the
+            // active chip says the same thing. A hidden header must never keep its group collapsed.
+            const hideMachineHeading = sources.length <= 1 || Boolean(machineFilter)
             const machineDisclosureKey = revealingResults ? `filtered:${machine.id}` : machine.id
-            const machineCollapsed = collapsedMachines.has(machineDisclosureKey)
+            const machineCollapsed = !hideMachineHeading && collapsedMachines.has(machineDisclosureKey)
             const loadingOlder = loadingOlderMachines.has(machine.id)
             const olderSessionError = olderSessionErrors[machine.id]
             const pendingAgentsFailed = pendingAgents.every(({ load }) => load.state === "failed")
@@ -1889,7 +2089,8 @@ export function NativeSessionHome({
             // Recent always heads the machine: it is the shortcut to what was used last.
             const displayedGroups = recentGroup ? [recentGroup, ...visibleProjects] : visibleProjects
             return (
-              <section className={`hr-native-machine-group ${state}${machineCollapsed ? " collapsed" : ""}`} key={machine.id} aria-label={t("sf.groupSessions", { name: label })}>
+              <section className={`hr-native-machine-group ${state}${machineCollapsed ? " collapsed" : ""}${hideMachineHeading ? " single-machine" : ""}`} key={machine.id} aria-label={t("sf.groupSessions", { name: label })}>
+                {hideMachineHeading ? null : (
                 <button
                   type="button"
                   className="hr-native-machine-heading"
@@ -1916,6 +2117,7 @@ export function NativeSessionHome({
                     <i className="hr-native-machine-chevron" aria-hidden="true"><ChevronDownIcon size={13} /></i>
                   </span>
                 </button>
+                )}
                 {machineCollapsed ? null : (
                   <>
                     {state === "loading" ? (
@@ -2148,11 +2350,7 @@ export function NativeSessionHome({
             <SearchIcon size={18} /><span>{t("sf.noMatch")}</span>
             <button type="button" className="tdw-button secondary" onClick={() => {
               setQuery("")
-              setMachineFilter("")
-              setAgentFilter("")
-              setProjectFilter("")
-              setModelFilter("")
-              setFilter("all")
+              clearListFilters()
             }}>{t("sf.clearSessionFilters")}</button>
           </div>
         ) : null}

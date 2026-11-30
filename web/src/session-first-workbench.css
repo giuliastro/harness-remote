@@ -113,8 +113,15 @@
   padding: 0 10px;
 }
 
+/* Two rows of chrome, then the list: the status tabs, and one toolbar with search, filters and New
+   Session. Everything rarer (machine, harness, project, model, extra states, hidden Sessions) lives
+   in the filter panel, so the first Session starts high on the screen instead of below a stack of
+   scope selects. */
 .hr-native-home-controls {
+  position: relative;
+  z-index: 20;
   flex: none;
+  padding: 10px 0;
 }
 
 .hr-native-home-scroll {
@@ -158,19 +165,99 @@
 }
 
 .hr-native-home-tools {
+  position: relative;
   display: grid;
-  gap: 7px;
-  margin: 0 0 14px;
+  gap: 6px;
+}
+
+/* Search, filter and New Session on one line. The "+" is the only filled control in the rail: it is
+   the action, not a field. */
+.hr-native-home-toolrow {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hr-native-filter-button,
+.hr-native-new-session-icon {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 9px;
+  color: var(--td3-text-2);
+  background: var(--td3-control);
+  cursor: pointer;
+  transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+}
+
+.hr-native-filter-button:hover,
+.hr-native-filter-button:focus-visible,
+.hr-native-filter-button.open {
+  color: var(--td3-text);
+  border-color: var(--td3-border-strong);
+  background: var(--td3-raise-1);
+  outline: 0;
+}
+
+.hr-native-filter-button.has-filters {
+  color: var(--td3-blue-text);
+  border-color: var(--td3-blue-border);
+  background: var(--td3-blue-soft);
+}
+
+.hr-native-filter-button > b {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-end: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--td3-blue);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-native-new-session-icon {
+  border-color: transparent;
+  color: #fff;
+  background: var(--td3-blue);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .22);
+}
+
+.hr-native-new-session-icon:hover,
+.hr-native-new-session-icon:focus-visible {
+  background: var(--td3-blue);
+  filter: brightness(1.08);
+  outline: 2px solid var(--td3-blue-border);
+  outline-offset: 1px;
+}
+
+.hr-native-new-session-icon:disabled {
+  opacity: .45;
+  cursor: default;
+  filter: none;
 }
 
 .hr-native-session-search {
   min-width: 0;
-  height: 36px;
+  flex: 1;
+  height: 34px;
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
   align-items: center;
   gap: 5px;
-  padding: 0 9px;
+  padding: 0 10px;
   border: 1px solid var(--td3-border-soft);
   border-radius: 9px;
   color: var(--td3-muted);
@@ -196,7 +283,7 @@
   color: var(--td3-text);
   background: transparent;
   font: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .hr-native-session-search input::placeholder {
@@ -206,8 +293,10 @@
 /* State filter: a segmented control, not three loose pills.
    The three views are mutually exclusive and always all three present, so they share one track and
    split it evenly - which also stops "Attention" from being the only one that fits when a count
-   reaches three digits. */
+   reaches three digits. The row is the rail's header now, so it takes the full width above the
+   search instead of competing with it. */
 .hr-native-session-filters {
+  width: 100%;
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
@@ -220,18 +309,18 @@
 
 .hr-native-session-filters button {
   min-width: 0;
-  min-height: 28px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 0 6px;
+  gap: 4px;
+  padding: 0 5px;
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--td3-muted);
   background: transparent;
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -275,6 +364,406 @@
 
 .hr-native-session-filters button.active b {
   background: var(--td3-raise-3);
+}
+
+.hr-native-session-filters button.has-attention b {
+  color: var(--td3-yellow-text);
+  background: var(--td3-yellow-soft);
+}
+
+.hr-native-session-filters button.has-attention.active b {
+  background: var(--td3-yellow-soft);
+}
+
+/* Active filters: one row of removable chips. They are the visible state of the panel, so a
+   filtered list never looks like an empty one. */
+.hr-native-filter-chips {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hr-native-filter-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.hr-native-filter-chip {
+  height: 22px;
+  min-height: 22px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--td3-text-2);
+  background: var(--td3-raise-2);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hr-native-filter-chip:hover,
+.hr-native-filter-chip:focus-visible {
+  color: var(--td3-text);
+  background: var(--td3-raise-3);
+  outline: 0;
+}
+
+.hr-native-filter-chip svg {
+  opacity: .6;
+}
+
+.hr-native-filter-chip:hover svg {
+  opacity: 1;
+}
+
+.hr-native-filter-chips-clear {
+  flex: none;
+  min-height: 22px;
+  padding: 0 4px;
+  border: 0;
+  color: var(--td3-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.hr-native-filter-chips-clear:hover {
+  color: var(--td3-text-2);
+}
+
+/* The filter panel. It floats over the list instead of moving it: choosing a scope must not change
+   where the Sessions under the pointer are. Changes apply immediately, so the list behind it is
+   the live preview. */
+.hr-native-filter-panel {
+  position: absolute;
+  z-index: 40;
+  inset-block-start: calc(100% + 4px);
+  inset-inline: 0;
+  display: grid;
+  gap: 10px;
+  max-height: min(62vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 11px;
+  border: 1px solid var(--td3-border-strong);
+  border-radius: 12px;
+  background: var(--td3-panel);
+  box-shadow: var(--td3-shadow-panel);
+  animation: hr-rail-panel-in .14s ease-out;
+}
+
+@keyframes hr-rail-panel-in {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+
+.hr-native-filter-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hr-native-filter-panel-head strong {
+  color: var(--td3-text);
+  font-size: 12px;
+  letter-spacing: -.01em;
+}
+
+.hr-native-filter-panel-head button {
+  padding: 0;
+  border: 0;
+  color: var(--td3-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.hr-native-filter-panel-head button:hover {
+  color: var(--td3-text-2);
+}
+
+.hr-native-filter-section {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.hr-native-filter-label {
+  color: var(--td3-muted);
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.hr-native-filter-options {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.hr-native-filter-options > button {
+  min-width: 0;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--td3-text-2);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hr-native-filter-options > button:hover,
+.hr-native-filter-options > button:focus-visible {
+  color: var(--td3-text);
+  background: var(--td3-raise-1);
+  outline: 0;
+}
+
+.hr-native-filter-options > button.selected {
+  color: var(--td3-text);
+  background: var(--td3-blue-soft);
+  box-shadow: inset 2px 0 0 var(--td3-blue-text);
+}
+
+.hr-native-filter-options > button > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hr-native-filter-options > button > b {
+  flex: none;
+  color: var(--td3-muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-native-filter-options > button > img {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  object-fit: contain;
+}
+
+.hr-native-filter-options > button > svg {
+  flex: none;
+}
+
+.hr-native-filter-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--td3-muted);
+}
+
+.hr-native-filter-dot[data-state="online"] {
+  background: var(--td3-green);
+  box-shadow: 0 0 0 3px var(--td3-green-soft);
+}
+
+.hr-native-filter-dot[data-state="loading"] {
+  background: var(--td3-blue-text);
+}
+
+.hr-native-filter-dot[data-state="offline"] {
+  background: var(--td3-red);
+}
+
+.hr-native-filter-select {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.hr-native-filter-select select {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 8px;
+  color: var(--td3-text);
+  background: var(--td3-control);
+  font: inherit;
+  font-size: 11px;
+}
+
+.hr-native-filter-select select:focus-visible {
+  border-color: var(--td3-blue-border);
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--td3-blue-soft);
+}
+
+.hr-native-filter-toggle {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 8px;
+  color: var(--td3-text-2);
+  background: var(--td3-control);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hr-native-filter-toggle i {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--td3-raise-2);
+}
+
+.hr-native-filter-toggle i::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--td3-muted);
+  transition: transform .14s ease;
+}
+
+.hr-native-filter-toggle.selected {
+  color: var(--td3-text);
+  border-color: var(--td3-blue-border);
+}
+
+.hr-native-filter-toggle.selected i {
+  background: var(--td3-blue);
+}
+
+.hr-native-filter-toggle.selected i::after {
+  background: #fff;
+  transform: translateX(11px);
+}
+
+/* Attention: one line, expanded in place. The full queue used to push the whole list down even
+   when the user was working somewhere else. */
+.hr-native-attention-banner {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--td3-yellow) 42%, transparent);
+  border-radius: 9px;
+  color: var(--td3-yellow-text);
+  background: var(--td3-yellow-soft);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hr-native-attention-banner > span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hr-native-attention-banner > svg:last-child {
+  flex: none;
+  transition: transform .14s ease;
+  transform: rotate(-90deg);
+}
+
+.hr-native-attention-banner.open > svg:last-child {
+  transform: rotate(0deg);
+}
+
+.hr-native-attention-banner:hover,
+.hr-native-attention-banner:focus-visible {
+  background: color-mix(in srgb, var(--td3-yellow) 18%, transparent);
+  outline: 0;
+}
+
+.hr-native-attention-banner:focus-visible {
+  box-shadow: 0 0 0 2px var(--td3-yellow-soft);
+}
+
+/* A machine header stays put while its Sessions scroll. The spread shadow paints the rail's
+   padding and the gap under the row, so nothing shows through as it passes. */
+.hr-native-machine-group .hr-native-machine-heading {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  background: var(--td3-panel);
+  box-shadow: 0 4px 0 10px var(--td3-panel);
+}
+
+.hr-native-machine-group.single-machine .hr-native-project-group:first-of-type {
+  margin-top: 0;
+}
+
+/* New Session is a popover anchored under the rail header on desktop, not a form in the scroll that
+   pushed the list down. The phone skin keeps its own fixed modal. */
+:root:not([data-skin="compact"]) .hr-native-home-controls > .hr-native-create-panel {
+  position: absolute;
+  z-index: 45;
+  inset-block-start: calc(100% + 4px);
+  inset-inline: 0;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(72vh, 560px);
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border: 1px solid var(--td3-border-strong);
+  border-radius: 12px;
+  background: var(--td3-panel);
+  box-shadow: var(--td3-shadow-panel);
+  animation: hr-rail-panel-in .14s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hr-native-filter-panel,
+  .hr-native-create-panel,
+  .hr-native-filter-toggle i::after,
+  .hr-native-attention-banner > svg:last-child {
+    animation: none;
+    transition: none;
+  }
 }
 
 /* Scope filters: real dropdowns.
@@ -2248,14 +2737,8 @@
     padding-inline: 8px;
   }
 
-  .hr-native-home-heading {
-    min-height: 58px;
-    padding-top: 10px;
-  }
-
   .hr-native-home-tools {
-    gap: 6px;
-    margin-bottom: 12px;
+    gap: 8px;
   }
 
   .hr-native-session-search {
@@ -2264,6 +2747,12 @@
 
   .hr-native-session-search input {
     font-size: 16px;
+  }
+
+  .hr-native-filter-button,
+  .hr-native-new-session-icon {
+    width: 40px;
+    height: 40px;
   }
 
   .hr-native-session-filters button {

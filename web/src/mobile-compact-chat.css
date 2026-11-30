@@ -1383,25 +1383,32 @@
     color: var(--td3-blue) !important;
   }
 
-  :root[data-skin="compact"] .hr-native-home .hr-native-home-heading {
+  /* Home: the status tabs stay; search, filters and New Session appear with the top bar's magnifier
+     (the top bar already carries New Session). Active filter chips stay visible so a filtered list
+     still says why it is filtered. */
+  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) > :not(.hr-native-session-filters, .hr-native-filter-chips) {
     display: none !important;
   }
 
-  /* Keep the machine switcher available while the rest of search is closed. */
-  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) > :not(.hr-native-session-filters, .hr-native-session-scopes:has(.hr-native-machine-scope)) {
+  :root[data-skin="compact"] .hr-native-home .hr-native-new-session-icon {
     display: none !important;
   }
 
-  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) > .hr-native-session-scopes {
-    display: block !important;
+  :root[data-skin="compact"] .hr-native-home-controls {
+    padding-top: 0;
   }
 
-  :root[data-skin="compact"] .hr-native-home .hr-native-home-tools:not(.search-open) .hr-native-scope:not(.hr-native-machine-scope) {
-    display: none !important;
-  }
-
-  :root[data-skin="compact"] .hr-native-home .hr-native-machine-scope {
-    min-height: 44px;
+  /* In the open search card the filter panel is part of the sheet rather than a popover: the card
+     already scrolls, and a second scroll box inside it would trap the gesture. */
+  :root[data-skin="compact"] .hr-native-home .hr-native-filter-panel {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    animation: none;
   }
 
   /* Open: search and every filter expand in the list's own column, above the results. A fixed
