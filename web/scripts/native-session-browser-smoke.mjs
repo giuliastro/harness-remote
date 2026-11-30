@@ -546,12 +546,18 @@ async function assertStartupTransitionContract(browser, viewport, mobile) {
   assert.equal(await page.locator(".hr-native-workspace-empty.hr-native-startup.offline").count(), 0, "startup must not claim all machines are disconnected while Sessions are still loading")
   assert.equal(await page.locator(".hr-native-machine-group.offline").count(), 0, "an already-connected machine must not render offline during Session discovery")
   const newSession = page.getByRole("button", { name: "New Session" })
-  await newSession.waitFor({ state: "visible", timeout: 12_000 })
-  assert.equal(await newSession.isDisabled(), true, "New Session must remain disabled until Session discovery settles")
+  if (mobile) {
+    await newSession.waitFor({ state: "visible", timeout: 12_000 })
+    assert.equal(await newSession.isDisabled(), true, "New Session must remain disabled until Session discovery settles")
+  } else {
+    assert.equal(await newSession.isVisible().catch(() => false), false,
+      "the desktop rail must not show New Session while the first Session discovery is blocked")
+  }
 
   releaseBlockedSessionList?.()
   await page.getByRole("button", { name: /PI v3-first regression session/ }).waitFor({ state: "visible", timeout: 12_000 })
   if (mobile) await mobileStartup.waitFor({ state: "detached", timeout: 12_000 })
+  await newSession.waitFor({ state: "visible", timeout: 12_000 })
   assert.equal(await newSession.isDisabled(), false, "New Session must enable only after real Session discovery completes")
   await context.close()
 }
