@@ -32,9 +32,13 @@ export function secondarySessionReason(session: Session, configuredDirectory = f
   if (kind === "missing") return "missing"
   if (session.parentID && session.parentID !== session.id) return "helper"
   if (!session.directory?.trim()) return "noDirectory"
-  if (kind === "worktree") return "worktree"
   if (configuredDirectory) return undefined
   if (kind === "temporary") return "temporary"
+  // A git worktree is a real checkout the user works in, not an implementation detail. A Session
+  // created there is a first-class Project and must stay in the library and in Recent; hiding every
+  // linked worktree made recently used Sessions disappear from the rail. Keep only the workspaces
+  // Harness Remote generates for tasks/helpers (".worktrees/...", ".claude/worktrees/...", ...)
+  // secondary, because those are not Projects the user opened.
   if (isGeneratedWorkspace(session.directory)) return "worktree"
   return undefined
 }
