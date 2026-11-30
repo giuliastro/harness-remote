@@ -107,9 +107,38 @@ export function mergeLatestMessagePage(
     : firstOverlap >= 0
       ? existing.slice(0, firstOverlap).filter((message) => !latestIDs.has(message.info.id))
       : existing
-  const merged = [...older, ...latest.map(reuse)]
+  const kept = complete ? older : withoutReplayedCopy(older, latest)
+  const merged = [...kept, ...latest.map(reuse)]
   const unchanged = merged.length === existing.length && merged.every((message, index) => message === existing[index])
   return unchanged ? existing : merged
+}
+
+function envelopeContent(message: MessageEnvelope): string {
+  return `${message.info.role}:${message.parts
+    .filter((part) => (part.type === "text" || part.type === "tool") && !(part.type === "text" && !part.text?.trim()))
+    .map((part) => part.type === "tool" ? `tool:${part.callID ?? part.tool ?? ""}` : (part.text ?? "").trim())
+    .join("\u0000")}`
+}
+
+/**
+ * Drop the end of the kept older messages when the new page starts with the same messages under new
+ * ids. An ACP harness that reopens a Session replays it with fresh ids for the prompts (and for any
+ * reply this bridge streamed itself), so only some ids still match. Everything before the first id
+ * that matched was kept and the page's copy was added after it: the same prompts twice, the second
+ * time stamped with the moment of the reload, so they showed again under the last reply.
+ */
+function withoutReplayedCopy(older: MessageEnvelope[], latest: MessageEnvelope[]): MessageEnvelope[] {
+  const limit = Math.min(older.length, latest.length, 400)
+  const latestContent = latest.slice(0, limit).map(envelopeContent)
+  for (let size = limit; size > 0; size -= 1) {
+    const start = older.length - size
+    let same = true
+    for (let index = 0; index < size; index += 1) {
+      if (envelopeContent(older[start + index]) !== latestContent[index]) { same = false; break }
+    }
+    if (same) return older.slice(0, start)
+  }
+  return older
 }
 
 /** Add an older page once, keeping the current tail and its object identities intact. */

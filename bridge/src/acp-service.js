@@ -653,12 +653,6 @@ function commandInfoList(commands) {
   }))
 }
 
-// A harness flushes the last records of a turn a moment after its prompt returns.
-const JOURNAL_FLUSH_MS = 2_000
-// Reloading replays the whole transcript; while another client keeps writing, once in this long is
-// enough to follow it.
-const EXTERNAL_RELOAD_INTERVAL_MS = 20_000
-
 export class AcpService {
   #acp
   #sessions = new Map()
@@ -719,12 +713,6 @@ export class AcpService {
   // The mode a Session last ran a turn in, read from the harness's own transcript (Claude Code):
   // `(sessionID, cwd) => ({ modeId, at })`. A reopened Session goes back to it instead of the default.
   #nativeModeReader
-  // When the harness's own transcript last recorded a message: `(sessionID, cwd) => epoch ms`. A
-  // message newer than the transcript this bridge last read or wrote itself was written by another
-  // client (Claude Desktop, the CLI), so the Session held in memory is behind and is reloaded.
-  #nativeActivityReader
-  #knownJournalAt = new Map()
-  #externalReloadAt = new Map()
   // The mode last picked in Harness Remote for any Session of this harness: what a new Session starts
   // in, the way a harness's own default mode setting works.
   #preferredMode
@@ -829,7 +817,6 @@ export class AcpService {
     snapshotDirectory,
     historyLoader,
     nativeModeReader,
-    nativeActivityReader,
     preserveListedTimestamps = false,
     reloadOnHistoryRefresh = true,
     replaySettleMs = 0,
@@ -911,7 +898,6 @@ export class AcpService {
     this.#snapshotDirectory = snapshotDirectory
     this.#historyLoader = historyLoader
     this.#nativeModeReader = typeof nativeModeReader === "function" ? nativeModeReader : undefined
-    this.#nativeActivityReader = typeof nativeActivityReader === "function" ? nativeActivityReader : undefined
     this.#preserveListedTimestamps = preserveListedTimestamps
     this.#reloadOnHistoryRefresh = reloadOnHistoryRefresh
     this.#replaySettleMs = replaySettleMs
@@ -1616,14 +1602,6 @@ export class AcpService {
 
   async messagePage(sessionID, { limit = 100, before, refresh = false } = {}) {
     const boundedLimit = Math.max(1, Math.min(500, Number(limit) || 100))
-    let reloaded = false
-    if (!refresh && !before && await this.#writtenElsewhere(sessionID)) {
-      // Close the adapter's copy so the next read opens the Session from its transcript: an adapter
-      // that still holds it open replays its own memory, without the other client's turns.
-      reloaded = true
-      if (!await this.#unloadSession(sessionID)) refresh = true
-    }
-    const journalUnknown = Boolean(this.#nativeActivityReader) && !this.#knownJournalAt.has(sessionID)
     if (
       this.#journalPageAvailable(sessionID)
       && !refresh
@@ -1655,7 +1633,6 @@ export class AcpService {
       }
     }
     const messages = await this.messages(sessionID, refresh)
-    if (refresh || reloaded || journalUnknown) await this.#recordJournalPosition(sessionID)
     const requestedEnd = before
       ? messages.findIndex((message) => message?.info?.id === before)
       : messages.length
@@ -1667,39 +1644,6 @@ export class AcpService {
       before: start > 0 ? messages[start]?.info?.id ?? null : null,
       hasMore: start > 0,
       ...(model ? { model } : {})
-    }
-  }
-
-  /**
-   * Whether another client wrote this Session since this bridge last read or wrote its transcript.
-   * The bridge reads a loaded Session's history once and then serves its own copy; a turn run from
-   * Claude Desktop or the CLI meanwhile never reached it, so an open Session kept showing the old
-   * reply (or none) until it was opened again. This bridge's own turns move the known position when
-   * they settle (see #settleTurn), so they never count as another client's.
-   */
-  async #writtenElsewhere(sessionID) {
-    if (!this.#nativeActivityReader || !this.#loaded.has(sessionID) || this.#isBusy(sessionID)) return false
-    const known = this.#knownJournalAt.get(sessionID)
-    const lastReload = this.#externalReloadAt.get(sessionID)
-    if (known === undefined || (lastReload !== undefined && Date.now() - lastReload < EXTERNAL_RELOAD_INTERVAL_MS)) return false
-    try {
-      const written = await this.#nativeActivityReader(sessionID, this.#sessions.get(sessionID)?.cwd)
-      if (!(Number.isFinite(written) && written > known)) return false
-      this.#externalReloadAt.set(sessionID, Date.now())
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  /** Remember how far the harness's transcript went when this bridge last read or wrote it. */
-  async #recordJournalPosition(sessionID) {
-    if (!this.#nativeActivityReader) return
-    try {
-      const written = await this.#nativeActivityReader(sessionID, this.#sessions.get(sessionID)?.cwd)
-      this.#knownJournalAt.set(sessionID, Number.isFinite(written) ? written : 0)
-    } catch {
-      // Unknown stays unknown: no reload is triggered from a transcript that cannot be read.
     }
   }
 
@@ -2405,13 +2349,6 @@ export class AcpService {
     if (this.#turnGenerations.get(sessionID) !== generation) return
     this.#active.delete(sessionID)
     this.#turnSettledAt.set(sessionID, Date.now())
-    // This bridge's own turn is in the transcript too; it is not another client's. Read its end once
-    // the harness has flushed it, unless another turn started meanwhile.
-    if (this.#nativeActivityReader) {
-      setTimeout(() => {
-        if (this.#turnGenerations.get(sessionID) === generation && !this.#isBusy(sessionID)) void this.#recordJournalPosition(sessionID)
-      }, JOURNAL_FLUSH_MS).unref?.()
-    }
     this.#turnResponseObserved.delete(sessionID)
     // Older adapters intentionally deliver assistant chunks after their RPC response, so their
     // historical zero-drain behavior must stay permissive. PI opts into a real drain window above;
