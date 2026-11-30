@@ -109,6 +109,32 @@ export function mergeLatestMessagePage(
       : existing
   const kept = complete ? older : withoutReplayedCopy(older, latest)
   const merged = [...kept, ...latest.map(reuse)]
+  // A journal read can land before the last streamed assistant message is filed (or serve the same
+  // turn under a second id set). The page owns the messages it carries, but a live tail message
+  // after the overlap whose text is nowhere in the page is the answer: keep it until the journal
+  // catches up, instead of erasing the reply the reader was looking at. Only text is rescued;
+  // Activity steps are cheap to rebuild and keeping a tool-only tail would duplicate them.
+  if (!complete && firstOverlap >= 0) {
+    const latestText = latest
+      .filter((message) => message.info.role === "assistant")
+      .map(visibleText)
+      .join("")
+      .replace(/\s+/g, "")
+    for (const message of existing.slice(firstOverlap)) {
+      if (latestIDs.has(message.info.id) || message.info.role !== "assistant") continue
+      const text = visibleText(message).trim()
+      if (!text) continue
+      if (latestText.includes(text.replace(/\s+/g, ""))) continue
+      // Put it back where it happened: the page may already carry the next user prompt, and
+      // appending the answer after it would attach the previous reply to the new turn.
+      const created = Number(message.info.time?.created) || 0
+      const at = created > 0
+        ? merged.findIndex((candidate) => (Number(candidate.info.time?.created) || 0) > created)
+        : -1
+      if (at >= 0) merged.splice(at, 0, message)
+      else merged.push(message)
+    }
+  }
   const unchanged = merged.length === existing.length && merged.every((message, index) => message === existing[index])
   return unchanged ? existing : merged
 }
