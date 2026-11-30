@@ -722,16 +722,9 @@
   box-shadow: 0 0 0 2px var(--td3-yellow-soft);
 }
 
-/* A machine header stays put while its Sessions scroll. The spread shadow paints the rail's
-   padding and the gap under the row, so nothing shows through as it passes. */
-.hr-native-machine-group .hr-native-machine-heading {
-  position: sticky;
-  top: 0;
-  z-index: 8;
-  background: var(--td3-panel);
-  box-shadow: 0 4px 0 10px var(--td3-panel);
-}
-
+/* A machine header is a section label, not floating chrome: it scrolls with its group. Keeping it
+   sticky required a shadow band to hide the rows passing underneath, and that band covered the top
+   border of the first card (the harness connection card at startup). */
 .hr-native-machine-group.single-machine .hr-native-project-group:first-of-type {
   margin-top: 0;
 }
