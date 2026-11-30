@@ -434,6 +434,8 @@ assert.match(attentionSource, /If you do nothing, this request remains blocked/,
   assert.ok(source.indexOf("hr-native-filter-panel") < scrollAt, "the filter panel must live in the fixed header, not the scrolling list")
   assert.ok(source.indexOf('className="hr-native-create-panel"') < scrollAt, "New Session must float over the list instead of pushing it down")
   assert.match(source, /hideMachineHeading/, "one machine must not spend a section header above its Sessions")
+  assert.match(source, /const railConnecting = !loaded \|\| machineGroups\.some/, "the connection phase must hide the stranded New Session button")
+  assert.match(source, /\{showNewSession \? \(/, "the rail toolbar must wait until a harness can create a Session")
 }
 
 // Search is a flat result list; the harness filter is a multi-select; the rail has shortcuts.

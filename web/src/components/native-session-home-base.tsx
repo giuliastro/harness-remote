@@ -1540,6 +1540,13 @@ export function NativeSessionHome({
       ? [{ machine, snapshot, label: snapshot.machine.name || machine.name }]
       : []
   ), [sources])
+  // While the rail is still connecting, its only content is the harness connection card. The tabs
+  // and filters are hidden then; a lone blue New Session button above them looked stranded. Hide
+  // the whole toolbar too until the first read settles and a harness is actually able to create a
+  // Session — keeping it for the ready-but-empty library, where it is the only action.
+  const railConnecting = !loaded || machineGroups.some(({ state, pendingAgents }) =>
+    state === "loading" || pendingAgents.some(({ load }) => load.state !== "failed"))
+  const showNewSession = records.length > 0 || (loaded && !railConnecting && createMachines.length > 0)
   const selectedCreateMachine = createMachines.find(({ machine }) => machine.id === createMachineID) || createMachines[0]
   const createProjects = useMemo<CreateProject[]>(() => {
     if (!selectedCreateMachine) return []
@@ -1950,6 +1957,7 @@ export function NativeSessionHome({
       ) : null}
       {searchOpen ? <button type="button" className="hr-native-search-backdrop" aria-label={t("action.close")} onClick={() => setSearchOpen(false)} /> : null}
       <div className="hr-native-home-controls">
+        {showNewSession ? (
         <div className={`hr-native-home-tools${searchOpen ? " search-open" : ""}`}>
           {records.length > 0 ? (
             <div className="hr-native-session-filters" role="group" aria-label={t("sf.filterSessions")}>
@@ -2182,6 +2190,7 @@ export function NativeSessionHome({
             </div>
           ) : null}
         </div>
+        ) : null}
         {createOpen ? <button type="button" className="hr-native-create-backdrop" aria-label={t("sf.closeNewSession")} onClick={() => !creating && setCreateOpen(false)} /> : null}
         {createOpen ? (
           <div className="hr-native-create-panel" role="dialog" aria-label={t("sf.createNativeSession")} ref={createPanelRef}>
