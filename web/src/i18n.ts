@@ -141,6 +141,8 @@ export type TranslationKey =
   | 'sf.attentionBanner'
   | 'sf.allProjects'
   | 'sf.allModels'
+  | 'sf.searchResults'
+  | 'sf.clearSearch'
   | 'sf.otherSessionsHint'
   | 'sf.pinProject'
   | 'sf.unpinProject'
@@ -997,6 +999,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.attentionBanner': '{count} sessions need you',
     'sf.allProjects': 'All projects',
     'sf.allModels': 'All models',
+    'sf.searchResults': '{count} results',
+    'sf.clearSearch': 'Clear search',
     'sf.moreProjects': 'Show more projects ({count})',
     'sf.otherSessionsHint': 'Worktrees, helpers and unavailable folders',
     'sf.pinProject': 'Pin {name}',
@@ -1833,6 +1837,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.attentionBanner': '{count} sessioni ti aspettano',
     'sf.allProjects': 'Tutti i progetti',
     'sf.allModels': 'Tutti i modelli',
+    'sf.searchResults': '{count} risultati',
+    'sf.clearSearch': 'Azzera ricerca',
     'sf.moreProjects': 'Mostra altri progetti ({count})',
     'sf.otherSessionsHint': 'Worktree, ausiliarie e cartelle assenti',
     'sf.pinProject': 'Fissa {name}',
@@ -2716,6 +2722,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.attentionBanner': '{count} 個工作階段需要你處理',
     'sf.allProjects': '全部專案',
     'sf.allModels': '全部模型',
+    'sf.searchResults': '{count} 個結果',
+    'sf.clearSearch': '清除搜尋',
     'sf.moreProjects': '顯示更多專案（{count}）',
     'sf.otherSessionsHint': '工作樹、輔助工作階段與無法使用的資料夾',
     'sf.pinProject': '釘選 {name}',
@@ -3552,6 +3560,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.attentionBanner': '{count} 个会话需要你处理',
     'sf.allProjects': '全部项目',
     'sf.allModels': '全部模型',
+    'sf.searchResults': '{count} 个结果',
+    'sf.clearSearch': '清除搜索',
     'sf.moreProjects': '显示更多项目（{count}）',
     'sf.otherSessionsHint': '工作树、辅助会话和不可用文件夹',
     'sf.pinProject': '固定 {name}',
@@ -4341,6 +4351,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.attentionBanner': '{count} sessões precisam de você',
     'sf.allProjects': 'Todos os projetos',
     'sf.allModels': 'Todos os modelos',
+    'sf.searchResults': '{count} resultados',
+    'sf.clearSearch': 'Limpar pesquisa',
     'sf.moreProjects': 'Mostrar mais projetos ({count})',
     'sf.otherSessionsHint': 'Worktrees, sessões auxiliares e pastas indisponíveis',
     'sf.pinProject': 'Fixar {name}',

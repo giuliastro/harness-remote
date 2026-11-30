@@ -290,6 +290,18 @@
   color: var(--td3-muted);
 }
 
+/* The shell's global input focus ring (taskdesk-workspace-navigation.css) targets every input in
+   .tdw-shell. Inside this field it drew a second, smaller box around the text column, with its
+   border and shadow poking out of the search container. The label owns the ring via
+   :focus-within, so the input itself must stay transparent. */
+.hr-native-home .hr-native-session-search input:focus,
+.hr-native-home .hr-native-session-search input:focus-visible {
+  outline: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
 /* State filter: a segmented control, not three loose pills.
    The three views are mutually exclusive and always all three present, so they share one track and
    split it evenly - which also stops "Attention" from being the only one that fits when a count
@@ -440,6 +452,43 @@
 }
 
 .hr-native-filter-chips-clear:hover {
+  color: var(--td3-text-2);
+}
+
+/* Flat search results: one list, not project groups. Each row carries its Project under the title,
+   and the count plus the clear action sit above it. */
+.hr-native-search-results {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.hr-native-search-results-head {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  color: var(--td3-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.hr-native-search-results-head button {
+  padding: 0;
+  border: 0;
+  color: var(--td3-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.hr-native-search-results-head button:hover {
   color: var(--td3-text-2);
 }
 

@@ -78,6 +78,10 @@ function isBackendFilter(filter: string): boolean {
 function matchesAgentFilter(filter: string, agentId: string, backend: string): boolean {
   return isBackendFilter(filter) ? backend === filter.slice(BACKEND_FILTER_PREFIX.length) : agentId === filter
 }
+/** True when no harness filter is on, or any selected harness filter matches this Session. */
+function matchesAgentFilters(filters: readonly string[], agentId: string, backend: string): boolean {
+  return filters.length === 0 || filters.some((filter) => matchesAgentFilter(filter, agentId, backend))
+}
 /** Mahurley skin: coding-agent logos shown beside the status tabs before the rest collapse into "+N". */
 const FILTER_AGENT_LIMIT = 4
 
@@ -695,17 +699,19 @@ export function NativeSessionHome({
     if (filter === "attention") setAttentionOpen(false)
   }, [filter])
   const [machineFilter, setMachineFilter] = useState("")
-  const [agentFilter, setAgentFilter] = useState("")
-  // More agents than fit beside the status tabs at phone width: show three, keep the filtered one
+  const [agentFilters, setAgentFilters] = useState<string[]>([])
+  // More agents than fit beside the status tabs at phone width: show three, keep the filtered ones
   // visible, and let "+N" open the rest on a row of their own.
   const [agentsExpanded, setAgentsExpanded] = useState(false)
   const visibleFilterAgents = useMemo(() => {
     if (agentsExpanded || onlineAgents.length <= FILTER_AGENT_LIMIT) return onlineAgents
     const shown = onlineAgents.slice(0, FILTER_AGENT_LIMIT - 1)
-    const filtered = onlineAgents.find((agent) => backendFilterValue(agent.backend) === agentFilter)
-    if (filtered && !shown.includes(filtered)) shown[shown.length - 1] = filtered
+    const selected = onlineAgents.filter((agent) => agentFilters.includes(backendFilterValue(agent.backend)))
+    for (const agent of selected) {
+      if (!shown.includes(agent)) shown[shown.length - 1] = agent
+    }
     return shown
-  }, [agentFilter, agentsExpanded, onlineAgents])
+  }, [agentFilters, agentsExpanded, onlineAgents])
   const hiddenFilterAgentCount = onlineAgents.length - visibleFilterAgents.length
   const [projectFilter, setProjectFilter] = useState("")
   const [modelFilter, setModelFilter] = useState("")
@@ -1136,38 +1142,33 @@ export function NativeSessionHome({
     [machineFilter, shownRecords]
   )
 
-  const agentChoices = useMemo(() => {
-    const choices = new Map<string, { id: string; label: string; backend: string; count: number }>()
-    // The machine snapshot is the harness catalog, while records are the source of counts. Build
-    // the catalog first so installed agents with no Sessions still appear with a zero count.
+  // The harness filter is multi-select and keyed by backend, not by one agent id: two machines can
+  // run the same backend under different ids, and choosing "OpenCode" must span both. The machine
+  // snapshot supplies the catalog (including installed agents with no Sessions); records supply
+  // the counts.
+  const harnessChoices = useMemo(() => {
+    const choices = new Map<string, { backend: string; label: string; count: number }>()
     for (const { machine, snapshot } of sources) {
       if (machineFilter && machine.id !== machineFilter) continue
       for (const agent of snapshot?.agents ?? []) {
-        const existing = choices.get(agent.id)
-        if (existing) continue
-        choices.set(agent.id, { id: agent.id, label: agent.label || agent.id, backend: agent.backend, count: 0 })
+        if (choices.has(agent.backend)) continue
+        choices.set(agent.backend, { backend: agent.backend, label: agent.label || agent.backend, count: 0 })
       }
     }
     for (const item of machineScopedRecords) {
-      const existing = choices.get(item.record.agentId)
+      const existing = choices.get(item.record.backend)
       if (existing) existing.count += 1
-      else choices.set(item.record.agentId, {
-        id: item.record.agentId,
-        label: item.record.agentLabel,
-        backend: item.record.backend,
-        count: 1
-      })
+      else choices.set(item.record.backend, { backend: item.record.backend, label: item.record.agentLabel, count: 1 })
     }
-    return [...choices.values()].sort((left, right) => left.label.localeCompare(right.label))
+    return [...choices.values()].sort((left, right) =>
+      right.count - left.count || left.label.localeCompare(right.label))
   }, [machineFilter, machineScopedRecords, sources])
 
-  useEffect(() => {
-    if (agentFilter && !isBackendFilter(agentFilter) && !agentChoices.some((choice) => choice.id === agentFilter)) setAgentFilter("")
-  }, [agentChoices, agentFilter])
-
   const agentScopedRecords = useMemo(
-    () => agentFilter ? machineScopedRecords.filter((item) => matchesAgentFilter(agentFilter, item.record.agentId, item.record.backend)) : machineScopedRecords,
-    [agentFilter, machineScopedRecords]
+    () => agentFilters.length
+      ? machineScopedRecords.filter((item) => matchesAgentFilters(agentFilters, item.record.agentId, item.record.backend))
+      : machineScopedRecords,
+    [agentFilters, machineScopedRecords]
   )
 
   const projectChoices = useMemo(() => {
@@ -1270,14 +1271,18 @@ export function NativeSessionHome({
       onClear: () => setMachineFilter("")
     })
   }
-  if (agentFilter) {
-    const backend = isBackendFilter(agentFilter) ? agentFilter.slice(BACKEND_FILTER_PREFIX.length) : ""
+  for (const filter of agentFilters) {
+    const backend = isBackendFilter(filter) ? filter.slice(BACKEND_FILTER_PREFIX.length) : ""
     const label = backend
       ? onlineAgents.find((agent) => agent.backend === backend)?.label
         || records.find((item) => item.record.backend === backend)?.record.agentLabel
         || backend
-      : agentChoices.find((choice) => choice.id === agentFilter)?.label || agentFilter
-    activeFilterChips.push({ key: "agent", label, onClear: () => setAgentFilter("") })
+      : filter
+    activeFilterChips.push({
+      key: `agent:${filter}`,
+      label,
+      onClear: () => setAgentFilters((current) => current.filter((item) => item !== filter))
+    })
   }
   if (projectFilter) {
     activeFilterChips.push({
@@ -1316,7 +1321,7 @@ export function NativeSessionHome({
     if (deletedKeysRef.current?.has(recordKey(item))) return false
     const projection = projectionForItem(item)
     if (machineFilter && item.machine.id !== machineFilter) return false
-    if (agentFilter && !matchesAgentFilter(agentFilter, item.record.agentId, item.record.backend)) return false
+    if (!matchesAgentFilters(agentFilters, item.record.agentId, item.record.backend)) return false
     if (projectFilter && projection.projectKey !== projectFilter) return false
     if (modelFilter && projection.modelKey !== modelFilter) return false
     if (filter !== "all" && projection.bucket !== filter) return false
@@ -1329,7 +1334,7 @@ export function NativeSessionHome({
   const machineHasScopedOlderCursor = (machineID: string) => [...pageCache.current.values()].some((entry) =>
     entry.machine.id === machineID
     && entry.nextCursor
-    && (!agentFilter || matchesAgentFilter(agentFilter, entry.agent.id, entry.agent.backend))
+    && (agentFilters.length === 0 || agentFilters.some((filter) => matchesAgentFilter(filter, entry.agent.id, entry.agent.backend)))
   )
 
   useEffect(() => {
@@ -1345,21 +1350,21 @@ export function NativeSessionHome({
     const sessions = group.sessions.filter((item) => {
       const projection = projectionForItem(item)
       if (machineFilter && item.machine.id !== machineFilter) return false
-      if (agentFilter && !matchesAgentFilter(agentFilter, item.record.agentId, item.record.backend)) return false
+      if (!matchesAgentFilters(agentFilters, item.record.agentId, item.record.backend)) return false
       if (projectFilter && projection.projectKey !== projectFilter) return false
       if (modelFilter && projection.modelKey !== modelFilter) return false
       if (filter !== "all" && projection.bucket !== filter) return false
       return matchesFederatedSessionQuery(projection, query)
     })
     return sessions.length ? [{ ...group, sessions }] : []
-  }), [agentFilter, filter, groups, machineFilter, modelFilter, projectFilter, projectionForItem, query])
+  }), [agentFilters, filter, groups, machineFilter, modelFilter, projectFilter, projectionForItem, query])
 
   const machineGroups = useMemo(() => sources
     .filter(({ machine }) => !machineFilter || machine.id === machineFilter)
     .flatMap(({ machine, snapshot, state, error }) => {
       const machineProjects = filteredGroups.filter((group) => group.machine.id === machine.id)
       const projects = machineProjects.sort((left, right) => compareProjectGroups(left, right, pinnedProjects))
-      const filtering = Boolean(query.trim() || agentFilter || projectFilter || modelFilter || filter !== "all" || machineFilter)
+      const filtering = Boolean(query.trim() || agentFilters.length || projectFilter || modelFilter || filter !== "all" || machineFilter)
       if (!projects.length && filtering && !machineHasMatchingOlderPage(machine.id)
         && !(!hasSessionFilters && machineHasScopedOlderCursor(machine.id))) return []
       // While searching or filtering the Recent group would only repeat the results below it.
@@ -1394,7 +1399,7 @@ export function NativeSessionHome({
           return load ? [{ label: agent.label || agent.id, load }] : []
         })
       }]
-    }), [agentFilter, agentLoad, filter, filteredGroups, machineFilter, modelFilter, pinnedProjects, projectFilter, projectionForItem, query, recentsEnabled, sources, t, unseenKeys, probingOlderMachines])
+    }), [agentFilters, agentLoad, filter, filteredGroups, machineFilter, modelFilter, pinnedProjects, projectFilter, projectionForItem, query, recentsEnabled, sources, t, unseenKeys, probingOlderMachines])
 
   useEffect(() => {
     if (!hasSessionFilters) {
@@ -1405,7 +1410,7 @@ export function NativeSessionHome({
     const entries = [...pageCache.current.entries()].filter(([, entry]) =>
       entry.nextCursor
       && (!machineFilter || entry.machine.id === machineFilter)
-      && (!agentFilter || matchesAgentFilter(agentFilter, entry.agent.id, entry.agent.backend))
+      && (agentFilters.length === 0 || agentFilters.some((filter) => matchesAgentFilter(filter, entry.agent.id, entry.agent.backend)))
     )
     setProbingOlderMachines(new Set(entries.map(([, entry]) => entry.machine.id)))
     void Promise.all(entries.map(async ([scope, entry]) => {
@@ -1439,14 +1444,14 @@ export function NativeSessionHome({
       if (!cancelled) setProbingOlderMachines(new Set())
     })
     return () => { cancelled = true }
-  }, [agentFilter, filter, hasSessionFilters, machineFilter, modelFilter, projectFilter, projectionForItem, query, records])
+  }, [agentFilters, filter, hasSessionFilters, machineFilter, modelFilter, projectFilter, projectionForItem, query, records])
 
   const olderPageTargets = [...pageCache.current.entries()].filter(([, entry]) =>
     (hasSessionFilters
       ? firstMatchingOlderPage(entry.olderProbePages || [], matchesActiveFilters) >= 0
       : Boolean(entry.nextCursor))
     && (!machineFilter || entry.machine.id === machineFilter)
-    && (!agentFilter || matchesAgentFilter(agentFilter, entry.agent.id, entry.agent.backend))
+    && (agentFilters.length === 0 || agentFilters.some((filter) => matchesAgentFilter(filter, entry.agent.id, entry.agent.backend)))
   )
 
   async function loadOlderSessions(machineID: string) {
@@ -1647,14 +1652,122 @@ export function NativeSessionHome({
     setCreateOpen(true)
   }
 
+  function toggleAgentFilter(value: string) {
+    setAgentFilters((current) => current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value])
+  }
+
   function clearListFilters() {
     setMachineFilter("")
-    setAgentFilter("")
+    setAgentFilters([])
     setProjectFilter("")
     setModelFilter("")
     setShowHidden(false)
     setFilter("all")
   }
+
+  // Rail shortcuts. The handler is registered once and reads the latest state through a ref, so a
+  // key press never sees the values from the render that mounted it.
+  const shortcutState = useRef({
+    compactSkin: false,
+    filterOpen: false,
+    createOpen: false,
+    query: "",
+    openCreate: () => {},
+    focusSearch: () => {},
+    selectFilter: (_filter: SessionFilter) => {},
+    clearSearch: () => {}
+  })
+  shortcutState.current = {
+    compactSkin,
+    filterOpen,
+    createOpen,
+    query,
+    openCreate: openCreatePanel,
+    focusSearch: () => {
+      if (compactSkin) setSearchOpen(true)
+      window.requestAnimationFrame(() => {
+        const input = document.querySelector<HTMLInputElement>(".hr-native-session-search input")
+        input?.focus()
+        input?.select()
+      })
+    },
+    selectFilter: (next) => {
+      setFilter(next)
+      setFilterOpen(false)
+    },
+    clearSearch: () => setQuery("")
+  }
+  useEffect(() => {
+    const isTextEntry = (target: EventTarget | null) => {
+      const element = target as HTMLElement | null
+      return Boolean(element && (
+        element.tagName === "INPUT"
+        || element.tagName === "TEXTAREA"
+        || element.tagName === "SELECT"
+        || element.isContentEditable
+      ))
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      // The rail can be hidden (mobile detail open, desktop focus mode). Its shortcuts must not
+      // fire into a panel nobody can see.
+      if (!document.querySelector(".hr-native-home")?.getClientRects().length) return
+      const state = shortcutState.current
+      const meta = event.metaKey || event.ctrlKey
+      if (meta && !event.altKey && event.key.toLowerCase() === "n") {
+        event.preventDefault()
+        if (!state.createOpen) state.openCreate()
+        return
+      }
+      if (meta && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault()
+        state.focusSearch()
+        return
+      }
+      if (state.createOpen) return
+      // Another visible modal (machine manager, settings, model picker) owns the keyboard; do not
+      // move the rail underneath it. Hidden dialogs left in the DOM must not disable the rail.
+      const dialog = document.querySelector('[role="dialog"]')
+      if (dialog?.getClientRects().length) return
+      if (event.key === "Escape" && isTextEntry(event.target) && state.query) {
+        state.clearSearch()
+        return
+      }
+      if (event.key === "ArrowDown" && event.target instanceof HTMLInputElement && event.target.type === "search") {
+        const first = document.querySelector<HTMLButtonElement>(".hr-native-home-scroll .hr-native-session-row:not(:disabled)")
+        if (first) {
+          event.preventDefault()
+          first.focus()
+          first.scrollIntoView({ block: "nearest" })
+        }
+        return
+      }
+      if (isTextEntry(event.target) || event.altKey) return
+      if (event.key === "/") {
+        event.preventDefault()
+        state.focusSearch()
+        return
+      }
+      if (!meta && (event.key === "1" || event.key === "2" || event.key === "3")) {
+        event.preventDefault()
+        state.selectFilter(event.key === "1" ? "all" : event.key === "2" ? "active" : "attention")
+        return
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const rows = [...document.querySelectorAll<HTMLButtonElement>(".hr-native-home-scroll .hr-native-session-row:not(:disabled)")]
+        const active = document.activeElement as HTMLButtonElement | null
+        const index = active ? rows.indexOf(active) : -1
+        if (index < 0) return
+        event.preventDefault()
+        const next = Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))
+        rows[next]?.focus()
+        rows[next]?.scrollIntoView({ block: "nearest" })
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
 
   async function createSession() {
     if (creating || !selectedCreateMachine || !selectedCreateProject || !selectedCreateAgent) return
@@ -1701,6 +1814,117 @@ export function NativeSessionHome({
     }
   }
 
+  const searchActive = Boolean(query.trim())
+  // Flat search: every matching Session, most recent first, with its Project under the title. The
+  // grouped library is the right shape for browsing; search results are a list, not a hierarchy.
+  const searchResults = useMemo(() => {
+    if (!searchActive) return []
+    return filteredGroups
+      .flatMap((group) => group.sessions.map((item) => ({ item, group })))
+      .sort((left, right) => sessionActivityTime(right.item.record.session) - sessionActivityTime(left.item.record.session))
+  }, [filteredGroups, searchActive])
+
+  // One row renderer for the grouped library and for the flat search results: the same status,
+  // unseen mark, delete transition and aria wording in both, and no second copy to drift.
+  function renderSessionRow(item: RecordWithMachine, group?: ProjectGroup, showContext = false) {
+    const status = presentationForItem(item)
+    const projection = projectionForItem(item)
+    const reason = reasonForItem(item)
+    const reasonLabel = reason ? t(`sf.sessionReason.${reason}`) : ""
+    const directory = item.record.session.directory
+    const directoryName = directory?.split(/[\\/]+/).filter(Boolean).pop()
+    const projectContext = item.project?.name || fallbackProjectName(item.record)
+    const operationalLabel = projection.bucket === "failed" || projection.bucket === "completed"
+      ? federatedOperationalStateLabel(projection.bucket, language)
+      : status.label
+    const title = nativeSessionDisplayTitle(
+      item.record.session.title,
+      t("sf.untitledSession", { agent: item.record.agentLabel })
+    )
+    const normalizedTitle = title
+    const accessibleTitle = normalizedTitle.length > 140 ? `${normalizedTitle.slice(0, 137)}…` : normalizedTitle
+    const tooltipTitle = normalizedTitle.length > 240 ? `${normalizedTitle.slice(0, 237)}…` : normalizedTitle
+    const timestamp = sessionActivityTime(item.record.session)
+    const summary = item.record.session.summary
+    const hasChanges = Boolean(summary && (summary.files || summary.additions || summary.deletions))
+    const nativeAgent = item.record.session.agent?.trim()
+    const restrictionCount = item.record.session.permission?.filter((rule) => rule.action === "deny").length || 0
+    const icon = harnessIconUrl(item.record.backend)
+    const targetKey = recordKey(item)
+    const selected = targetKey === selectedKey
+    const unseen = unseenKeys.has(targetKey)
+    // Mahurley "Just finished" is the project's own unseen mark: set only when the rail
+    // sees a turn end, cleared by opening the Session. No timestamp is involved, because a
+    // harness can rewrite a transcript (titles, relocations) without a new turn.
+    const rowState = compactSkin && status.state === "ready" && projection.bucket !== "failed" && unseen
+      ? "fresh"
+      : status.state
+    const rowLabel = rowState === "fresh" ? t("sf.statusFresh") : operationalLabel
+    const deleting = Boolean(deletingKeys?.has(targetKey))
+    const context = showContext || Boolean(group?.secondary || group?.recent)
+    return (
+      <button
+        type="button"
+        key={targetKey}
+        ref={selected && !group?.recent ? selectedRowRef : undefined}
+        className={`hr-native-session-row ${rowState}${selected ? " selected" : ""}${unseen ? " unseen" : ""}${deleting ? " deleting" : ""}`}
+        onClick={() => {
+          if (deleting) return
+          clearFinished(targetKey)
+          open(item)
+        }}
+        onClickCapture={() => { clickedRowKeyRef.current = targetKey }}
+        disabled={deleting}
+        aria-busy={deleting || undefined}
+        aria-current={selected ? "page" : undefined}
+        aria-label={t("sf.openSessionAria", {
+          title: accessibleTitle,
+          agent: `${item.record.agentLabel}${nativeAgent ? ` · ${nativeAgent}` : ""}${restrictionCount ? ` · ${t("sf.restrictionsLabel", { count: restrictionCount })}` : ""}${reasonLabel ? ` · ${reasonLabel}` : ""}`,
+          status: deleting ? t("sf.deleting") : unseen ? `${operationalLabel} · ${t("sf.unseenResult")}` : operationalLabel,
+          project: context ? projectContext : group?.name || projectContext,
+          machine: group?.machine.name || item.machine.name
+        })}
+        title={tooltipTitle}
+      >
+        <span className="hr-native-session-harness" aria-hidden="true">
+          {icon ? <img src={icon} alt="" /> : <b>{item.record.agentLabel.slice(0, 2).toUpperCase()}</b>}
+          <i data-state={rowState} />
+        </span>
+        <span className="hr-native-session-copy">
+          <strong>{title}</strong>
+          <small>
+            {compactSkin
+              ? <span><span className="hr-native-session-agent-label">{item.record.agentLabel}</span>{nativeAgent ? <span className="hr-native-session-extra">{nativeAgent}</span> : null}{item.record.session.external === true ? <span className="hr-native-session-extra">{t("sf.external")}</span> : null}</span>
+              : <span>{item.record.agentLabel}{nativeAgent ? ` · ${nativeAgent}` : ""}{item.record.session.external === true ? ` · ${t("sf.external")}` : ""}</span>}
+            {restrictionCount ? <span className="hr-native-session-policy">{t("sf.restrictedCount", { count: restrictionCount })}</span> : null}
+            {context ? (
+              <span className="hr-native-session-context" title={directory || undefined}>
+                {reasonLabel && directoryName ? `${reasonLabel} · ${directoryName}` : reasonLabel || projectContext}
+              </span>
+            ) : null}
+            {hasChanges ? (
+              <span className="hr-native-session-changes">
+                <b>+{summary?.additions || 0}</b>
+                <i>−{summary?.deletions || 0}</i>
+                <em>{summary?.files || 0} file{summary?.files === 1 ? "" : "s"}</em>
+              </span>
+            ) : null}
+          </small>
+        </span>
+        <span className="hr-native-session-meta">
+          <span className="hr-native-session-status" data-state={deleting ? "deleting" : rowState} aria-live={selected || deleting ? "polite" : undefined}>
+            {deleting ? <><LoadingIcon size={12} /> {t("sf.deleting")}</> : <>{unseen && rowState !== "fresh" ? "✓ " : ""}{rowLabel}</>}
+          </span>
+          {deleting ? null : (
+            timestamp > 0
+              ? <time dateTime={new Date(timestamp).toISOString()} title={new Date(timestamp).toLocaleString()}>{relativeTime(timestamp)}</time>
+              : <span className="hr-native-session-unknown-time" title={t("sf.unknownActivity")} aria-label={t("sf.unknownActivity")}>–</span>
+          )}
+        </span>
+      </button>
+    )
+  }
+
   return (
     <section className="hr-native-home" aria-label="Sessions" aria-busy={!loaded || undefined}>
       {topbarSlot ? createPortal(
@@ -1735,26 +1959,26 @@ export function NativeSessionHome({
         <div className={`hr-native-home-tools${searchOpen ? " search-open" : ""}`}>
           {records.length > 0 ? (
             <div className="hr-native-session-filters" role="group" aria-label={t("sf.filterSessions")}>
-              <button type="button" className={filter === "all" ? "active" : ""} onClick={() => { setFilter("all"); setFilterOpen(false) }} aria-pressed={filter === "all"}>
+              <button type="button" className={filter === "all" ? "active" : ""} onClick={() => { setFilter("all"); setFilterOpen(false) }} aria-pressed={filter === "all"} aria-keyshortcuts="1">
                 <i className="hr-filter-icon all" aria-hidden="true" /><span>{t("sf.filterAll")}</span> <b>{scopedRecords.length}</b>
               </button>
-              <button type="button" className={filter === "active" ? "active" : ""} onClick={() => { setFilter("active"); setFilterOpen(false) }} aria-pressed={filter === "active"}>
+              <button type="button" className={filter === "active" ? "active" : ""} onClick={() => { setFilter("active"); setFilterOpen(false) }} aria-pressed={filter === "active"} aria-keyshortcuts="2">
                 <i className="hr-filter-icon live" aria-hidden="true" /><span>{t("sf.filterLive")}</span> <b>{activeCount}</b>
               </button>
-              <button type="button" className={`${filter === "attention" ? "active" : ""}${attentionCount ? " has-attention" : ""}`} onClick={() => { setFilter("attention"); setFilterOpen(false) }} aria-pressed={filter === "attention"}>
+              <button type="button" className={`${filter === "attention" ? "active" : ""}${attentionCount ? " has-attention" : ""}`} onClick={() => { setFilter("attention"); setFilterOpen(false) }} aria-pressed={filter === "attention"} aria-keyshortcuts="3">
                 <i className={`hr-filter-icon attention${attentionCount ? " alert" : ""}`} aria-hidden="true" /><span>{t("sf.filterAttention")}</span> <b>{attentionCount}</b>
               </button>
               {onlineAgents.length ? (
-                <span className={`hr-filter-agents${agentFilter ? " filtering" : ""}${agentsExpanded ? " expanded" : ""}`} role="group" aria-label={t("sf.filterByAgent")}>
+                <span className={`hr-filter-agents${agentFilters.length ? " filtering" : ""}${agentsExpanded ? " expanded" : ""}`} role="group" aria-label={t("sf.filterByAgent")}>
                   {visibleFilterAgents.map((agent, index) => {
-                    const selected = agentFilter === backendFilterValue(agent.backend)
+                    const selected = agentFilters.includes(backendFilterValue(agent.backend))
                     return (
                       <button
                         type="button"
                         key={agent.backend}
                         className={selected ? "selected" : undefined}
                         style={{ animationDelay: `${index * 0.35}s` }}
-                        onClick={() => setAgentFilter(selected ? "" : backendFilterValue(agent.backend))}
+                        onClick={() => toggleAgentFilter(backendFilterValue(agent.backend))}
                         aria-pressed={selected}
                         aria-label={agent.label}
                         title={agent.label}
@@ -1791,6 +2015,8 @@ export function NativeSessionHome({
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={t("sf.searchSessions")}
                   aria-label={t("sf.searchSessionsLabel")}
+                  aria-keyshortcuts="Control+F Meta+F /"
+                  title={`${t("sf.searchSessionsLabel")} (Ctrl/⌘+F)`}
                 />
               </label>
             ) : null}
@@ -1817,7 +2043,8 @@ export function NativeSessionHome({
               className="hr-native-new-session-icon"
               onClick={openCreatePanel}
               aria-label={t("sf.newSession")}
-              title={t("sf.newSession")}
+              aria-keyshortcuts="Control+N Meta+N"
+              title={`${t("sf.newSession")} (Ctrl/⌘+N)`}
               disabled={!loaded || createMachines.length === 0}
             >
               <PlusIcon size={17} />
@@ -1885,17 +2112,17 @@ export function NativeSessionHome({
               <div className="hr-native-filter-section">
                 <span className="hr-native-filter-label">{t("sf.codingAgent")}</span>
                 <div className="hr-native-filter-options" role="group" aria-label={t("sf.filterByAgent")}>
-                  <button type="button" className={!agentFilter ? "selected" : undefined} onClick={() => setAgentFilter("")} aria-pressed={!agentFilter}>
+                  <button type="button" className={!agentFilters.length ? "selected" : undefined} onClick={() => setAgentFilters([])} aria-pressed={!agentFilters.length}>
                     <AgentIcon size={13} />
                     <span>{t("sf.allHarnesses")}</span>
                   </button>
-                  {[...agentChoices].sort((left, right) => right.count - left.count || left.label.localeCompare(right.label)).map((choice) => (
+                  {harnessChoices.map((choice) => (
                     <button
                       type="button"
-                      key={choice.id}
-                      className={agentFilter === choice.id ? "selected" : undefined}
-                      onClick={() => setAgentFilter(agentFilter === choice.id ? "" : choice.id)}
-                      aria-pressed={agentFilter === choice.id}
+                      key={choice.backend}
+                      className={agentFilters.includes(backendFilterValue(choice.backend)) ? "selected" : undefined}
+                      onClick={() => toggleAgentFilter(backendFilterValue(choice.backend))}
+                      aria-pressed={agentFilters.includes(backendFilterValue(choice.backend))}
                     >
                       {harnessIconUrl(choice.backend)
                         ? <img src={harnessIconUrl(choice.backend)} alt="" />
@@ -2043,7 +2270,7 @@ export function NativeSessionHome({
       <div className="hr-native-home-scroll">
         {/* The inbox used to sit above the list at full height whatever view was open. It is now one
             line by default, expands in place, and opens as the queue of the Attention view. */}
-        {attentionInbox && attentionInboxCount > 0 && filter !== "attention" ? (
+        {attentionInbox && !searchActive && attentionInboxCount > 0 && filter !== "attention" ? (
           <button
             type="button"
             className={`hr-native-attention-banner${attentionOpen ? " open" : ""}`}
@@ -2055,16 +2282,34 @@ export function NativeSessionHome({
             <ChevronDownIcon size={13} />
           </button>
         ) : null}
-        {attentionInbox && (filter === "attention" || attentionOpen || attentionInboxCount === 0) ? attentionInbox : null}
+        {attentionInbox && !searchActive && (filter === "attention" || attentionOpen || attentionInboxCount === 0) ? attentionInbox : null}
         {discoveryError ? (
           <div className="hr-native-home-notice" role="alert">
             <span><strong>{t("sf.refreshFailed")}</strong> {t("sf.refreshFailedDetail")}</span>
             <button type="button" className="tdw-button secondary" onClick={() => setRevision((value) => value + 1)} disabled={loading}>{t("sf.retry")}</button>
           </div>
         ) : null}
+        {searchActive ? (
+          <div className="hr-native-search-results">
+            <div className="hr-native-search-results-head">
+              <span>{t("sf.searchResults", { count: searchResults.length })}</span>
+              <button type="button" onClick={() => setQuery("")}>{t("sf.clearSearch")}</button>
+            </div>
+            {searchResults.length ? (
+              <div className="hr-native-home-list">
+                {searchResults.map(({ item, group }) => renderSessionRow(item, group, true))}
+              </div>
+            ) : (
+              <div className="hr-native-home-empty compact">
+                <SearchIcon size={18} /><span>{t("sf.noMatch")}</span>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
         <div className="hr-native-machine-list">
           {machineGroups.map(({ machine, label, state, error, projects, recentGroup, sessionCount, workingCount, attentionCount: machineAttentionCount, unseenCount, pendingAgents }) => {
-            const revealingResults = Boolean(query.trim() || projectFilter || modelFilter || agentFilter || filter !== "all")
+            const revealingResults = Boolean(query.trim() || projectFilter || modelFilter || agentFilters.length || filter !== "all")
             // One machine needs no section header: the top bar already names it, and the group
             // header only pushed the first Session further down. With a machine filter on, the
             // active chip says the same thing. A hidden header must never keep its group collapsed.
@@ -2202,103 +2447,7 @@ export function NativeSessionHome({
                           {!collapsed ? (
                             <>
                               <div className="hr-native-home-list">
-                                {visibleRows.map((item) => {
-                                  const status = presentationForItem(item)
-                                  const projection = projectionForItem(item)
-                                  const reason = reasonForItem(item)
-                                  const reasonLabel = reason ? t(`sf.sessionReason.${reason}`) : ""
-                                  const directory = item.record.session.directory
-                                  const directoryName = directory?.split(/[\\/]+/).filter(Boolean).pop()
-                                  const projectContext = item.project?.name || fallbackProjectName(item.record)
-                                  const operationalLabel = projection.bucket === "failed" || projection.bucket === "completed"
-                                    ? federatedOperationalStateLabel(projection.bucket, language)
-                                    : status.label
-                                  const title = nativeSessionDisplayTitle(
-                                    item.record.session.title,
-                                    t("sf.untitledSession", { agent: item.record.agentLabel })
-                                  )
-                                  const normalizedTitle = title
-                                  const accessibleTitle = normalizedTitle.length > 140 ? `${normalizedTitle.slice(0, 137)}…` : normalizedTitle
-                                  const tooltipTitle = normalizedTitle.length > 240 ? `${normalizedTitle.slice(0, 237)}…` : normalizedTitle
-                                  const timestamp = sessionActivityTime(item.record.session)
-                                  const summary = item.record.session.summary
-                                  const hasChanges = Boolean(summary && (summary.files || summary.additions || summary.deletions))
-                                  const nativeAgent = item.record.session.agent?.trim()
-                                  const restrictionCount = item.record.session.permission?.filter((rule) => rule.action === "deny").length || 0
-                                  const icon = harnessIconUrl(item.record.backend)
-                                  const targetKey = recordKey(item)
-                                  const selected = targetKey === selectedKey
-                                  const unseen = unseenKeys.has(targetKey)
-                                  // Mahurley "Just finished" is the project's own unseen mark: set only when the rail
-                                  // sees a turn end, cleared by opening the Session. No timestamp is involved, because a
-                                  // harness can rewrite a transcript (titles, relocations) without a new turn.
-                                  const rowState = compactSkin && status.state === "ready" && projection.bucket !== "failed" && unseen
-                                    ? "fresh"
-                                    : status.state
-                                  const rowLabel = rowState === "fresh" ? t("sf.statusFresh") : operationalLabel
-                                  const deleting = Boolean(deletingKeys?.has(targetKey))
-                                  return (
-                                    <button
-                                      type="button"
-                                      ref={selected && !group.recent ? selectedRowRef : undefined}
-                                      className={`hr-native-session-row ${rowState}${selected ? " selected" : ""}${unseen ? " unseen" : ""}${deleting ? " deleting" : ""}`}
-                                      key={targetKey}
-                                      onClick={() => {
-                                        if (deleting) return
-                                        clearFinished(targetKey)
-                                        open(item)
-                                      }}
-                                      onClickCapture={() => { clickedRowKeyRef.current = targetKey }}
-                                      disabled={deleting}
-                                      aria-busy={deleting || undefined}
-                                      aria-current={selected ? "page" : undefined}
-                                      aria-label={t("sf.openSessionAria", {
-                                        title: accessibleTitle,
-                                        agent: `${item.record.agentLabel}${nativeAgent ? ` · ${nativeAgent}` : ""}${restrictionCount ? ` · ${t("sf.restrictionsLabel", { count: restrictionCount })}` : ""}${reasonLabel ? ` · ${reasonLabel}` : ""}`,
-                                        status: deleting ? t("sf.deleting") : unseen ? `${operationalLabel} · ${t("sf.unseenResult")}` : operationalLabel,
-                                        project: group.secondary || group.recent ? projectContext : group.name,
-                                        machine: group.machine.name
-                                      })}
-                                      title={tooltipTitle}
-                                    >
-                                      <span className="hr-native-session-harness" aria-hidden="true">
-                                        {icon ? <img src={icon} alt="" /> : <b>{item.record.agentLabel.slice(0, 2).toUpperCase()}</b>}
-                                        <i data-state={rowState} />
-                                      </span>
-                                      <span className="hr-native-session-copy">
-                                        <strong>{title}</strong>
-                                        <small>
-                                          {compactSkin
-                                            ? <span><span className="hr-native-session-agent-label">{item.record.agentLabel}</span>{nativeAgent ? <span className="hr-native-session-extra">{nativeAgent}</span> : null}{item.record.session.external === true ? <span className="hr-native-session-extra">{t("sf.external")}</span> : null}</span>
-                                            : <span>{item.record.agentLabel}{nativeAgent ? ` · ${nativeAgent}` : ""}{item.record.session.external === true ? ` · ${t("sf.external")}` : ""}</span>}
-                                          {restrictionCount ? <span className="hr-native-session-policy">{t("sf.restrictedCount", { count: restrictionCount })}</span> : null}
-                                          {group.secondary || group.recent ? (
-                                            <span className="hr-native-session-context" title={directory || undefined}>
-                                              {reasonLabel && directoryName ? `${reasonLabel} · ${directoryName}` : reasonLabel || projectContext}
-                                            </span>
-                                          ) : null}
-                                          {hasChanges ? (
-                                            <span className="hr-native-session-changes">
-                                              <b>+{summary?.additions || 0}</b>
-                                              <i>−{summary?.deletions || 0}</i>
-                                              <em>{summary?.files || 0} file{summary?.files === 1 ? "" : "s"}</em>
-                                            </span>
-                                          ) : null}
-                                        </small>
-                                      </span>
-                                      <span className="hr-native-session-meta">
-                                        <span className="hr-native-session-status" data-state={deleting ? "deleting" : rowState} aria-live={selected || deleting ? "polite" : undefined}>
-                                          {deleting ? <><LoadingIcon size={12} /> {t("sf.deleting")}</> : <>{unseen && rowState !== "fresh" ? "✓ " : ""}{rowLabel}</>}
-                                        </span>
-                                        {deleting ? null : (
-                                          timestamp > 0
-                                            ? <time dateTime={new Date(timestamp).toISOString()} title={new Date(timestamp).toLocaleString()}>{relativeTime(timestamp)}</time>
-                                            : <span className="hr-native-session-unknown-time" title={t("sf.unknownActivity")} aria-label={t("sf.unknownActivity")}>–</span>
-                                        )}
-                                      </span>
-                                    </button>
-                                  )
-                                })}
+                                {visibleRows.map((item) => renderSessionRow(item, group))}
                               </div>
                               {hiddenCount > 0 ? (
                                 <button
@@ -2358,6 +2507,8 @@ export function NativeSessionHome({
         {loaded && !loading && !discoveryError && records.length === 0 && sources.length === 0 ? (
           <div className="hr-native-home-empty"><ChatIcon size={18} /><span>{t("sf.addMachineHint")}</span></div>
         ) : null}
+          </>
+        )}
       </div>
     </section>
   )
