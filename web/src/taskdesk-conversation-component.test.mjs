@@ -7,6 +7,7 @@ const controller = readFileSync(new URL("./components/work-thread-conversation.t
 const observer = readFileSync(new URL("./components/native-session-observer.tsx", import.meta.url), "utf8")
 const taskClient = readFileSync(new URL("./taskClient.ts", import.meta.url), "utf8")
 const liveRefresh = readFileSync(new URL("./taskdesk-session-live-refresh.ts", import.meta.url), "utf8")
+const workbenchStyles = readFileSync(new URL("./session-first-workbench.css", import.meta.url), "utf8")
 
 test("shared conversation owns transcript ordering and the composer", () => {
   assert.match(component, /messages\.map\(\(message\) =>/)
@@ -41,6 +42,20 @@ test("shared conversation owns paging and scroll preservation", () => {
   assert.match(component, /Math\.min\(previousTop, current\.scrollHeight - current\.clientHeight\)/)
   assert.match(component, /NEAR_BOTTOM_PX/)
   assert.match(component, /nearBottomRef/)
+})
+
+test("opening a Session anchors the transcript to its tail before the first paint", () => {
+  assert.match(component, /useBrowserLayoutEffect = typeof window === "undefined" \? useEffect : useLayoutEffect/)
+  assert.match(component, /useBrowserLayoutEffect\(\(\) => \{[\s\S]*?initialAnchorRef\.current\) return/)
+  assert.match(component, /transcript\.scrollTop = transcript\.scrollHeight/)
+  assert.match(component, /if \(sending \|\| waiting\) openLiveRoom\(transcript\)/)
+})
+
+test("following the tail is instant; only the jump buttons scroll smoothly", () => {
+  const baseRule = workbenchStyles.match(/(?:^|\n)\.uw-transcript\s*\{[^}]*\}/)?.[0] || ""
+  assert.match(baseRule, /scroll-behavior:\s*auto/)
+  assert.doesNotMatch(baseRule, /scroll-behavior:\s*smooth/)
+  assert.match(component, /scrollTo\(\{ top: current\.scrollHeight, behavior: "smooth" \}\)/)
 })
 
 test("a failed initial transcript read cannot masquerade as an empty conversation", () => {

@@ -2457,7 +2457,10 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
-  scroll-behavior: smooth;
+  /* Following the tail is not a navigation: it must land on the newest line immediately. Smooth
+     here turned opening a long Session into a visible sweep from its first turn to its last, and
+     made streaming lag behind the reply. The jump buttons ask for smooth explicitly instead. */
+  scroll-behavior: auto;
 }
 
 .uw-message {

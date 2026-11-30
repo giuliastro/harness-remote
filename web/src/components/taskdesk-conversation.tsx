@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { ATTACHMENT_MAX_COUNT, fileToAttachment, type AttachmentPart } from "../attachments"
 import type { QueuedPromptEntry } from "../mid-turn-policy"
 import type { CommandInfo, MessageEnvelope } from "../types"
@@ -16,6 +16,10 @@ const JUMP_AFFORDANCE_MAX_THRESHOLD = 320
 const JUMP_AFFORDANCE_MIN_RANGE = 240
 /** Where the live tail sits while a turn runs, as a fraction of the transcript height from the top. */
 const LIVE_TAIL_POSITION = 0.5
+// The conversation is client-only, but it is also rendered to static markup in the UI tests and can
+// be reached by a server-rendered shell. useLayoutEffect is the behaviour we need before paint; on
+// the server it has no layout to read, so fall back to the passive effect there.
+const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect
 
 type Props = {
   messages: MessageEnvelope[]
@@ -208,6 +212,12 @@ const ConversationTranscript = memo(function ConversationTranscript({
   // dropping the room at completion would yank the finished reply down against the composer.
   const liveRoomRef = useRef(false)
   const liveRef = useRef(false)
+  // The first ready render is the one moment the transcript must not be *seen* moving. Opening a
+  // Session used to paint it at its first turn and only then follow to the bottom, which turned a
+  // long history into a visible sweep past every message. Anchor during layout instead, before the
+  // ready transcript is painted, so the Session opens on its tail with all earlier turns still one
+  // scroll away.
+  const initialAnchorRef = useRef(false)
   const [jumpAffordances, setJumpAffordances] = useState<JumpAffordances>({ top: false, bottom: false })
   loadOlderRef.current = onLoadOlder
 
@@ -257,6 +267,27 @@ const ConversationTranscript = memo(function ConversationTranscript({
       if (frame !== undefined) window.cancelAnimationFrame(frame)
     }
   }, [])
+
+  // Anchor the first ready transcript before the browser paints it. The effect is a layout effect
+  // rather than the rAF follow below on purpose: waiting for an animation frame lets the browser
+  // paint the transcript at its first message, which is exactly the flash this removes. Once the
+  // anchor has run, later message updates keep using the normal (cheap) follow path.
+  useBrowserLayoutEffect(() => {
+    const transcript = transcriptRef.current
+    if (!transcript || loading || !ready) {
+      initialAnchorRef.current = false
+      return
+    }
+    if (initialAnchorRef.current) return
+    initialAnchorRef.current = true
+    nearBottomRef.current = true
+    // A Session that is already working opens with its live room as well, so the first paint is
+    // the same composition (tail halfway up, room underneath) it keeps while the turn streams.
+    if (sending || waiting) openLiveRoom(transcript)
+    else if (liveRoomRef.current && spacerRef.current) sizeLiveRoom(transcript, spacerRef.current)
+    transcript.scrollTop = transcript.scrollHeight
+    refreshJumpAffordances(transcript)
+  }, [loading, ready, messages, sending, waiting])
 
   // A live turn - just sent, or already working when the Session opened - leaves its tail halfway up
   // the transcript, with room below for what comes next. Declared before the follow effect so the
