@@ -672,6 +672,10 @@ export function NativeSessionHome({
   const [modelFilter, setModelFilter] = useState("")
   const homeScrollRef = useRef<HTMLDivElement | null>(null)
   const selectedRowRef = useRef<HTMLButtonElement | null>(null)
+  // The Session last opened by clicking its row here. The click already put that row where the user
+  // is looking: scrolling to the same Session's row under its Project (Recent lists it twice) moved
+  // the list away from it.
+  const clickedRowKeyRef = useRef<string | null>(null)
   const pageCache = useRef<Map<string, AgentPageCache>>(new Map())
   const pageCacheSignature = useRef<string | null>(null)
   // Harnesses that answered a Session index read since their machine endpoint appeared. Kept apart
@@ -1070,7 +1074,7 @@ export function NativeSessionHome({
   }, [groups, selectedKey])
 
   useEffect(() => {
-    if (!selectedKey) return
+    if (!selectedKey || clickedRowKeyRef.current === selectedKey) return
     const frame = window.requestAnimationFrame(() => {
       selectedRowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
     })
@@ -2040,6 +2044,7 @@ export function NativeSessionHome({
                                         clearFinished(targetKey)
                                         open(item)
                                       }}
+                                      onClickCapture={() => { clickedRowKeyRef.current = targetKey }}
                                       disabled={deleting}
                                       aria-busy={deleting || undefined}
                                       aria-current={selected ? "page" : undefined}
