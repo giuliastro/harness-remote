@@ -62,3 +62,19 @@ test("listening to busy to idle is one Ready", () => {
   assert.deepEqual(tracker.observe("m:claude", { a: { type: "busy" } }), [])
   assert.deepEqual(tracker.observe("m:claude", { a: { type: "idle" } }), [{ kind: "ready", sessionID: "a" }])
 })
+
+test("a premature idle, then listening, then the real end is one Ready", () => {
+  const tracker = new SessionOutcomeTracker()
+  tracker.observe("m:claude", { a: { type: "busy" } })
+  assert.deepEqual(tracker.observe("m:claude", { a: { type: "idle" } }), [{ kind: "ready", sessionID: "a" }])
+  assert.deepEqual(tracker.observe("m:claude", { a: { type: "listening", background: 1 } }), [])
+  assert.deepEqual(tracker.observe("m:claude", { a: { type: "idle" } }), [], "the background work end must not post a second Ready")
+})
+
+test("a real new turn after Ready is still announced", () => {
+  const tracker = new SessionOutcomeTracker()
+  tracker.observe("m:claude", { a: { type: "busy" } })
+  assert.deepEqual(tracker.observe("m:claude", { a: { type: "idle" } }), [{ kind: "ready", sessionID: "a" }])
+  tracker.observe("m:claude", { a: { type: "busy" } })
+  assert.deepEqual(tracker.observe("m:claude", { a: { type: "idle" } }), [{ kind: "ready", sessionID: "a" }])
+})

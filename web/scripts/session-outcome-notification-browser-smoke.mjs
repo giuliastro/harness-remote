@@ -181,6 +181,14 @@ try {
   assert.equal(shown.length, 1, "one turn produces one notification")
   assert.equal(shown[0].title, "Session ready")
   assert.match(shown[0].body, new RegExp(TITLE))
+
+  // Claude can report idle just before its background work appears as listening. When that work
+  // finally ends, the same turn must not produce a second Ready.
+  status = "listening"
+  await page.waitForTimeout(7_000)
+  status = "idle"
+  await page.waitForTimeout(8_000)
+  assert.equal(await page.evaluate(() => window.__shownNotifications.length), 1, "background work must not duplicate Ready")
   assert.match(shown[0].body, /Notify Test · Claude Code/)
 
   // Clicking it opens that Session, although Claude Code has no questions or permissions.

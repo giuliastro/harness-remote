@@ -9,6 +9,7 @@
 export type SessionOutcome = { kind: "ready" | "failed"; sessionID: string }
 
 type SessionStatusSnapshot = Record<string, { type?: string } | string | undefined>
+type SessionTrace = { type: string; outcome?: "ready" | "failed" }
 
 const WORKING = new Set(["busy", "retry", "starting", "working", "running", "listening"])
 const FAILED = new Set(["error", "failed"])
@@ -19,27 +20,41 @@ export function sessionStatusType(value: SessionStatusSnapshot[string]): string 
 }
 
 export class SessionOutcomeTracker {
-  private readonly scopes = new Map<string, Map<string, string>>()
+  private readonly scopes = new Map<string, Map<string, SessionTrace>>()
 
   /** Record a snapshot for one harness scope and return the turns that just ended in it. */
   observe(scope: string, snapshot: SessionStatusSnapshot): SessionOutcome[] {
     const previous = this.scopes.get(scope)
-    const next = new Map<string, string>()
+    const next = new Map<string, SessionTrace>()
     const outcomes: SessionOutcome[] = []
     for (const [sessionID, value] of Object.entries(snapshot)) {
       const status = sessionStatusType(value)
       if (!status) continue
-      next.set(sessionID, status)
       const before = previous?.get(sessionID)
-      if (!before || !WORKING.has(before) || WORKING.has(status)) continue
-      if (FAILED.has(status)) outcomes.push({ kind: "failed", sessionID })
-      else outcomes.push({ kind: "ready", sessionID })
+      const beforeStatus = before?.type ?? ""
+      let outcome = before?.outcome
+      const working = WORKING.has(status)
+      // Listening is a continuation of the turn that started the background work, not a new turn.
+      // A real working edge clears the previous outcome so the next end is announced; listening
+      // keeps it, so an idle edge that arrived just before the background work cannot post Ready
+      // twice when the work finally ends.
+      if (working && status !== "listening") outcome = undefined
+      next.set(sessionID, { type: status, ...(outcome ? { outcome } : {}) })
+      if (!beforeStatus || !WORKING.has(beforeStatus) || working) continue
+      if (FAILED.has(status)) {
+        outcomes.push({ kind: "failed", sessionID })
+        next.set(sessionID, { type: status, outcome: "failed" })
+        continue
+      }
+      if (outcome === "ready" && beforeStatus === "listening") continue
+      outcomes.push({ kind: "ready", sessionID })
+      next.set(sessionID, { type: status, outcome: "ready" })
     }
     // Keep a working Session that dropped out of this snapshot: a status list can omit a Session for
     // one read, and forgetting it would lose the end of its turn.
     if (previous) {
-      for (const [sessionID, status] of previous) {
-        if (!next.has(sessionID) && WORKING.has(status)) next.set(sessionID, status)
+      for (const [sessionID, trace] of previous) {
+        if (!next.has(sessionID) && WORKING.has(trace.type)) next.set(sessionID, trace)
       }
     }
     this.scopes.set(scope, next)
@@ -55,7 +70,7 @@ export class SessionOutcomeTracker {
   hasWork(scope: string): boolean {
     const statuses = this.scopes.get(scope)
     if (!statuses) return false
-    for (const status of statuses.values()) if (WORKING.has(status)) return true
+    for (const trace of statuses.values()) if (WORKING.has(trace.type)) return true
     return false
   }
 }

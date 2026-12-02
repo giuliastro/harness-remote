@@ -32,9 +32,12 @@ final class SessionOutcomeParser {
         } else if ("session.status".equals(type)) {
             JSONObject status = properties == null ? null : properties.optJSONObject("status");
             String statusType = status == null ? "" : status.optString("type", "").trim().toLowerCase(java.util.Locale.US);
-            if ("busy".equals(statusType) || "retry".equals(statusType) || "waiting".equals(statusType)
-                || "listening".equals(statusType)) {
+            if ("busy".equals(statusType) || "retry".equals(statusType) || "waiting".equals(statusType)) {
                 kind = SessionOutcomeEvent.Kind.WORKING;
+            } else if ("listening".equals(statusType)) {
+                // Background work keeps the turn alive, but it is not a new turn: the center must
+                // not clear the outcome already posted for the turn that started it.
+                kind = SessionOutcomeEvent.Kind.LISTENING;
             } else if ("idle".equals(statusType)) {
                 kind = SessionOutcomeEvent.Kind.IDLE;
             } else {

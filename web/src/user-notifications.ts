@@ -13,6 +13,34 @@ import type { DesktopAttentionNotification, DesktopAttentionTarget } from "../el
 export type WebNotificationPermission = "granted" | "denied" | "default" | "unsupported"
 
 const webActivationListeners = new Set<(target: DesktopAttentionTarget) => void>()
+// Two observers can report the same finished turn with different identities (for example two
+// profiles of one machine, or two agents over the same native Session). Their bodies are identical,
+// so coalesce them for a few seconds instead of showing the same notification twice.
+const RECENT_NOTIFICATION_MS = 4_000
+const recentNotifications = new Map<string, { target: string; at: number }>()
+
+function notificationBodyKey(notification: DesktopAttentionNotification): string {
+  return `${notification.title}\u0000${notification.body}`
+}
+
+function notificationTargetKey(notification: DesktopAttentionNotification): string {
+  const target = notification.target
+  return `${target.machineID}\u0000${target.agentID}\u0000${target.sessionID}`
+}
+
+function duplicateNotification(notification: DesktopAttentionNotification, now = Date.now()): boolean {
+  const key = notificationBodyKey(notification)
+  const target = notificationTargetKey(notification)
+  const previous = recentNotifications.get(key)
+  if (previous && previous.target !== target && now - previous.at < RECENT_NOTIFICATION_MS) return true
+  recentNotifications.set(key, { target, at: now })
+  if (recentNotifications.size > 32) {
+    for (const [candidate, entry] of recentNotifications) {
+      if (now - entry.at >= RECENT_NOTIFICATION_MS) recentNotifications.delete(candidate)
+    }
+  }
+  return false
+}
 
 function browserNotifications(): typeof Notification | undefined {
   return typeof globalThis.Notification === "function" ? globalThis.Notification : undefined
@@ -43,6 +71,7 @@ export function windowIsInFront(): boolean {
 }
 
 export function showSessionNotification(notification: DesktopAttentionNotification): void {
+  if (duplicateNotification(notification)) return
   if (isDesktopShell()) {
     notifyDesktopAttention(notification)
     return
