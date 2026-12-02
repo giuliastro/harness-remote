@@ -289,6 +289,43 @@ public class BackgroundAttentionServiceTest {
     }
 
     @Test
+    public void backgroundWorkAfterAPrematureIdleDoesNotPostReadyAgain() throws Exception {
+        startService();
+        waitFor("machine connected", () -> BackgroundAttentionStatus.isMachineConnected(FakeMachineServer.MACHINE_ID), 15_000);
+        String readyTitle = context.getString(R.string.hr_outcome_ready_title);
+
+        server.sendEvent(sessionStatus("outcome-race", "busy"));
+        server.sendEvent(sessionIdle("outcome-race"));
+        waitFor("ready notification", () -> attentionNotification(readyTitle) != null, 5_000);
+        Notification ready = attentionNotification(readyTitle);
+        assertNotNull(ready);
+        long firstWhen = ready.when;
+
+        // Claude can expose idle just before its background work appears as listening. The final
+        // idle belongs to the same turn and must not alert Ready a second time.
+        server.sendEvent(sessionStatus("outcome-race", "listening"));
+        Thread.sleep(500);
+        server.sendEvent(sessionIdle("outcome-race"));
+        Thread.sleep(800);
+        assertEquals("background work must not duplicate Ready", 1, attentionNotificationCount(readyTitle));
+        assertEquals("background work must not repost Ready", firstWhen, attentionNotification(readyTitle).when);
+    }
+
+    @Test
+    public void parserKeepsListeningDistinctFromANewTurn() {
+        SessionOutcomeEvent event = SessionOutcomeParser.parse(
+            FakeMachineServer.MACHINE_ID,
+            "Test Machine",
+            FakeMachineServer.AGENT_ID,
+            "OpenCode",
+            "opencode",
+            sessionStatus("outcome-listening", "listening")
+        );
+        assertNotNull(event);
+        assertEquals(SessionOutcomeEvent.Kind.LISTENING, event.kind);
+    }
+
+    @Test
     public void loadingAnIdleSessionDoesNotPostReady() throws Exception {
         // The daemon emits session.updated/message.updated when a client opens, loads or renames a
         // Session. At app start that happens for many idle Sessions and must not look like a turn.

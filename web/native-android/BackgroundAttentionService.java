@@ -561,7 +561,7 @@ public final class BackgroundAttentionService extends Service {
                         // Reset the outcome dedupe for this new turn; without this the first visible
                         // idle marks READY forever and later background completions are suppressed.
                         center.onEvent(new SessionOutcomeEvent(
-                            SessionOutcomeEvent.Kind.WORKING,
+                            workingKind(status),
                             nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
                         ));
                         continue;
@@ -591,6 +591,12 @@ public final class BackgroundAttentionService extends Service {
         private static boolean isWorkingStatus(String status) {
             return "busy".equals(status) || "starting".equals(status)
                 || "retry".equals(status) || "working".equals(status) || "listening".equals(status);
+        }
+
+        private static SessionOutcomeEvent.Kind workingKind(String status) {
+            return "listening".equals(status)
+                ? SessionOutcomeEvent.Kind.LISTENING
+                : SessionOutcomeEvent.Kind.WORKING;
         }
 
         private List<AgentInfo> loadAgents() throws Exception {
@@ -922,7 +928,7 @@ public final class BackgroundAttentionService extends Service {
                             // Record the busy edge: Ready is only posted for a turn this service saw
                             // working, so loading or renaming an idle Session stays silent.
                             center.onEvent(new SessionOutcomeEvent(
-                                SessionOutcomeEvent.Kind.WORKING,
+                                workingKind(status),
                                 nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
                             ));
                             // The final message.updated can arrive before the turn flips to idle;

@@ -26,6 +26,11 @@ final class SessionOutcomeCenter {
     private final NotificationManager manager;
     private final AttentionNotificationCenter attention;
     private final LinkedHashMap<String, SessionState> sessions = new LinkedHashMap<>();
+    // Two profiles or agents can report the same native Session. Coalesce identical notification
+    // content from different identities for a few seconds; a new turn on the same Session is still
+    // allowed because its identity is the same and the WORKING edge cancels the old notification.
+    private static final long RECENT_POST_MS = 4_000;
+    private final LinkedHashMap<String, RecentPost> recentPosts = new LinkedHashMap<>();
 
     SessionOutcomeCenter(Context context, AttentionNotificationCenter attention) {
         this.context = context.getApplicationContext();
@@ -56,6 +61,11 @@ final class SessionOutcomeCenter {
                 state.working = true;
                 state.lastOutcome = null;
                 cancel(state);
+                break;
+            case LISTENING:
+                // The turn is still alive while background work reports back. Keep the outcome of
+                // the turn that started it, so the final idle cannot post Ready a second time.
+                state.working = true;
                 break;
             case IDLE:
                 // Idle alone is not a finished turn: the daemon also reports idle after loading,
@@ -138,6 +148,23 @@ final class SessionOutcomeCenter {
             event.machineName + " · " + event.agentLabel + " · " + shortSession(event.sessionID)
         );
 
+        String contentKey = title + "\u0000" + body;
+        long now = System.currentTimeMillis();
+        RecentPost previousPost = recentPosts.get(contentKey);
+        if (previousPost != null && !previousPost.sessionKey.equals(key) && now - previousPost.at < RECENT_POST_MS) {
+            SessionState duplicate = sessions.get(key);
+            if (duplicate != null) duplicate.lastOutcome = outcome;
+            return;
+        }
+        recentPosts.put(contentKey, new RecentPost(key, now));
+        while (recentPosts.size() > 32) {
+            Iterator<String> iterator = recentPosts.keySet().iterator();
+            if (iterator.hasNext()) {
+                iterator.next();
+                iterator.remove();
+            }
+        }
+
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? new Notification.Builder(context, CHANNEL_ID)
             : new Notification.Builder(context);
@@ -211,5 +238,15 @@ final class SessionOutcomeCenter {
         boolean working;
         String lastOutcome;
         int notificationID;
+    }
+
+    private static final class RecentPost {
+        final String sessionKey;
+        final long at;
+
+        RecentPost(String sessionKey, long at) {
+            this.sessionKey = sessionKey;
+            this.at = at;
+        }
     }
 }

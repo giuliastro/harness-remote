@@ -4,6 +4,7 @@ package ai.harness.remote;
 final class SessionOutcomeEvent {
     enum Kind {
         WORKING,
+        LISTENING,
         IDLE,
         FAILED
     }
