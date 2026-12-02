@@ -240,8 +240,7 @@ function startFakeDaemon() {
 }
 
 function startPreview() {
-  const command = process.platform === "win32" ? "npm.cmd" : "npm"
-  return spawn(command, ["run", "preview", "--", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
+  return spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32"
   })
@@ -332,7 +331,7 @@ try {
   preview = startPreview()
   await ready(APP_ORIGIN)
   browser = await chromium.launch({ headless: true })
-  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 })
+  const context = await browser.newContext({ locale: "en-US", viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 })
   const page = await context.newPage()
   const pageErrors = []
   page.on("pageerror", (error) => pageErrors.push(error.message))

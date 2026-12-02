@@ -499,7 +499,7 @@ slash commands, and VCS/diff are not currently exposed through this bridge.
 Accept edits, Plan, Auto and Bypass permissions, and the app shows exactly those under
 **Mode** (toolbar on desktop, the model card above the composer on a phone). Choosing one
 switches the open Session immediately, including for the next tool call of a running turn.
-Bypass permissions needs a second selection to confirm, and stays tinted while it is on. If
+Bypass permissions switches in one selection like any other mode and stays tinted while it is on. If
 Claude Code reopens an idle Session in its default mode, the bridge puts the chosen mode back.
 See [Session modes](#session-modes).
 

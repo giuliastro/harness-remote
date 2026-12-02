@@ -67,11 +67,11 @@ async function assertScroll(page) {
 }
 try {
   const machines = await Promise.all(["A", "B", "C"].map(startDaemon))
-  preview = spawn(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "preview", "--", "--host", "127.0.0.1", "--port", "4198", "--strictPort"], { stdio: "ignore", detached: process.platform !== "win32" })
+  preview = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4198", "--strictPort"], { stdio: "ignore", detached: process.platform !== "win32" })
   await waitFor(async () => { try { return (await fetch(origin)).ok } catch { return false } })
   browser = await chromium.launch({ headless: true })
   for (const viewport of [{ width: 1366, height: 768 }, { width: 375, height: 812 }, { width: 812, height: 375 }]) {
-    const context = await browser.newContext({ viewport }), page = await context.newPage()
+    const context = await browser.newContext({ locale: "en-US", viewport }), page = await context.newPage()
     await page.addInitScript((machines) => {
       localStorage.setItem("harness-remote.workspace.machines.v1", JSON.stringify(machines))
       // This test exercises rail pagination with every Project initially expanded.

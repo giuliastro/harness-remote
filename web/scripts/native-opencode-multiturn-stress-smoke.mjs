@@ -280,8 +280,7 @@ function startDaemon() {
 }
 
 function startPreview() {
-  const command = process.platform === "win32" ? "npm.cmd" : "npm"
-  return spawn(command, ["run", "preview", "--", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
+  return spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32"
   })
@@ -348,7 +347,7 @@ try {
   preview = startPreview()
   await ready(APP_ORIGIN)
   browser = await chromium.launch({ headless: true })
-  context = await browser.newContext({ viewport: { width: 1366, height: 768 } })
+  context = await browser.newContext({ locale: "en-US", viewport: { width: 1366, height: 768 } })
   const page = await context.newPage()
   await seed(page)
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
@@ -371,7 +370,13 @@ try {
     await composer.fill(spec.prompt)
     await page.getByRole("button", { name: "Send" }).click()
     await waitForDispatchCount(index + 1)
-    await waitForRowState(aButton, "working")
+    if (spec.mode === "error-recover") {
+      // Watch for Attention from the Send itself. The error can land before the optimistic Working
+      // row is observed, and the resumed busy edge ends the Attention window.
+      await waitForRowState(aButton, "attention", 2_500)
+    } else {
+      await waitForRowState(aButton, "working")
+    }
 
     if (spec.mode === "retry" || spec.mode === "retry-navigate") {
       const notice = page.locator(".tdw-connection-notice")
@@ -380,7 +385,6 @@ try {
     }
 
     if (spec.mode === "error-recover") {
-      await waitForRowState(aButton, "attention", 2_500)
       await page.getByText(spec.detail, { exact: false }).first().waitFor({ state: "visible", timeout: 2_500 })
     }
 

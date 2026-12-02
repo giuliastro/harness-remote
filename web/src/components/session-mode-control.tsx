@@ -22,7 +22,8 @@ export type SessionModes = {
   refresh: () => Promise<void>
   /** The user opened the picker: open the Session if its modes are not known yet. */
   open: () => Promise<void>
-  select: (modeId: string) => Promise<void>
+  /** Switch mode; resolves true when the harness accepted it, false when the error is shown in the list. */
+  select: (modeId: string) => Promise<boolean>
   /**
    * The Session's mode is not known yet. It is being read, or the Session is still opening and the
    * bridge answers once it is open. The control shows "Loading" and cannot be used meanwhile; a
@@ -134,7 +135,7 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
 
   const select = useCallback(async (modeId: string) => {
     const current = targetRef.current
-    if (!current) return
+    if (!current) return false
     const id = generation.current
     setBusy(true)
     setError(null)
@@ -142,8 +143,10 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
       const next = await api.setSessionMode(current.config, current.sessionID, modeId, current.directory)
       if (next.loaded) rememberModes(keyRef.current, next)
       if (generation.current === id) setState(next)
+      return true
     } catch (reason) {
       if (generation.current === id) setError(reason instanceof Error ? reason.message : String(reason))
+      return false
     } finally {
       if (generation.current === id) setBusy(false)
     }
@@ -186,7 +189,7 @@ export function SessionModeList({ modes, disabled = false, onChosen }: {
                 onChosen?.()
                 return
               }
-              void modes.select(mode.id).then(() => onChosen?.())
+              void modes.select(mode.id).then((switched) => { if (switched) onChosen?.() })
             }}
           >
             <span className="tdw-mode-option-radio" aria-hidden="true" />

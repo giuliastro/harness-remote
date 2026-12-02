@@ -48,7 +48,7 @@ const modes = (state, extra = {}) => ({
   current: state?.modes.find((mode) => mode.id === state.currentModeId),
   refresh: async () => {},
   open: async () => {},
-  select: async () => {},
+  select: async () => true,
   ...extra
 })
 
