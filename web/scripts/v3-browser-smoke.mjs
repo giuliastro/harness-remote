@@ -176,8 +176,7 @@ async function waitForHttp(url, timeoutMs = 30_000) {
 }
 
 function startPreview() {
-  const executable = process.platform === "win32" ? "npm.cmd" : "npm"
-  const child = spawn(executable, ["run", "preview", "--", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
+  const child = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32"
   })
@@ -267,7 +266,7 @@ async function assertMobileHome(page, label) {
   await assertNoDocumentOverflow(page, label)
 }
 async function assertStartupFeedback(browser) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, locale: "en-US" })
   const page = await context.newPage()
   await page.route(/http:\/\/127\.0\.0\.1:440[12]\/v1\/machine/, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_200))
@@ -295,7 +294,8 @@ async function runMobileAudit(browser) {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
-    deviceScaleFactor: 1
+    deviceScaleFactor: 1,
+    locale: "en-US"
   })
   const page = await context.newPage()
   await page.addInitScript(({ key, fixtures, user, password }) => {
@@ -335,7 +335,7 @@ async function runMobileAudit(browser) {
 }
 
 async function runDesktopAudit(browser) {
-  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 })
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1, locale: "en-US" })
   const page = await context.newPage()
   await page.addInitScript(({ key, fixtures, user, password }) => {
     localStorage.setItem(key, JSON.stringify(fixtures.map((fixture) => ({

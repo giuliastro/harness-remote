@@ -36,7 +36,7 @@ const server = http.createServer((request, response) => {
   response.writeHead(404, cors(request)); response.end()
 })
 await new Promise((resolve) => server.listen(DAEMON_PORT, "127.0.0.1", resolve))
-const preview = spawn(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "preview", "--", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], { stdio: "ignore", shell: process.platform === "win32" })
+const preview = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], { stdio: "ignore" })
 let browser
 try {
   for (let i = 0; i < 200; i += 1) { try { if ((await fetch(APP_ORIGIN)).ok) break } catch {} await new Promise((r) => setTimeout(r, 150)) }

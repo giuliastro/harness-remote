@@ -114,11 +114,11 @@ See the [Quick start guide](docs/QUICK_START.md) for advanced options and troubl
 
 ## What it gives you
 
-- **Native Sessions** — existing Sessions remain owned by Codex, Claude, Copilot, OpenCode, DeepSeek, MiMo, OMP or PI.
-- **Remote control** — follow activity, send prompts, Stop turns and handle supported questions/permissions.
-- **Prompt while the agent works** — a prompt sent mid-turn is never blocked: Codex and DeepSeek take it into the running turn, every other harness queues it in a **Queued** strip above the composer, where each waiting prompt can be withdrawn on its own.
+- **Native Sessions** — existing Sessions remain owned by Codex, Claude, Copilot, Antigravity, OpenCode, DeepSeek, MiMo, OMP or PI.
+- **Remote control** — follow activity, send prompts, Stop turns and answer supported questions/permissions.
+- **Prompt while the agent works** — a prompt sent mid-turn is never blocked: Claude Code, Codex, DeepSeek and Antigravity take it into the running turn, every other harness queues it in a **Queued** strip above the composer, where each waiting prompt can be withdrawn on its own.
 - **Background work that comes back** — when a Claude Code subagent, background command or monitor finishes, the agent's follow-up turn appears live in the Session, exactly as in the CLI, with no prompt from you.
-- **One workspace** — Machines → Projects → native Sessions.
+- **One workspace** — a machine-grouped library with **Recent**, pinned Projects, full-text search and a separate **Other sessions** section for worktrees, helpers and unavailable folders.
 - **Cross-agent continuation** — continue a task with another coding agent without pretending their hidden contexts are the same.
 - **Cross-machine continuation** — continue work on another configured machine while preserving Project identity and lineage.
 - **Model discovery** — models, defaults and variants come from the running harness instead of hardcoded assumptions.
@@ -131,11 +131,17 @@ See the [Quick start guide](docs/QUICK_START.md) for advanced options and troubl
 
 Harness Remote tells you when a Session needs you, finishes or fails, without keeping it open.
 
-- **Android** keeps a connection to your paired machines while the app is in the background. Permission requests can be allowed or denied from the notification itself, and the ongoing notification shows the connection state with a **Stop** action.
+- **Android** keeps a connection to your paired machines while the app is in the background. Permission requests arrive with **Review request** and **Deny**: denying works from the notification, while allowing requires opening the Session and reviewing what it will run. The ongoing notification shows the connection state with a **Stop** action.
 - **Desktop** stays in the system tray when you close its window, so the embedded daemon and notifications keep running.
 - **Web** can show browser notifications too. Each device keeps its own notification settings.
 
 Everything runs between your devices and your own machines: no push service or account is involved.
+
+## Permissions stay in your hands
+
+A tool permission request from a harness no longer gets an automatic yes: it waits for your explicit **Allow once**, **Always allow** or **Deny**, shows the machine, harness, Session folder and the exact command or target file when the harness supplies them, and Stop cancels a request that is still pending. A harness that approves its own tools without asking, like Oh My Pi, keeps its own policy.
+
+Each harness keeps its own **permission modes** — Claude Code's Manual / Accept edits / Plan / Auto / Bypass, Codex's approval presets, OpenCode 2's build / plan, Oh My Pi's Default / Plan — and the Mode control reads them from the harness instead of inventing any. A mode that removes approvals, such as Bypass permissions or Full access, stays tinted while it is on. The mode you pick is remembered across restarts and becomes the default for that harness's new Sessions; a reopened Claude Code Session returns to the mode its last turn ran in.
 
 ## DeepSeek Harness
 
