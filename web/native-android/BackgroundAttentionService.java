@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -548,9 +549,10 @@ public final class BackgroundAttentionService extends Service {
                 poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session/status");
                 if (poll.getResponseCode() != HttpURLConnection.HTTP_OK) return;
                 JSONObject sessions = new JSONObject(readBody(poll.getInputStream(), 4_000_000));
-                String[] names = JSONObject.getNames(sessions);
-                if (names == null) return;
-                for (String name : names) {
+                // Android's org.json has no static getNames(); iterate keys() instead.
+                Iterator<String> names = sessions.keys();
+                while (names.hasNext()) {
+                    String name = names.next();
                     String sessionID = cleanIdentifier(name);
                     if (sessionID.isEmpty()) continue;
                     String status = statusType(sessions.opt(name));
