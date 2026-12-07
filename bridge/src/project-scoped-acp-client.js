@@ -173,6 +173,13 @@ export class ProjectScopedAcpClient extends EventEmitter {
     }
   }
 
+  invalidateSessionList() {
+    this.#pages.clear()
+    for (const { client } of [...this.#clients.values(), ...this.#temporary]) {
+      client.invalidateSessionList?.()
+    }
+  }
+
   async listSessions() {
     const sessions = new Map()
     const seenCursors = new Set()

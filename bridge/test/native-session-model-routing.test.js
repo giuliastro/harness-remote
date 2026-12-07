@@ -324,8 +324,10 @@ test("OpenCode cross-agent handoff snapshots Sessions then creates a bare recove
   assert.equal(calls.length, 2)
   assert.ok(calls[0][0].endsWith(`/session?directory=${encodeURIComponent(repo)}`))
   assert.equal(calls[0][1].method, "GET")
+  assert.ok(calls[0][1].signal instanceof AbortSignal)
   assert.ok(calls[1][0].endsWith(`/session?directory=${encodeURIComponent(repo)}`))
   assert.equal(calls[1][1].method, "POST")
+  assert.ok(calls[1][1].signal instanceof AbortSignal)
   assert.deepEqual(JSON.parse(calls[1][1].body), {})
   assert.equal(checkpoints[0].target.sessionID, "opencode-native-new")
   assert.deepEqual(links, [{

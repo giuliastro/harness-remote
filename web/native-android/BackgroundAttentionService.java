@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -500,7 +501,9 @@ public final class BackgroundAttentionService extends Service {
         /**
          * Real ACP/DeepSeek streams only send message.updated/session.updated, and the WebView can
          * hold the single global stream while the app is backgrounded. Poll the authoritative
-         * Session list so busy -> idle/error is observed regardless of which client owns the stream.
+         * Session status map so busy -> idle/error is observed regardless of which client owns
+         * the stream. The status route is the light read: the daemon answers it from its Session
+         * index without restoring every Session snapshot the full list used to pull into memory.
          */
         private void watchStatuses() {
             while (!stopped.get() && !MachineRuntime.this.stopped.get()) {
@@ -543,15 +546,16 @@ public final class BackgroundAttentionService extends Service {
             if (center == null) return;
             HttpURLConnection poll = null;
             try {
-                poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session");
+                poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session/status");
                 if (poll.getResponseCode() != HttpURLConnection.HTTP_OK) return;
-                JSONArray sessions = new JSONArray(readBody(poll.getInputStream(), 4_000_000));
-                for (int index = 0; index < sessions.length(); index++) {
-                    JSONObject session = sessions.optJSONObject(index);
-                    if (session == null) continue;
-                    String sessionID = cleanIdentifier(session.optString("id", ""));
-                    if (sessionID == null) continue;
-                    String status = sessionStatus(session);
+                JSONObject sessions = new JSONObject(readBody(poll.getInputStream(), 4_000_000));
+                // Android's org.json has no static getNames(); iterate keys() instead.
+                Iterator<String> names = sessions.keys();
+                while (names.hasNext()) {
+                    String name = names.next();
+                    String sessionID = cleanIdentifier(name);
+                    if (sessionID.isEmpty()) continue;
+                    String status = statusType(sessions.opt(name));
                     if (status.isEmpty()) continue;
                     if (isWorkingStatus(status)) keepAwakeForWork();
                     String key = agent.id + "\u0000" + sessionID;
@@ -869,8 +873,10 @@ public final class BackgroundAttentionService extends Service {
 
             /**
              * The ACP daemon used by DeepSeek/Claude/Codex emits message.updated and session.updated
-             * but not the OpenCode-style session.idle/session.status frames. Poll the authoritative
-             * Session list (debounced per active Session) so a completed turn still produces Ready.
+             * but not the OpenCode-style session.idle/session.status frames. Poll the light Session
+             * status map (debounced per active Session) so a completed turn still produces Ready.
+             * Reading the whole Session list here duplicated the periodic poll at full-list cost;
+             * the status map carries the same edge for this one Session.
              */
             private void scheduleOutcomePoll(String raw) {
                 if (raw == null || (!raw.contains("\"message.updated\"") && !raw.contains("\"session.updated\""))) return;
@@ -914,44 +920,42 @@ public final class BackgroundAttentionService extends Service {
                 if (stopped.get() || MachineRuntime.this.stopped.get()) return;
                 HttpURLConnection poll = null;
                 try {
-                    poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session");
+                    poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session/status");
                     if (poll.getResponseCode() != HttpURLConnection.HTTP_OK) return;
-                    JSONArray sessions = new JSONArray(readBody(poll.getInputStream(), 4_000_000));
-                    for (int index = 0; index < sessions.length(); index++) {
-                        JSONObject session = sessions.optJSONObject(index);
-                        if (session == null || !sessionID.equals(session.optString("id", ""))) continue;
-                        String status = sessionStatus(session);
-                        SessionOutcomeCenter center = sessionOutcomes;
-                        if (center == null) return;
-                        if (isWorkingStatus(status)) {
-                            keepAwakeForWork();
-                            // Record the busy edge: Ready is only posted for a turn this service saw
-                            // working, so loading or renaming an idle Session stays silent.
-                            center.onEvent(new SessionOutcomeEvent(
-                                workingKind(status),
-                                nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
-                            ));
-                            // The final message.updated can arrive before the turn flips to idle;
-                            // there is no later idle frame on ACP, so keep polling until terminal.
-                            scheduleOutcomePoll(sessionID, 2_000);
-                            return;
-                        }
-                        // A load, rename or replay of an idle Session also emits these frames. Without
-                        // an observed busy edge there is no finished turn to report.
-                        if (!center.isWorking(nativeMachineID, agent.id, sessionID)) return;
-                        if ("idle".equals(status)) {
-                            center.onEvent(new SessionOutcomeEvent(
-                                SessionOutcomeEvent.Kind.IDLE,
-                                nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
-                            ));
-                        } else if ("error".equals(status) || "failed".equals(status)) {
-                            center.onEvent(new SessionOutcomeEvent(
-                                SessionOutcomeEvent.Kind.FAILED,
-                                nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID,
-                                "The Session stopped with an error."
-                            ));
-                        }
+                    JSONObject sessions = new JSONObject(readBody(poll.getInputStream(), 4_000_000));
+                    // Absent from the status map is not a terminal state: the next frame retries,
+                    // exactly as a Session missing from the old list did.
+                    if (!sessions.has(sessionID)) return;
+                    String status = statusType(sessions.opt(sessionID));
+                    SessionOutcomeCenter center = sessionOutcomes;
+                    if (center == null) return;
+                    if (isWorkingStatus(status)) {
+                        keepAwakeForWork();
+                        // Record the busy edge: Ready is only posted for a turn this service saw
+                        // working, so loading or renaming an idle Session stays silent.
+                        center.onEvent(new SessionOutcomeEvent(
+                            workingKind(status),
+                            nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
+                        ));
+                        // The final message.updated can arrive before the turn flips to idle;
+                        // there is no later idle frame on ACP, so keep polling until terminal.
+                        scheduleOutcomePoll(sessionID, 2_000);
                         return;
+                    }
+                    // A load, rename or replay of an idle Session also emits these frames. Without
+                    // an observed busy edge there is no finished turn to report.
+                    if (!center.isWorking(nativeMachineID, agent.id, sessionID)) return;
+                    if ("idle".equals(status)) {
+                        center.onEvent(new SessionOutcomeEvent(
+                            SessionOutcomeEvent.Kind.IDLE,
+                            nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
+                        ));
+                    } else if ("error".equals(status) || "failed".equals(status)) {
+                        center.onEvent(new SessionOutcomeEvent(
+                            SessionOutcomeEvent.Kind.FAILED,
+                            nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID,
+                            "The Session stopped with an error."
+                        ));
                     }
                 } catch (Exception ignored) {
                     // The next message.updated frame retries; this poll is best-effort.
@@ -1050,13 +1054,11 @@ public final class BackgroundAttentionService extends Service {
     }
 
     /**
-     * A Session's status in the daemon list is a plain string for most harnesses ("busy") but an
-     * OpenCode-style object for others (Claude Code: {"type":"busy"}). Reading only the string form
-     * made every Claude Code turn invisible to the poller, so no Ready was ever posted.
+     * A Session's status in the daemon status map is a plain string for most harnesses ("busy")
+     * but an OpenCode-style object for others (Claude Code: {"type":"busy"}). Reading only the
+     * string form made every Claude Code turn invisible to the poller, so no Ready was posted.
      */
-    static String sessionStatus(JSONObject session) {
-        if (session == null) return "";
-        Object value = session.opt("status");
+    static String statusType(Object value) {
         String status = "";
         if (value instanceof JSONObject) status = ((JSONObject) value).optString("type", "");
         else if (value instanceof String) status = (String) value;

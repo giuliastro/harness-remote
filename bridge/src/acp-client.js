@@ -14,6 +14,14 @@ const REQUEST_TIMEOUT_MS = 30_000
 const ACTIVE_TOOL_TIMEOUT_MS = 2 * 60 * 60_000
 /** Kept so a failed handshake can report why the adapter died instead of just its exit code. */
 const STDERR_KEPT_CHARS = 600
+/**
+ * How long one Session page may be reused. Background clients poll the Session status every
+ * 4-5 seconds, and with the per-turn poll inside that window a 5s cache collapses several
+ * `session/list` RPCs per agent into at most one per window. Membership, titles and cwd can
+ * lag the adapter by at most this long after an outside change; busy/idle status is not read
+ * from the page at all, so outcome edges are still computed live on every request.
+ */
+const SESSION_LIST_TTL_MS = 5_000
 
 /**
  * JSON-RPC only promises a human-readable `message`, and adapters sometimes spend it on a bare
@@ -48,6 +56,7 @@ export class AcpClient extends EventEmitter {
   #sessionCapabilities = {}
   #stderr = ""
   #stderrPartial = ""
+  #sessionPages = new Map()
 
   constructor({ command = "omp", args = ["acp"], permissionMode: _permissionMode, preferredAuthMethod, authenticate = true, environment = {}, cwd, spawnProcess = spawn } = {}) {
     super()
@@ -247,7 +256,7 @@ export class AcpClient extends EventEmitter {
     }
     const id = this.#nextID++
     const message = JSON.stringify({ jsonrpc: "2.0", id, method, params })
-    return new Promise((resolve, reject) => {
+    const promise = new Promise((resolve, reject) => {
       const startedAt = Date.now()
       const pending = {
         resolve,
@@ -288,6 +297,17 @@ export class AcpClient extends EventEmitter {
         }
       })
     })
+    // A completed non-list RPC can change what `session/list` reports (a new or first-prompted
+    // Session appears, a rename lands, a Session closes), so no cached page may outlive it.
+    // Clearing on settle also catches a prompt that took minutes: listings during it expire on
+    // TTL, and the first listing after it is fresh. The handshake is exempt: exit/close already
+    // cleared the cache for a restart, and a listing that triggered this start inserted its
+    // entry before the handshake settled, so clearing here would only discard that fresh page.
+    if (method !== "session/list" && method !== "initialize" && method !== "authenticate") {
+      const clear = () => { this.#sessionPages.clear() }
+      void promise.then(clear, clear)
+    }
+    return promise
   }
 
   notify(method, params) {
@@ -298,21 +318,39 @@ export class AcpClient extends EventEmitter {
   }
 
   async listSessionPage(cursor) {
-    await this.start()
-    const result = await this.request("session/list", cursor ? { cursor } : {})
-    return {
-      sessions: result.sessions ?? [],
-      ...(typeof result.nextCursor === "string" && result.nextCursor ? { nextCursor: result.nextCursor } : {})
-    }
+    const key = cursor || ""
+    const cached = this.#sessionPages.get(key)
+    if (cached && cached.expiresAt > Date.now()) return cached.promise
+    const promise = (async () => {
+      await this.start()
+      const result = await this.request("session/list", cursor ? { cursor } : {})
+      return {
+        sessions: result.sessions ?? [],
+        ...(typeof result.nextCursor === "string" && result.nextCursor ? { nextCursor: result.nextCursor } : {})
+      }
+    })()
+    const item = { promise, expiresAt: Date.now() + SESSION_LIST_TTL_MS }
+    this.#sessionPages.set(key, item)
+    if (this.#sessionPages.size > 32) this.#sessionPages.delete(this.#sessionPages.keys().next().value)
+    // A failed listing is never cached: the next poll retries the adapter instead of
+    // repeating the failure for the rest of the window.
+    void promise.catch(() => { if (this.#sessionPages.get(key) === item) this.#sessionPages.delete(key) })
+    return promise
   }
 
   async listSessions() {
     return (await this.listSessionPage()).sessions
   }
 
+  /** Drop every cached page. For mutations that never reach this adapter (a journal rename). */
+  invalidateSessionList() {
+    this.#sessionPages.clear()
+  }
+
   close() {
     const child = this.#child
     this.#child = undefined
+    this.#sessionPages.clear()
     this.#pendingPermissions.clear()
     this.#rejectPending(new Error("ACP adapter closed"))
     this.#starting = undefined
@@ -480,6 +518,8 @@ export class AcpClient extends EventEmitter {
   #handleExit(error, child) {
     if (!child || this.#child !== child) return
     this.#child = undefined
+    // A restarted adapter may not describe the same Sessions as the process that just died.
+    this.#sessionPages.clear()
     this.#pendingPermissions.clear()
     this.#rejectPending(error)
     this.emit("exit", error)

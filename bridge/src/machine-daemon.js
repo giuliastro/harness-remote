@@ -66,6 +66,11 @@ function acpModelVariant(model) {
  */
 const PROMPT_MODEL_RESOLVE_BUDGET_MS = 8_000
 
+// Internal OpenCode calls are quick control-plane requests (queue a prompt, abort, list, create),
+// never model turns. Bound them like the router proxy so a harness that accepts a connection but
+// never answers cannot leave the operation ledger pending forever.
+const INTERNAL_FETCH_TIMEOUT_MS = 30_000
+
 /**
  * A native Session that the harness can still serve must not be made unusable, or unusably slow, by
  * model discovery.
@@ -210,7 +215,8 @@ export function createMachineDaemonServer({
   taskRunController,
   workThreadController,
   sessionOperationLedger,
-  sessionLinkStore
+  sessionLinkStore,
+  internalFetchTimeoutMs = INTERNAL_FETCH_TIMEOUT_MS
 }) {
   const bridgeServer = createServer({ config, acp: primaryAcp, machineRegistry: daemon.registry, serviceOptions })
   const scopedAcpServers = new Map()
@@ -256,7 +262,8 @@ export function createMachineDaemonServer({
     daemon,
     machineID,
     acpService,
-    sessionLinkStore: links
+    sessionLinkStore: links,
+    internalFetchTimeoutMs
   })
   const claimedAgents = new Set()
   const claimSession = async (agentID, sessionID) => {
@@ -328,7 +335,8 @@ export function createMachineDaemonServer({
           ],
           model: resolvedModel ? { providerID: resolvedModel.providerID, modelID: resolvedModel.modelID } : undefined,
           variant: resolvedModel?.variant || undefined
-        })
+        }),
+        signal: AbortSignal.timeout(internalFetchTimeoutMs)
       })
     } catch {
       throw daemonError("session_prompt_uncertain", `OpenCode prompt delivery for Session ${sessionID} is uncertain`, { ambiguous: true })
@@ -368,6 +376,9 @@ export function createMachineDaemonServer({
     if (authorization) headers.Authorization = authorization
     let response
     try {
+      // No timeout here, unlike the prompt/stop control calls: OpenCode Legacy v1's
+      // /command awaits the command's whole model turn before responding, so a
+      // control-plane bound would falsely report long commands as uncertain.
       response = await fetch(url, {
         method: "POST",
         headers,
@@ -417,7 +428,7 @@ export function createMachineDaemonServer({
     if (authorization) headers.Authorization = authorization
     let response
     try {
-      response = await fetch(url, { method: "POST", headers, body: "{}" })
+      response = await fetch(url, { method: "POST", headers, body: "{}", signal: AbortSignal.timeout(internalFetchTimeoutMs) })
     } catch {
       throw daemonError("session_stop_uncertain", `Stop delivery for Session ${sessionID} is uncertain`, { ambiguous: true })
     }
@@ -457,7 +468,7 @@ export function createMachineDaemonServer({
     if (authorization) headers.Authorization = authorization
     let response
     try {
-      response = await fetch(url, { method: "GET", headers })
+      response = await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(internalFetchTimeoutMs) })
     } catch {
       throw daemonError("agent_unavailable", `Cannot list ${targetAgentID} Sessions for handoff recovery`)
     }
@@ -602,7 +613,7 @@ export function createMachineDaemonServer({
       if (authorization) headers.Authorization = authorization
       let response
       try {
-        response = await fetch(url, { method: "POST", headers, body: "{}" })
+        response = await fetch(url, { method: "POST", headers, body: "{}", signal: AbortSignal.timeout(internalFetchTimeoutMs) })
       } catch {
         throw daemonError("handoff_uncertain", `Creating ${targetAgentID} Session is uncertain`, {
           ambiguous: true,

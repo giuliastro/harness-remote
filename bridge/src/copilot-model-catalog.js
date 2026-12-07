@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { EventEmitter } from "node:events"
 import path from "node:path"
 import { CachedCatalog } from "./agent-model-catalog.js"
+import { withoutGatewayCredentials } from "./child-environment.js"
 import { findExecutable } from "./executable-discovery.js"
 
 const DEFAULT_TIMEOUT_MS = 10_000
@@ -70,7 +71,7 @@ export class CopilotSdkClient extends EventEmitter {
       child = this.#spawn(executable, executableArgs, {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        env: { ...process.env, ...this.#environment }
+        env: withoutGatewayCredentials({ ...process.env, ...this.#environment })
       })
     } catch (error) {
       throw new Error(`Could not start Copilot CLI: ${errorMessage(error)}`)

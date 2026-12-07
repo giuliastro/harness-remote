@@ -61,7 +61,11 @@ export class TaskRunStore {
     })
   }
 
-  async load() {
+  #serial(operation) {
+    return this.#store.serial(operation)
+  }
+
+  async #load() {
     if (this.loaded) return
     const parsed = await this.#store.read()
     const tasks = Array.isArray(parsed?.tasks) ? parsed.tasks : []
@@ -69,13 +73,25 @@ export class TaskRunStore {
     this.loaded = true
   }
 
-  async persist() {
+  async load() {
+    return this.#serial(async () => {
+      await this.#load()
+    })
+  }
+
+  async #persist() {
     if (!this.loaded) throw new Error("Task store must load successfully before it can persist")
     await this.#store.write({
       version: 1,
       machineId: this.machineID,
-      tasks: this.tasks
+      tasks: [...this.tasks]
     }, { pretty: true })
+  }
+
+  async persist() {
+    return this.#serial(async () => {
+      await this.#persist()
+    })
   }
 
   async list() {
@@ -90,132 +106,142 @@ export class TaskRunStore {
   }
 
   async create({ project, agentId, prompt, model = null }) {
-    await this.load()
-    const text = typeof prompt === "string" ? prompt.trim() : ""
-    if (!text) throw new Error("A task prompt is required")
-    const timestamp = this.clock()
-    const task = {
-      id: this.idFactory(),
-      machineId: this.machineID,
-      projectId: project.id,
-      project: { name: project.name, path: project.path, kind: project.kind },
-      agentId,
-      prompt: text,
-      model,
-      status: "draft",
-      workspace: { mode: "project", path: project.path },
-      run: null,
-      runs: [],
-      error: null,
-      finishedAt: null,
-      createdAt: timestamp,
-      updatedAt: timestamp
-    }
-    task.context = buildPersistedTaskContext(task, 0)
-    this.tasks.push(task)
-    await this.persist()
-    return structuredClone(task)
+    return this.#serial(async () => {
+      await this.#load()
+      const text = typeof prompt === "string" ? prompt.trim() : ""
+      if (!text) throw new Error("A task prompt is required")
+      const timestamp = this.clock()
+      const task = {
+        id: this.idFactory(),
+        machineId: this.machineID,
+        projectId: project.id,
+        project: { name: project.name, path: project.path, kind: project.kind },
+        agentId,
+        prompt: text,
+        model,
+        status: "draft",
+        workspace: { mode: "project", path: project.path },
+        run: null,
+        runs: [],
+        error: null,
+        finishedAt: null,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      }
+      task.context = buildPersistedTaskContext(task, 0)
+      this.tasks.push(task)
+      await this.#persist()
+      return structuredClone(task)
+    })
   }
 
   async setWorkspace(taskID, workspace) {
-    await this.load()
-    const index = this.tasks.findIndex((task) => task.id === taskID)
-    if (index < 0) throw taskError("unknown_task", `Unknown task: ${taskID}`)
-    const task = this.tasks[index]
-    if (task.status !== "draft") throw taskError("invalid_state", "Only draft tasks can change workspace")
-    const updated = { ...task, workspace: structuredClone(workspace), updatedAt: this.clock() }
-    this.tasks[index] = updated
-    await this.persist()
-    return structuredClone(updated)
+    return this.#serial(async () => {
+      await this.#load()
+      const index = this.tasks.findIndex((task) => task.id === taskID)
+      if (index < 0) throw taskError("unknown_task", `Unknown task: ${taskID}`)
+      const task = this.tasks[index]
+      if (task.status !== "draft") throw taskError("invalid_state", "Only draft tasks can change workspace")
+      const updated = { ...task, workspace: structuredClone(workspace), updatedAt: this.clock() }
+      this.tasks[index] = updated
+      await this.#persist()
+      return structuredClone(updated)
+    })
   }
 
   async markFinished(taskID) {
-    await this.load()
-    const index = this.tasks.findIndex((task) => task.id === taskID)
-    if (index < 0) throw taskError("unknown_task", `Unknown task: ${taskID}`)
-    const task = this.tasks[index]
-    if (task.status === "starting" || task.status === "running") {
-      throw taskError("task_active", "An active task cannot be finished")
-    }
-    if (task.finishedAt) return structuredClone(task)
-    const timestamp = this.clock()
-    const updated = { ...task, finishedAt: timestamp, updatedAt: timestamp }
-    updated.context = buildPersistedTaskContext(updated, task.context?.revision ?? 0)
-    this.tasks[index] = updated
-    await this.persist()
-    return structuredClone(updated)
+    return this.#serial(async () => {
+      await this.#load()
+      const index = this.tasks.findIndex((task) => task.id === taskID)
+      if (index < 0) throw taskError("unknown_task", `Unknown task: ${taskID}`)
+      const task = this.tasks[index]
+      if (task.status === "starting" || task.status === "running") {
+        throw taskError("task_active", "An active task cannot be finished")
+      }
+      if (task.finishedAt) return structuredClone(task)
+      const timestamp = this.clock()
+      const updated = { ...task, finishedAt: timestamp, updatedAt: timestamp }
+      updated.context = buildPersistedTaskContext(updated, task.context?.revision ?? 0)
+      this.tasks[index] = updated
+      await this.#persist()
+      return structuredClone(updated)
+    })
   }
 
   async clearWorkspace(taskID) {
-    await this.load()
-    const index = this.tasks.findIndex((task) => task.id === taskID)
-    if (index < 0) throw taskError("unknown_task", `Unknown task: ${taskID}`)
-    const task = this.tasks[index]
-    if (task.status === "starting" || task.status === "running") {
-      throw taskError("task_active", "An active task cannot release its workspace")
-    }
-    if (task.workspace?.mode !== "worktree") return structuredClone(task)
-    const updated = {
-      ...task,
-      workspace: { mode: "project", path: task.project.path },
-      updatedAt: this.clock()
-    }
-    updated.context = buildPersistedTaskContext(updated, task.context?.revision ?? 0)
-    this.tasks[index] = updated
-    await this.persist()
-    return structuredClone(updated)
+    return this.#serial(async () => {
+      await this.#load()
+      const index = this.tasks.findIndex((task) => task.id === taskID)
+      if (index < 0) throw taskError("unknown_task", `Unknown task: ${taskID}`)
+      const task = this.tasks[index]
+      if (task.status === "starting" || task.status === "running") {
+        throw taskError("task_active", "An active task cannot release its workspace")
+      }
+      if (task.workspace?.mode !== "worktree") return structuredClone(task)
+      const updated = {
+        ...task,
+        workspace: { mode: "project", path: task.project.path },
+        updatedAt: this.clock()
+      }
+      updated.context = buildPersistedTaskContext(updated, task.context?.revision ?? 0)
+      this.tasks[index] = updated
+      await this.#persist()
+      return structuredClone(updated)
+    })
   }
 
   async setRunState(taskID, { status, run, error = null, expectedRunId }) {
-    await this.load()
-    const index = this.tasks.findIndex((task) => task.id === taskID)
-    if (index < 0) throw new Error(`Unknown task: ${taskID}`)
-    const task = this.tasks[index]
+    return this.#serial(async () => {
+      await this.#load()
+      const index = this.tasks.findIndex((task) => task.id === taskID)
+      if (index < 0) throw new Error(`Unknown task: ${taskID}`)
+      const task = this.tasks[index]
 
-    // A mobile retry can arrive after the first HTTP response was lost. Once a client request id has
-    // been persisted on any Run, starting that same mutation again is a replay, not a new prompt.
-    if (status === "starting" && run?.clientRequestId) {
-      const accepted = (Array.isArray(task.runs) ? task.runs : []).find((entry) => entry?.clientRequestId === run.clientRequestId)
-      if (accepted) return structuredClone(task)
-    }
+      // A mobile retry can arrive after the first HTTP response was lost. Once a client request id has
+      // been persisted on any Run, starting that same mutation again is a replay, not a new prompt.
+      if (status === "starting" && run?.clientRequestId) {
+        const accepted = (Array.isArray(task.runs) ? task.runs : []).find((entry) => entry?.clientRequestId === run.clientRequestId)
+        if (accepted) return structuredClone(task)
+      }
 
-    if (expectedRunId !== undefined && task.run?.id !== expectedRunId) return structuredClone(task)
-    if (status === "starting" && !["draft", "starting", "completed", "failed", "cancelled"].includes(task.status)) {
-      throw new Error("Task cannot start a new run from its current state")
-    }
-    if (status === "running" && task.status !== "starting") throw new Error("Task is not starting")
-    if (status === "running" && !run?.sessionId) throw new Error("Running task requires a session id")
-    if (TERMINAL_STATUSES.has(status) && task.status !== "starting" && task.status !== "running") {
-      if (expectedRunId !== undefined) return structuredClone(task)
-      throw new Error("Only active tasks can enter a terminal state")
-    }
+      if (expectedRunId !== undefined && task.run?.id !== expectedRunId) return structuredClone(task)
+      if (status === "starting" && !["draft", "starting", "completed", "failed", "cancelled"].includes(task.status)) {
+        throw new Error("Task cannot start a new run from its current state")
+      }
+      if (status === "running" && task.status !== "starting") throw new Error("Task is not starting")
+      if (status === "running" && !run?.sessionId) throw new Error("Running task requires a session id")
+      if (TERMINAL_STATUSES.has(status) && task.status !== "starting" && task.status !== "running") {
+        if (expectedRunId !== undefined) return structuredClone(task)
+        throw new Error("Only active tasks can enter a terminal state")
+      }
 
-    const nextRun = structuredClone(run ?? task.run)
-    const nextError = persistedError(error)
-    if (nextRun) {
-      nextRun.status = status
-      if (status === "failed") nextRun.error = nextError
-      else if (Object.prototype.hasOwnProperty.call(nextRun, "error")) delete nextRun.error
-    }
-    if (TERMINAL_STATUSES.has(status) && nextRun && !nextRun.finishedAt) {
-      nextRun.finishedAt = this.clock()
-    }
-    const runs = updateRunHistory(task, nextRun)
-    const terminalTransition = TERMINAL_STATUSES.has(status) && !task.run?.finishedAt
-    const currentRevision = Number(task.context?.revision) || 0
-    const nextRevision = terminalTransition ? currentRevision + 1 : currentRevision
-    const updated = {
-      ...task,
-      status,
-      run: nextRun,
-      runs,
-      error: nextError,
-      finishedAt: status === "starting" ? null : task.finishedAt ?? null,
-      updatedAt: this.clock()
-    }
-    updated.context = buildPersistedTaskContext(updated, nextRevision)
-    this.tasks[index] = updated
-    await this.persist()
-    return structuredClone(updated)
+      const nextRun = structuredClone(run ?? task.run)
+      const nextError = persistedError(error)
+      if (nextRun) {
+        nextRun.status = status
+        if (status === "failed") nextRun.error = nextError
+        else if (Object.prototype.hasOwnProperty.call(nextRun, "error")) delete nextRun.error
+      }
+      if (TERMINAL_STATUSES.has(status) && nextRun && !nextRun.finishedAt) {
+        nextRun.finishedAt = this.clock()
+      }
+      const runs = updateRunHistory(task, nextRun)
+      const terminalTransition = TERMINAL_STATUSES.has(status) && !task.run?.finishedAt
+      const currentRevision = Number(task.context?.revision) || 0
+      const nextRevision = terminalTransition ? currentRevision + 1 : currentRevision
+      const updated = {
+        ...task,
+        status,
+        run: nextRun,
+        runs,
+        error: nextError,
+        finishedAt: status === "starting" ? null : task.finishedAt ?? null,
+        updatedAt: this.clock()
+      }
+      updated.context = buildPersistedTaskContext(updated, nextRevision)
+      this.tasks[index] = updated
+      await this.#persist()
+      return structuredClone(updated)
+    })
   }
 }

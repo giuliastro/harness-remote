@@ -837,6 +837,27 @@ test("keeps browser origins blocked until --cors is configured", async () => {
   }
 })
 
+test("unauthenticated loopback mode rejects a rebound Host and foreign Origin", async () => {
+  const bridge = await startServer({ username: "", password: "" })
+  try {
+    const port = new URL(bridge.baseURL).port
+    // fetch cannot set Host, so speak raw HTTP the way a rebound browser page would arrive.
+    const rawGet = (headers) => new Promise((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port, path: "/global/health", setHost: false, headers }, (response) => {
+        response.resume()
+        response.on("end", () => resolve(response.statusCode))
+      })
+      request.on("error", reject)
+      request.end()
+    })
+    assert.equal(await rawGet({ host: `127.0.0.1:${port}` }), 200)
+    assert.equal(await rawGet({ host: `evil.example:${port}` }), 401)
+    assert.equal(await rawGet({ host: `127.0.0.1:${port}`, origin: "https://evil.example" }), 401)
+  } finally {
+    await bridge.close()
+  }
+})
+
 test("requires Basic Auth before exposing bridge endpoints", async () => {
   const bridge = await startServer()
   try {
@@ -2690,8 +2711,35 @@ test("lightweight Session index exposes one ACP page and forwards its opaque cur
     assert.ok(secondSessions[0].projectDirectory, "each page receives additive directory classification")
 
     const statuses = await readJSON(bridge.baseURL, "/session/status")
-    assert.deepEqual(Object.keys(statuses), ["recent"], "status polling must remain bounded to the first page")
-    assert.deepEqual(acp.cursors, [undefined, "opaque+/cursor==", undefined])
+    assert.deepEqual(Object.keys(statuses), ["recent", "older"], "status polling must follow every page, not just the first")
+    assert.deepEqual(acp.cursors, [undefined, "opaque+/cursor==", undefined, "opaque+/cursor=="])
+  } finally {
+    await bridge.close()
+  }
+})
+
+test("Session status polling stops when an adapter repeats a cursor", async () => {
+  class LoopingCursorAcp extends EventEmitter {
+    agentInfo = { version: "1.0.0" }
+
+    async start() {}
+
+    async listSessionPage() {
+      return {
+        sessions: [{ sessionId: "only", title: "Only", cwd: process.cwd(), updatedAt: "2026-09-01T00:00:00.000Z" }],
+        nextCursor: "loop"
+      }
+    }
+
+    async listSessions() { throw new Error("status polling must use the paged index") }
+    async request() { return {} }
+    notify() {}
+  }
+
+  const bridge = await startServer({ acp: new LoopingCursorAcp(), backend: "codex" })
+  try {
+    const statuses = await readJSON(bridge.baseURL, "/session/status")
+    assert.deepEqual(Object.keys(statuses), ["only"], "a repeated cursor keeps the partial map instead of looping forever")
   } finally {
     await bridge.close()
   }

@@ -583,6 +583,138 @@ test("machine Session mutations acquire ACP ownership lazily and reuse it", asyn
     command: "help",
     arguments: "models"
   })
+  assert.ok(requests[0].options.signal instanceof AbortSignal)
+  // /command waits for the whole turn, so it deliberately carries no control-plane timeout.
+  assert.equal(requests[1].options.signal, undefined)
+})
+
+test("hung internal OpenCode mutations time out as uncertain instead of staying pending", async () => {
+  // The command call is the exception in the body below: /command waits for the whole
+  // turn, so it carries no timeout and a slow-but-finishing command must succeed.
+  const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
+  const codex = new FakeAcp()
+  daemon.registerAcpHost({ id: "codex", agent: codex })
+  daemon.registerManagedHttpHost({ id: "opencode", host: new FakeHttpHost(), eager: false })
+
+  let claimOptions
+  createMachineDaemonServer({
+    daemon,
+    config: { backend: "codex", port: 4097 },
+    primaryAcp: codex,
+    internalFetchTimeoutMs: 50,
+    sessionOperationLedger: { marker: "ledger" },
+    createServer: () => ({ acpService: {}, emit() {} }),
+    createRouter: () => ({ marker: "router" }),
+    createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
+    createLaunchServer: ({ innerServer }) => innerServer,
+    createModelServer: ({ innerServer }) => innerServer,
+    createFinishServer: ({ innerServer }) => innerServer,
+    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+  })
+
+  const signals = []
+  let commandOptions
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (url, options) => {
+    if (String(url).includes("/command")) {
+      commandOptions = options
+      // A turn that takes longer than the 50ms control-plane budget still completes.
+      return new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 200 }), 120))
+    }
+    return new Promise((_resolve, reject) => {
+      signals.push(options.signal)
+      // AbortSignal.timeout's timer does not keep the event loop alive on Node 22; hold it
+      // like a real socket would until the abort lands.
+      const keepAlive = setTimeout(() => reject(new Error("fake fetch was never aborted")), 10_000)
+      options.signal.addEventListener("abort", () => {
+        clearTimeout(keepAlive)
+        reject(new DOMException("timed out", "TimeoutError"))
+      }, { once: true })
+    })
+  }
+  try {
+    await assert.rejects(
+      claimOptions.promptSession("opencode", "native-http-1", { text: "hi", directory: "/repo" }),
+      (error) => error.code === "session_prompt_uncertain" && error.ambiguous === true
+    )
+    await claimOptions.commandSession("opencode", "native-http-1", { command: "help", directory: "/repo" })
+    await assert.rejects(
+      claimOptions.stopSession("opencode", "native-http-1", { directory: "/repo" }),
+      (error) => error.code === "session_stop_uncertain" && error.ambiguous === true
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.equal(signals.length, 2)
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal))
+  assert.equal(commandOptions.signal, undefined)
+})
+
+test("hung daemon handoff listing and creation time out instead of wedging on pending", async () => {
+  const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
+  const codex = new FakeAcp()
+  daemon.registerAcpHost({ id: "codex", agent: codex })
+  daemon.registerManagedHttpHost({ id: "opencode", host: new FakeHttpHost(), eager: false })
+
+  let claimOptions
+  createMachineDaemonServer({
+    daemon,
+    config: { backend: "codex", port: 4097 },
+    primaryAcp: codex,
+    internalFetchTimeoutMs: 50,
+    sessionOperationLedger: { marker: "ledger" },
+    createServer: () => ({ acpService: {}, emit() {} }),
+    createRouter: () => ({ marker: "router" }),
+    createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
+    createLaunchServer: ({ innerServer }) => innerServer,
+    createModelServer: ({ innerServer }) => innerServer,
+    createFinishServer: ({ innerServer }) => innerServer,
+    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+  })
+
+  const neverAnswers = (options) => new Promise((_resolve, reject) => {
+    // AbortSignal.timeout's timer does not keep the event loop alive on Node 22; hold it
+    // like a real socket would until the abort lands.
+    const keepAlive = setTimeout(() => reject(new Error("fake fetch was never aborted")), 10_000)
+    options.signal.addEventListener("abort", () => {
+      clearTimeout(keepAlive)
+      reject(new DOMException("timed out", "TimeoutError"))
+    }, { once: true })
+  })
+  const methods = []
+  const signals = []
+  let answerListings = false
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (_url, options) => {
+    methods.push(options.method)
+    signals.push(options.signal)
+    // A hung listing never answers; once listings answer, only the creation POST hangs.
+    return answerListings && options.method === "GET"
+      ? Promise.resolve({ ok: true, status: 200, async json() { return [] } })
+      : neverAnswers(options)
+  }
+  try {
+    // A hung snapshot listing fails before anything is created.
+    await assert.rejects(
+      claimOptions.handoffSession("codex", "source-native-1", { targetAgentID: "opencode", directory: repo }),
+      (error) => error.code === "agent_unavailable"
+    )
+    assert.deepEqual(methods, ["GET"])
+    answerListings = true
+
+    // A hung creation surfaces as uncertain with the recovery snapshot taken before it.
+    await assert.rejects(
+      claimOptions.handoffSession("codex", "source-native-1", { targetAgentID: "opencode", directory: repo }),
+      (error) => error.code === "handoff_uncertain"
+        && error.ambiguous === true
+        && error.recovery?.kind === "native-session-handoff-create"
+        && Array.isArray(error.recovery.beforeSessionIDs)
+    )
+    assert.deepEqual(methods, ["GET", "GET", "POST"])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal))
 })
 
 test("machine Session claim fails if the native Session disappears before ownership is retained", async () => {

@@ -214,3 +214,26 @@ test("setRunState transitions active task to cancelled terminal state with finis
     await rm(stateDirectory, { recursive: true, force: true })
   }
 })
+
+test("concurrent cold reads and creates do not lose tasks on disk", async () => {
+  const stateDirectory = await mkdtemp(path.join(os.tmpdir(), "harness-task-concurrent-"))
+  try {
+    let next = 0
+    const store = new TaskRunStore({
+      machineID: "machine-1",
+      stateDirectory,
+      idFactory: () => `task-${++next}`
+    })
+    const project = { id: "machine-1:project", name: "repo", path: "/work/repo", kind: "git" }
+    const results = await Promise.all([
+      store.list(),
+      ...Array.from({ length: 8 }, (_, index) => store.create({ project, agentId: "codex", prompt: `Work ${index}` }))
+    ])
+    const created = results.slice(1)
+    assert.equal(new Set(created.map((task) => task.id)).size, 8)
+    const reloaded = new TaskRunStore({ machineID: "machine-1", stateDirectory })
+    assert.deepEqual((await reloaded.list()).map((task) => task.id), created.map((task) => task.id))
+  } finally {
+    await rm(stateDirectory, { recursive: true, force: true })
+  }
+})

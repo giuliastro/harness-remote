@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { access, readdir, rm } from "node:fs/promises"
 import { AcpClient } from "./acp-client.js"
 import { AcpAgentModelCatalog } from "./agent-model-catalog.js"
+import { withoutGatewayCredentials } from "./child-environment.js"
 import { acpHarnessCapabilityContract } from "./harness-capability-contract.js"
 import { resolveAcpLaunch } from "./harness-profiles.js"
 import { ProjectScopedAcpClient, acquireProjectProcessSlot } from "./project-scoped-acp-client.js"
@@ -17,7 +18,7 @@ async function cleanupCatalogSession(policy, { sessionID, directory }, scoped, e
       const shim = process.platform === "win32" && !/\.(?:exe|com)$/i.test(policy.command)
       const command = shim ? process.env.ComSpec ?? "cmd.exe" : policy.command
       const args = shim ? ["/d", "/s", "/c", policy.command, ...policy.args, sessionID] : [...policy.args, sessionID]
-      child = ownChildProcess(spawn(command, args, { cwd: directory, env: { ...process.env, ...environment }, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] }))
+      child = ownChildProcess(spawn(command, args, { cwd: directory, env: withoutGatewayCredentials({ ...process.env, ...environment }), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] }))
       let stderr = ""
       const timer = setTimeout(() => { child.kill(); reject(new Error("Catalog Session cleanup timed out")) }, 15_000)
       child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-1000) })

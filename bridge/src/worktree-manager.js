@@ -3,6 +3,7 @@ import { execFile } from "node:child_process"
 import { lstat, mkdir } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
+import { withoutGatewayCredentials } from "./child-environment.js"
 
 const execFileAsync = promisify(execFile)
 const DEFAULT_GIT_TIMEOUT_MS = 30_000
@@ -29,7 +30,7 @@ async function exists(candidate) {
 
 async function defaultRunGit(args) {
   try {
-    return await execFileAsync("git", args, { maxBuffer: 1024 * 1024, timeout: DEFAULT_GIT_TIMEOUT_MS })
+    return await execFileAsync("git", args, { maxBuffer: 1024 * 1024, timeout: DEFAULT_GIT_TIMEOUT_MS, env: withoutGatewayCredentials() })
   } catch (error) {
     if (error?.killed || error?.signal === "SIGTERM") {
       throw new Error(`Git operation timed out after ${DEFAULT_GIT_TIMEOUT_MS}ms`)
