@@ -117,6 +117,65 @@ test("HTTP target creation lists before creating and uses the catalog path rathe
   assert.equal(result.target.directory, project.path)
 })
 
+const httpHostForTimeout = () => ({
+  readinessHost: "127.0.0.1",
+  port: 5555,
+  username: "daemon",
+  password: "secret",
+  capabilities: { sessions: true },
+  async start() {}
+})
+
+function neverAnswers(options, methods) {
+  return new Promise((_resolve, reject) => {
+    methods.push(options.method)
+    options.signal.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")), { once: true })
+  })
+}
+
+test("hung HTTP target listing times out as agent_unavailable before creating anything", async () => {
+  const methods = []
+  const runtime = createCrossMachineTargetRuntime({
+    daemon: daemonFor({ kind: "http", host: httpHostForTimeout() }),
+    machineID: "machine-b",
+    acpService: () => undefined,
+    sessionLinkStore: { async addHandoff() {} },
+    fetchImpl: (_url, options) => neverAnswers(options, methods),
+    internalFetchTimeoutMs: 50
+  })
+  await assert.rejects(
+    () => runtime.createTargetSession(input({ model: null, variant: undefined, title: undefined })),
+    (error) => error.code === "agent_unavailable"
+  )
+  assert.deepEqual(methods, ["GET"])
+})
+
+test("hung HTTP target creation times out as handoff_uncertain with its recovery snapshot", async () => {
+  const methods = []
+  const runtime = createCrossMachineTargetRuntime({
+    daemon: daemonFor({ kind: "http", host: httpHostForTimeout() }),
+    machineID: "machine-b",
+    acpService: () => undefined,
+    sessionLinkStore: { async addHandoff() {} },
+    fetchImpl: async (url, options) => {
+      if (options.method === "GET") {
+        methods.push("GET")
+        return { ok: true, status: 200, async json() { return [] } }
+      }
+      return neverAnswers(options, methods)
+    },
+    internalFetchTimeoutMs: 50
+  })
+  await assert.rejects(
+    () => runtime.createTargetSession(input({ model: null, variant: undefined, title: undefined })),
+    (error) => error.code === "handoff_uncertain"
+      && error.ambiguous === true
+      && error.recovery?.kind === "cross-machine-target-create-v1"
+      && Array.isArray(error.recovery.beforeSessionIDs)
+  )
+  assert.deepEqual(methods, ["GET", "POST"])
+})
+
 test("runtime rejects a local source and a target Project owned by another machine before session/new", async () => {
   let creates = 0
   const service = {

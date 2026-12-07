@@ -583,6 +583,56 @@ test("machine Session mutations acquire ACP ownership lazily and reuse it", asyn
     command: "help",
     arguments: "models"
   })
+  assert.ok(requests[0].options.signal instanceof AbortSignal)
+  assert.ok(requests[1].options.signal instanceof AbortSignal)
+})
+
+test("hung internal OpenCode mutations time out as uncertain instead of staying pending", async () => {
+  const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
+  const codex = new FakeAcp()
+  daemon.registerAcpHost({ id: "codex", agent: codex })
+  daemon.registerManagedHttpHost({ id: "opencode", host: new FakeHttpHost(), eager: false })
+
+  let claimOptions
+  createMachineDaemonServer({
+    daemon,
+    config: { backend: "codex", port: 4097 },
+    primaryAcp: codex,
+    internalFetchTimeoutMs: 50,
+    sessionOperationLedger: { marker: "ledger" },
+    createServer: () => ({ acpService: {}, emit() {} }),
+    createRouter: () => ({ marker: "router" }),
+    createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
+    createLaunchServer: ({ innerServer }) => innerServer,
+    createModelServer: ({ innerServer }) => innerServer,
+    createFinishServer: ({ innerServer }) => innerServer,
+    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+  })
+
+  const signals = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (_url, options) => new Promise((_resolve, reject) => {
+    signals.push(options.signal)
+    options.signal.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")), { once: true })
+  })
+  try {
+    await assert.rejects(
+      claimOptions.promptSession("opencode", "native-http-1", { text: "hi", directory: "/repo" }),
+      (error) => error.code === "session_prompt_uncertain" && error.ambiguous === true
+    )
+    await assert.rejects(
+      claimOptions.commandSession("opencode", "native-http-1", { command: "help", directory: "/repo" }),
+      (error) => error.code === "session_command_uncertain" && error.ambiguous === true
+    )
+    await assert.rejects(
+      claimOptions.stopSession("opencode", "native-http-1", { directory: "/repo" }),
+      (error) => error.code === "session_stop_uncertain" && error.ambiguous === true
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.equal(signals.length, 3)
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal))
 })
 
 test("machine Session claim fails if the native Session disappears before ownership is retained", async () => {

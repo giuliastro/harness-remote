@@ -5,6 +5,10 @@ function runtimeError(code, message, options = {}) {
   return error
 }
 
+// Bound internal list/create calls like the daemon's other OpenCode fetches: a harness that accepts
+// the connection but never answers must fail (uncertain, with the recovery snapshot) instead of hanging.
+const INTERNAL_FETCH_TIMEOUT_MS = 30_000
+
 function internalAuthorization(host) {
   if (!host.username && !host.password) return undefined
   return `Basic ${Buffer.from(`${host.username ?? ""}:${host.password ?? ""}`, "utf8").toString("base64")}`
@@ -23,7 +27,7 @@ function validSource(source) {
  * claims the remote source Session, never transfers writer/approval/tool state, and never sends the
  * first prompt. The caller must provide a Project already resolved by the target daemon catalog.
  */
-export function createCrossMachineTargetRuntime({ daemon, machineID, acpService, sessionLinkStore, fetchImpl = fetch }) {
+export function createCrossMachineTargetRuntime({ daemon, machineID, acpService, sessionLinkStore, fetchImpl = fetch, internalFetchTimeoutMs = INTERNAL_FETCH_TIMEOUT_MS }) {
   const listSessions = async (targetAgentID, directory) => {
     const targetEntry = daemon.hostEntry(targetAgentID)
     if (!targetEntry) throw runtimeError("unknown_agent", `Unknown target agent: ${targetAgentID}`)
@@ -50,7 +54,7 @@ export function createCrossMachineTargetRuntime({ daemon, machineID, acpService,
     const authorization = internalAuthorization(host)
     if (authorization) headers.Authorization = authorization
     let response
-    try { response = await fetchImpl(url, { method: "GET", headers }) }
+    try { response = await fetchImpl(url, { method: "GET", headers, signal: AbortSignal.timeout(internalFetchTimeoutMs) }) }
     catch { throw runtimeError("agent_unavailable", `Cannot list ${targetAgentID} Sessions for cross-machine recovery`) }
     if (!response.ok) {
       let detail = ""
@@ -149,7 +153,7 @@ export function createCrossMachineTargetRuntime({ daemon, machineID, acpService,
       const authorization = internalAuthorization(host)
       if (authorization) headers.Authorization = authorization
       let response
-      try { response = await fetchImpl(url, { method: "POST", headers, body: "{}" }) }
+      try { response = await fetchImpl(url, { method: "POST", headers, body: "{}", signal: AbortSignal.timeout(internalFetchTimeoutMs) }) }
       catch {
         throw runtimeError("handoff_uncertain", `Creating ${targetAgentID} Session is uncertain`, { ambiguous: true, recovery })
       }
