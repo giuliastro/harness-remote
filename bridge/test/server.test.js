@@ -837,6 +837,27 @@ test("keeps browser origins blocked until --cors is configured", async () => {
   }
 })
 
+test("unauthenticated loopback mode rejects a rebound Host and foreign Origin", async () => {
+  const bridge = await startServer({ username: "", password: "" })
+  try {
+    const port = new URL(bridge.baseURL).port
+    // fetch cannot set Host, so speak raw HTTP the way a rebound browser page would arrive.
+    const rawGet = (headers) => new Promise((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port, path: "/global/health", setHost: false, headers }, (response) => {
+        response.resume()
+        response.on("end", () => resolve(response.statusCode))
+      })
+      request.on("error", reject)
+      request.end()
+    })
+    assert.equal(await rawGet({ host: `127.0.0.1:${port}` }), 200)
+    assert.equal(await rawGet({ host: `evil.example:${port}` }), 401)
+    assert.equal(await rawGet({ host: `127.0.0.1:${port}`, origin: "https://evil.example" }), 401)
+  } finally {
+    await bridge.close()
+  }
+})
+
 test("requires Basic Auth before exposing bridge endpoints", async () => {
   const bridge = await startServer()
   try {

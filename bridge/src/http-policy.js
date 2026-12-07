@@ -48,8 +48,44 @@ export function applyCorsHeaders(request, response, config) {
   }
 }
 
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"])
+
+function isLoopbackHostname(hostname) {
+  return LOOPBACK_HOSTNAMES.has(hostname.replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "").toLowerCase())
+}
+
+function hasLoopbackHost(request) {
+  const host = request.headers?.host
+  if (typeof host !== "string" || !host || /[\s@/?#\\]/.test(host)) return false
+  try {
+    // URL parsing drops the port and canonicalizes the name (case, 127.1, 0x7f000001).
+    return isLoopbackHostname(new URL(`http://${host}`).hostname)
+  } catch {
+    return false
+  }
+}
+
+function hasLoopbackOrigin(request, config) {
+  const origin = request.headers?.origin
+  if (!origin) return true
+  // An origin the operator explicitly trusted with --cors stays trusted; any other
+  // cross-origin browser page (including a rebound one) is not loopback.
+  if (allowedOrigin(request, config)) return true
+  try {
+    return isLoopbackHostname(new URL(origin).hostname)
+  } catch {
+    return false
+  }
+}
+
 export function matchesCredentials(request, config) {
-  if (!config.username) return true
+  // No-auth mode is only reachable on a loopback bind (parseConfig requires
+  // credentials beyond loopback), so the caller itself must look local. A
+  // DNS-rebinding page arrives same-origin with a non-loopback Host, and a
+  // cross-origin page aiming at 127.0.0.1 carries its own Origin; browsers
+  // cannot forge either header. Authenticated mode is left untouched, so the
+  // launcher/daemon path (LAN binds, phone clients) is unaffected.
+  if (!config.username) return hasLoopbackHost(request) && hasLoopbackOrigin(request, config)
   const header = request.headers.authorization
   if (!header?.startsWith("Basic ")) return false
   const expected = Buffer.from(`${config.username}:${config.password}`)
