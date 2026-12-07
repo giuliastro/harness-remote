@@ -584,10 +584,13 @@ test("machine Session mutations acquire ACP ownership lazily and reuse it", asyn
     arguments: "models"
   })
   assert.ok(requests[0].options.signal instanceof AbortSignal)
-  assert.ok(requests[1].options.signal instanceof AbortSignal)
+  // /command waits for the whole turn, so it deliberately carries no control-plane timeout.
+  assert.equal(requests[1].options.signal, undefined)
 })
 
 test("hung internal OpenCode mutations time out as uncertain instead of staying pending", async () => {
+  // The command call is the exception in the body below: /command waits for the whole
+  // turn, so it carries no timeout and a slow-but-finishing command must succeed.
   const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
   const codex = new FakeAcp()
   daemon.registerAcpHost({ id: "codex", agent: codex })
@@ -610,26 +613,31 @@ test("hung internal OpenCode mutations time out as uncertain instead of staying 
   })
 
   const signals = []
+  let commandOptions
   const originalFetch = globalThis.fetch
-  globalThis.fetch = (_url, options) => new Promise((_resolve, reject) => {
-    signals.push(options.signal)
-    // AbortSignal.timeout's timer does not keep the event loop alive on Node 22; hold it
-    // like a real socket would until the abort lands.
-    const keepAlive = setTimeout(() => reject(new Error("fake fetch was never aborted")), 10_000)
-    options.signal.addEventListener("abort", () => {
-      clearTimeout(keepAlive)
-      reject(new DOMException("timed out", "TimeoutError"))
-    }, { once: true })
-  })
+  globalThis.fetch = (url, options) => {
+    if (String(url).includes("/command")) {
+      commandOptions = options
+      // A turn that takes longer than the 50ms control-plane budget still completes.
+      return new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 200 }), 120))
+    }
+    return new Promise((_resolve, reject) => {
+      signals.push(options.signal)
+      // AbortSignal.timeout's timer does not keep the event loop alive on Node 22; hold it
+      // like a real socket would until the abort lands.
+      const keepAlive = setTimeout(() => reject(new Error("fake fetch was never aborted")), 10_000)
+      options.signal.addEventListener("abort", () => {
+        clearTimeout(keepAlive)
+        reject(new DOMException("timed out", "TimeoutError"))
+      }, { once: true })
+    })
+  }
   try {
     await assert.rejects(
       claimOptions.promptSession("opencode", "native-http-1", { text: "hi", directory: "/repo" }),
       (error) => error.code === "session_prompt_uncertain" && error.ambiguous === true
     )
-    await assert.rejects(
-      claimOptions.commandSession("opencode", "native-http-1", { command: "help", directory: "/repo" }),
-      (error) => error.code === "session_command_uncertain" && error.ambiguous === true
-    )
+    await claimOptions.commandSession("opencode", "native-http-1", { command: "help", directory: "/repo" })
     await assert.rejects(
       claimOptions.stopSession("opencode", "native-http-1", { directory: "/repo" }),
       (error) => error.code === "session_stop_uncertain" && error.ambiguous === true
@@ -637,8 +645,9 @@ test("hung internal OpenCode mutations time out as uncertain instead of staying 
   } finally {
     globalThis.fetch = originalFetch
   }
-  assert.equal(signals.length, 3)
+  assert.equal(signals.length, 2)
   assert.ok(signals.every((signal) => signal instanceof AbortSignal))
+  assert.equal(commandOptions.signal, undefined)
 })
 
 test("hung daemon handoff listing and creation time out instead of wedging on pending", async () => {

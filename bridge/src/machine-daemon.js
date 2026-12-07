@@ -376,6 +376,9 @@ export function createMachineDaemonServer({
     if (authorization) headers.Authorization = authorization
     let response
     try {
+      // No timeout here, unlike the prompt/stop control calls: OpenCode Legacy v1's
+      // /command awaits the command's whole model turn before responding, so a
+      // control-plane bound would falsely report long commands as uncertain.
       response = await fetch(url, {
         method: "POST",
         headers,
@@ -384,8 +387,7 @@ export function createMachineDaemonServer({
           arguments: argumentsText,
           model: resolvedModel ? `${resolvedModel.providerID}/${resolvedModel.modelID}` : undefined,
           variant: resolvedModel?.variant || undefined
-        }),
-        signal: AbortSignal.timeout(internalFetchTimeoutMs)
+        })
       })
     } catch {
       throw daemonError("session_command_uncertain", `Command delivery for Session ${sessionID} is uncertain`, { ambiguous: true })
