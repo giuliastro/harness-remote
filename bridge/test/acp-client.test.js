@@ -662,3 +662,40 @@ test("an adapter whose stdin fails with EPIPE rejects the request without crashi
   await assert.rejects(client.start(), /EPIPE|exited/)
   client.close()
 })
+
+test("a timed-out request still reports when the agent answers it late", async () => {
+  let prompt
+  let child
+  const client = new AcpClient({
+    spawnProcess: fakeSpawn((fake, request) => {
+      child = fake
+      respondToHandshake(fake, request)
+      if (request.method === "session/prompt") prompt = request
+    })
+  })
+  try {
+    await client.start()
+    const error = await client.request("session/prompt", { sessionId: "s1", prompt: [] }, 10).then(
+      () => assert.fail("the request should time out"),
+      (rejection) => rejection
+    )
+    assert.match(error.message, /timed out: session\/prompt/)
+    let answered = false
+    void error.lateResponse.then(() => { answered = true })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(answered, false, "the agent has not answered yet")
+    child.respond({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "cancelled" } })
+    await error.lateResponse
+    assert.equal(answered, true)
+  } finally {
+    await client.close()
+  }
+})
+
+test("a timed-out request's late answer resolves when the adapter goes away", async () => {
+  const client = new AcpClient({ spawnProcess: fakeSpawn((fake, request) => respondToHandshake(fake, request)) })
+  await client.start()
+  const error = await client.request("session/prompt", { sessionId: "s1", prompt: [] }, 10).catch((rejection) => rejection)
+  await client.close()
+  await error.lateResponse
+})
