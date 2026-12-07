@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, mkdir, writeFile, access, rm } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, writeFile, access, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -353,4 +353,43 @@ test("native ACP adapters start without waiting behind an npx install", async ()
   })
   await Promise.all([runtime.agent.start(), runtime.modelCatalog.options.agent.start()])
   assert.deepEqual(starts, ["omp", "omp"])
+})
+
+test("catalog Session cleanup runs without the gateway credentials", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "acp-cleanup-env-"))
+  const script = path.join(directory, "cleanup.mjs")
+  const dump = path.join(directory, "env.json")
+  await writeFile(script, `import { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env))\n`)
+  class FakeClient {
+    constructor(options) { this.options = options }
+  }
+  class FakeCatalog {
+    constructor(options) { this.options = options; this.hiddenSessionIDs = new Set() }
+    async preloadState() {}
+  }
+  const saved = {}
+  for (const name of ["HARNESS_REMOTE_PASSWORD", "OMP_BRIDGE_USERNAME", "HARNESS_REMOTE_TEST_KEEP"]) saved[name] = process.env[name]
+  process.env.HARNESS_REMOTE_PASSWORD = "gateway-secret"
+  process.env.OMP_BRIDGE_USERNAME = "legacy"
+  process.env.HARNESS_REMOTE_TEST_KEEP = "keep-me"
+  try {
+    const runtime = await createAcpProviderRuntime({
+      provider: provider({ catalogSessionCleanup: { command: process.execPath, args: [script] } }),
+      launch: { command: "example-acp", args: [] },
+      config: { roots: [directory], stateDirectory: "/state" },
+      Client: FakeClient,
+      ModelCatalog: FakeCatalog
+    })
+    await runtime.modelCatalog.options.cleanupSession({ sessionID: "technical-session", directory })
+    const env = JSON.parse(await readFile(dump, "utf8"))
+    const names = Object.keys(env).map((name) => name.toUpperCase())
+    for (const name of ["HARNESS_REMOTE_USERNAME", "HARNESS_REMOTE_PASSWORD", "OMP_BRIDGE_USERNAME", "OMP_BRIDGE_PASSWORD"]) {
+      assert.equal(names.includes(name), false, name)
+    }
+    assert.equal(env.HARNESS_REMOTE_TEST_KEEP, "keep-me")
+    assert.ok(names.includes("PATH"))
+  } finally {
+    for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : process.env[name] = value
+    await rm(directory, { recursive: true, force: true })
+  }
 })

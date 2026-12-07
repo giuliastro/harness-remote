@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createOpenCode2HistoryLoader } from '../src/opencode2-session-history.js'
@@ -271,6 +271,35 @@ test('a large export that exits immediately is read completely from a file descr
     const messages = await loader('ses_large')
     assert.equal(messages.length, 1)
     assert.equal(messages[0].parts[0].text.length, text.length)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('history export process does not inherit the gateway credentials', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'harness-remote-opencode2-env-'))
+  const script = path.join(directory, 'exporter.mjs')
+  const dump = path.join(directory, 'env.json')
+  const saved = {}
+  for (const name of ['HARNESS_REMOTE_PASSWORD', 'OMP_BRIDGE_USERNAME', 'HARNESS_REMOTE_TEST_KEEP']) saved[name] = process.env[name]
+  process.env.HARNESS_REMOTE_PASSWORD = 'gateway-secret'
+  process.env.OMP_BRIDGE_USERNAME = 'legacy'
+  process.env.HARNESS_REMOTE_TEST_KEEP = 'keep-me'
+  try {
+    await writeFile(script, `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env))\nprocess.stdout.write(JSON.stringify({ info: { id: 'ses_envtest' }, messages: [] }))\n`)
+    const loader = createOpenCode2HistoryLoader({ command: process.execPath, args: [script, 'acp'] })
+    assert.deepEqual(await loader('ses_envtest'), [])
+  } finally {
+    for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : process.env[name] = value
+  }
+  try {
+    const env = JSON.parse(await readFile(dump, 'utf8'))
+    const names = Object.keys(env).map((name) => name.toUpperCase())
+    for (const name of ['HARNESS_REMOTE_USERNAME', 'HARNESS_REMOTE_PASSWORD', 'OMP_BRIDGE_USERNAME', 'OMP_BRIDGE_PASSWORD']) {
+      assert.equal(names.includes(name), false, name)
+    }
+    assert.equal(env.HARNESS_REMOTE_TEST_KEEP, 'keep-me')
+    assert.ok(names.includes('PATH'))
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

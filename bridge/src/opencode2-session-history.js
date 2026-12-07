@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { withoutGatewayCredentials } from "./child-environment.js"
 import { ownChildProcess } from "./managed-child-process.js"
 
 // OpenCode's standalone export streams the JSON to stdout and can exit 0 with a truncated document
@@ -97,7 +98,7 @@ export function createOpenCode2HistoryLoader({ command = "opencode2", args = ["a
     // where the same export is written completely, then read the finished file.
     const child = ownChildProcess(spawn(shim ? process.env.ComSpec ?? "cmd.exe" : command,
       shim ? ["/d", "/s", "/c", command, ...exportArgs] : exportArgs,
-      { stdio: ["ignore", output.fd, "pipe"], windowsHide: true }))
+      { stdio: ["ignore", output.fd, "pipe"], windowsHide: true, env: withoutGatewayCredentials() }))
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true

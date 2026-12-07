@@ -170,3 +170,28 @@ test("an authenticated Auto-only Copilot account does not need a new login or in
   await assert.rejects(catalog.validate({ providerID: "copilot", modelID: "gpt-invented" }), /no longer available/)
   assert.deepEqual(calls, ["models.list", "auth.getStatus"])
 })
+
+test("Copilot SDK client starts without the gateway credentials", async () => {
+  const saved = {}
+  for (const name of ["HARNESS_REMOTE_PASSWORD", "OMP_BRIDGE_USERNAME"]) saved[name] = process.env[name]
+  process.env.HARNESS_REMOTE_PASSWORD = "gateway-secret"
+  process.env.OMP_BRIDGE_USERNAME = "legacy"
+  const fake = spawnFake()
+  const client = new CopilotSdkClient({
+    spawnProcess: fake.spawnProcess,
+    environment: { HARNESS_REMOTE_PASSWORD: "explicit-secret", COPILOT_TEST_KEEP: "1" }
+  })
+  try {
+    await client.start()
+  } finally {
+    client.close()
+    for (const [name, value] of Object.entries(saved)) value === undefined ? delete process.env[name] : process.env[name] = value
+  }
+  const env = fake.calls[0].options.env
+  const names = Object.keys(env).map((name) => name.toUpperCase())
+  for (const name of ["HARNESS_REMOTE_USERNAME", "HARNESS_REMOTE_PASSWORD", "OMP_BRIDGE_USERNAME", "OMP_BRIDGE_PASSWORD"]) {
+    assert.equal(names.includes(name), false, name)
+  }
+  assert.equal(env.COPILOT_TEST_KEEP, "1")
+  assert.ok(names.includes("PATH"))
+})
