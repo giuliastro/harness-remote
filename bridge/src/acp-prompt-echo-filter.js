@@ -55,6 +55,7 @@ export class AcpPromptEchoFilter extends EventEmitter {
   start(...args) { return this.#acp.start(...args) }
   listSessionPage(...args) { return this.#acp.listSessionPage(...args) }
   listSessions(...args) { return this.#acp.listSessions(...args) }
+  invalidateSessionList() { this.#acp.invalidateSessionList?.() }
   notify(...args) { return this.#acp.notify(...args) }
   replyPermission(sessionID, requestID, reply) {
     if (typeof this.#acp.withSession === "function") {

@@ -329,7 +329,7 @@ public class BackgroundAttentionServiceTest {
     public void loadingAnIdleSessionDoesNotPostReady() throws Exception {
         // The daemon emits session.updated/message.updated when a client opens, loads or renames a
         // Session. At app start that happens for many idle Sessions and must not look like a turn.
-        server.sessionList = "[{\"id\":\"loaded-1\",\"status\":\"idle\"}]";
+        server.sessionStatuses = "{\"loaded-1\":\"idle\"}";
         startService();
         waitFor("machine connected", () -> BackgroundAttentionStatus.isMachineConnected(FakeMachineServer.MACHINE_ID), 15_000);
         server.sendEvent("{\"type\":\"session.updated\",\"sessionId\":\"loaded-1\"}");
@@ -344,11 +344,11 @@ public class BackgroundAttentionServiceTest {
         String readyTitle = context.getString(R.string.hr_outcome_ready_title);
         startService();
         waitFor("machine connected", () -> BackgroundAttentionStatus.isMachineConnected(FakeMachineServer.MACHINE_ID), 15_000);
-        server.sessionList = "[{\"id\":\"acp-1\",\"status\":\"busy\"}]";
+        server.sessionStatuses = "{\"acp-1\":{\"type\":\"busy\"}}";
         server.sendEvent("{\"type\":\"message.updated\",\"sessionId\":\"acp-1\"}");
         Thread.sleep(1_500);
         assertEquals(0, attentionNotificationCount(readyTitle));
-        server.sessionList = "[{\"id\":\"acp-1\",\"status\":\"idle\"}]";
+        server.sessionStatuses = "{\"acp-1\":{\"type\":\"idle\"}}";
         server.sendEvent("{\"type\":\"session.updated\",\"sessionId\":\"acp-1\"}");
         waitFor("ready notification", () -> attentionNotification(readyTitle) != null, 8_000);
         // Both the stream poll and the periodic status poll observe this idle edge.
@@ -362,14 +362,14 @@ public class BackgroundAttentionServiceTest {
         // Claude Code reports {"type":"busy"} instead of "busy", and its stream may send no frame the
         // service recognises. The periodic status poll alone must still see the turn end.
         String readyTitle = context.getString(R.string.hr_outcome_ready_title);
-        server.sessionList = "[{\"id\":\"claude-1\",\"status\":{\"type\":\"idle\"}}]";
+        server.sessionStatuses = "{\"claude-1\":{\"type\":\"idle\"}}";
         startService();
         waitFor("machine connected", () -> BackgroundAttentionStatus.isMachineConnected(FakeMachineServer.MACHINE_ID), 15_000);
         Thread.sleep(5_000);
-        server.sessionList = "[{\"id\":\"claude-1\",\"status\":{\"type\":\"busy\"}}]";
+        server.sessionStatuses = "{\"claude-1\":{\"type\":\"busy\"}}";
         Thread.sleep(5_000);
         assertEquals(0, attentionNotificationCount(readyTitle));
-        server.sessionList = "[{\"id\":\"claude-1\",\"status\":{\"type\":\"idle\"}}]";
+        server.sessionStatuses = "{\"claude-1\":{\"type\":\"idle\"}}";
         waitFor("ready notification", () -> attentionNotification(readyTitle) != null, 10_000);
         Thread.sleep(5_000);
         assertEquals(1, attentionNotificationCount(readyTitle));

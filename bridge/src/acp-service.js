@@ -1337,6 +1337,10 @@ export class AcpService {
     await this.#restoreTitleIndex()
     const normalized = title.trim().replace(/\s+/g, " ")
     if (!normalized) throw new Error("A session title is required")
+    // A journal rename never reaches the ACP connection, so a cached Session page would
+    // still report the old title (and could miss a just-created Session entirely). This is
+    // an explicit user mutation, not a poll: read the listing fresh.
+    this.#acp.invalidateSessionList?.()
     await this.#requireSession(sessionID)
 
     if (typeof this.#historyLoader?.renameSession === "function") {
@@ -1469,6 +1473,8 @@ export class AcpService {
     // deletion index instead of failing before the index can be written. This keeps DELETE
     // idempotent across upgrades without issuing any new ACP request.
     await this.#restoreDeletedSessionIndex()
+    // Same rule as rename: an explicit delete reads membership fresh, never from a poll's cache.
+    this.#acp.invalidateSessionList?.()
     await this.#refreshSessions()
     await this.#restoreSnapshot(sessionID)
     if (this.#deletedSessions.has(sessionID)) {

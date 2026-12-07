@@ -164,6 +164,40 @@ test("preserves ACP Session pagination and sends an opaque cursor unchanged", as
   client.close()
 })
 
+test("caches a Session page briefly and refetches it after a completed mutation", async () => {
+  let listings = 0
+  const client = new AcpClient({
+    spawnProcess: fakeSpawn((child, request) => {
+      respondToHandshake(child, request)
+      if (request.method === "session/list") {
+        listings += 1
+        child.respond({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: { sessions: [{ sessionId: `session-${listings}` }] }
+        })
+      }
+      if (request.method === "session/new") {
+        child.respond({ jsonrpc: "2.0", id: request.id, result: { sessionId: "session-new" } })
+      }
+    })
+  })
+  try {
+    assert.deepEqual(await client.listSessions(), [{ sessionId: "session-1" }])
+    // The background status polls land inside this window and must not each cost an RPC.
+    assert.deepEqual(await client.listSessions(), [{ sessionId: "session-1" }])
+    assert.equal(listings, 1)
+    // A completed mutation can change what the listing reports, so the next read is fresh.
+    assert.deepEqual(await client.request("session/new", { cwd: "/repo", mcpServers: [] }), { sessionId: "session-new" })
+    assert.deepEqual(await client.listSessions(), [{ sessionId: "session-2" }])
+    assert.equal(listings, 2)
+    // A mutation that bypassed this adapter (a journal rename) invalidates explicitly.
+    client.invalidateSessionList()
+    assert.deepEqual(await client.listSessions(), [{ sessionId: "session-3" }])
+    assert.equal(listings, 3)
+  } finally { await client.close() }
+})
+
 test("merges provider-scoped environment overrides and preserves the native project cwd", async () => {
   let spawnOptions
   const client = new AcpClient({
