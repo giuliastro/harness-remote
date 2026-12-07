@@ -635,6 +635,67 @@ test("hung internal OpenCode mutations time out as uncertain instead of staying 
   assert.ok(signals.every((signal) => signal instanceof AbortSignal))
 })
 
+test("hung daemon handoff listing and creation time out instead of wedging on pending", async () => {
+  const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
+  const codex = new FakeAcp()
+  daemon.registerAcpHost({ id: "codex", agent: codex })
+  daemon.registerManagedHttpHost({ id: "opencode", host: new FakeHttpHost(), eager: false })
+
+  let claimOptions
+  createMachineDaemonServer({
+    daemon,
+    config: { backend: "codex", port: 4097 },
+    primaryAcp: codex,
+    internalFetchTimeoutMs: 50,
+    sessionOperationLedger: { marker: "ledger" },
+    createServer: () => ({ acpService: {}, emit() {} }),
+    createRouter: () => ({ marker: "router" }),
+    createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
+    createLaunchServer: ({ innerServer }) => innerServer,
+    createModelServer: ({ innerServer }) => innerServer,
+    createFinishServer: ({ innerServer }) => innerServer,
+    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+  })
+
+  const neverAnswers = (options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")), { once: true })
+  })
+  const methods = []
+  const signals = []
+  let answerListings = false
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (_url, options) => {
+    methods.push(options.method)
+    signals.push(options.signal)
+    // A hung listing never answers; once listings answer, only the creation POST hangs.
+    return answerListings && options.method === "GET"
+      ? Promise.resolve({ ok: true, status: 200, async json() { return [] } })
+      : neverAnswers(options)
+  }
+  try {
+    // A hung snapshot listing fails before anything is created.
+    await assert.rejects(
+      claimOptions.handoffSession("codex", "source-native-1", { targetAgentID: "opencode", directory: repo }),
+      (error) => error.code === "agent_unavailable"
+    )
+    assert.deepEqual(methods, ["GET"])
+    answerListings = true
+
+    // A hung creation surfaces as uncertain with the recovery snapshot taken before it.
+    await assert.rejects(
+      claimOptions.handoffSession("codex", "source-native-1", { targetAgentID: "opencode", directory: repo }),
+      (error) => error.code === "handoff_uncertain"
+        && error.ambiguous === true
+        && error.recovery?.kind === "native-session-handoff-create"
+        && Array.isArray(error.recovery.beforeSessionIDs)
+    )
+    assert.deepEqual(methods, ["GET", "GET", "POST"])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal))
+})
+
 test("machine Session claim fails if the native Session disappears before ownership is retained", async () => {
   const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
   const codex = new FakeAcp()

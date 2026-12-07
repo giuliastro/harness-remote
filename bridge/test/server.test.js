@@ -2711,8 +2711,35 @@ test("lightweight Session index exposes one ACP page and forwards its opaque cur
     assert.ok(secondSessions[0].projectDirectory, "each page receives additive directory classification")
 
     const statuses = await readJSON(bridge.baseURL, "/session/status")
-    assert.deepEqual(Object.keys(statuses), ["recent"], "status polling must remain bounded to the first page")
-    assert.deepEqual(acp.cursors, [undefined, "opaque+/cursor==", undefined])
+    assert.deepEqual(Object.keys(statuses), ["recent", "older"], "status polling must follow every page, not just the first")
+    assert.deepEqual(acp.cursors, [undefined, "opaque+/cursor==", undefined, "opaque+/cursor=="])
+  } finally {
+    await bridge.close()
+  }
+})
+
+test("Session status polling stops when an adapter repeats a cursor", async () => {
+  class LoopingCursorAcp extends EventEmitter {
+    agentInfo = { version: "1.0.0" }
+
+    async start() {}
+
+    async listSessionPage() {
+      return {
+        sessions: [{ sessionId: "only", title: "Only", cwd: process.cwd(), updatedAt: "2026-09-01T00:00:00.000Z" }],
+        nextCursor: "loop"
+      }
+    }
+
+    async listSessions() { throw new Error("status polling must use the paged index") }
+    async request() { return {} }
+    notify() {}
+  }
+
+  const bridge = await startServer({ acp: new LoopingCursorAcp(), backend: "codex" })
+  try {
+    const statuses = await readJSON(bridge.baseURL, "/session/status")
+    assert.deepEqual(Object.keys(statuses), ["only"], "a repeated cursor keeps the partial map instead of looping forever")
   } finally {
     await bridge.close()
   }

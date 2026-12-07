@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
+import { withoutGatewayCredentials } from "./child-environment.js"
 
 const execFileAsync = promisify(execFile)
 const GIT_TIMEOUT_MS = 8_000
@@ -12,7 +13,8 @@ async function defaultRunGit(args) {
     encoding: "utf8",
     windowsHide: true,
     timeout: GIT_TIMEOUT_MS,
-    maxBuffer: MAX_GIT_OUTPUT
+    maxBuffer: MAX_GIT_OUTPUT,
+    env: withoutGatewayCredentials()
   })
 }
 

@@ -394,7 +394,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
       }
     }
     const sessions = [...visible.values()]
-    if (!includeIndexMetadata) return { sessions }
+    if (!includeIndexMetadata) return { sessions, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }
     // Directory classification is additive metadata on this experimental route. Deduplicate by
     // native cwd and cap filesystem concurrency so a large native index cannot fan out stat calls.
     const directories = [...new Set(sessions.map((session) => session.directory).filter((value) => typeof value === "string" && value))]
@@ -497,8 +497,19 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
         return
       }
       if (request.method === "GET" && url.pathname === "/session/status") {
-        const page = await listVisibleSessionMetadata(directory)
-        const statuses = Object.fromEntries(page.sessions.map((session) => [session.id, session.status]))
+        // Follow every page: a multi-root agent's first page only covers its first roots, so
+        // stopping there would hide Sessions (and their busy/idle edges) from status pollers.
+        // A repeated cursor means a broken adapter; keep the partial map instead of looping.
+        const statuses = {}
+        const seenCursors = new Set()
+        let cursor
+        do {
+          const page = await listVisibleSessionMetadata(directory, cursor)
+          for (const session of page.sessions) statuses[session.id] = session.status
+          cursor = page.nextCursor
+          if (cursor && seenCursors.has(cursor)) break
+          if (cursor) seenCursors.add(cursor)
+        } while (cursor)
         writeJSON(response, 200, statuses)
         return
       }

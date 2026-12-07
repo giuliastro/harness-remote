@@ -3,6 +3,7 @@ import { execFile } from "node:child_process"
 import { copyFile, lstat, mkdir } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
+import { withoutGatewayCredentials } from "./child-environment.js"
 
 const execFileAsync = promisify(execFile)
 const GIT_TIMEOUT_MS = 30_000
@@ -12,7 +13,7 @@ function taskKey(taskID) {
 }
 
 async function defaultRunGit(args) {
-  return execFileAsync("git", args, { maxBuffer: 8 * 1024 * 1024, timeout: GIT_TIMEOUT_MS })
+  return execFileAsync("git", args, { maxBuffer: 8 * 1024 * 1024, timeout: GIT_TIMEOUT_MS, env: withoutGatewayCredentials() })
 }
 
 function safeRelative(relative) {

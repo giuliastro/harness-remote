@@ -4,6 +4,7 @@ import { readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
+import { withoutGatewayCredentials } from "./child-environment.js"
 
 const execFileAsync = promisify(execFile)
 const ACTION_IDS = new Set(["undo", "redo"])
@@ -105,7 +106,8 @@ export function createOmpUndoRedoActionStateLoader({
         cwd: directory,
         encoding: "utf8",
         windowsHide: true,
-        maxBuffer: 64 * 1024
+        maxBuffer: 64 * 1024,
+        env: withoutGatewayCredentials()
       }).then(({ stdout }) => stdout.trim())
       commonDirectories.set(directory, loading)
     }
