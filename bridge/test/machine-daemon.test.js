@@ -613,7 +613,13 @@ test("hung internal OpenCode mutations time out as uncertain instead of staying 
   const originalFetch = globalThis.fetch
   globalThis.fetch = (_url, options) => new Promise((_resolve, reject) => {
     signals.push(options.signal)
-    options.signal.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")), { once: true })
+    // AbortSignal.timeout's timer does not keep the event loop alive on Node 22; hold it
+    // like a real socket would until the abort lands.
+    const keepAlive = setTimeout(() => reject(new Error("fake fetch was never aborted")), 10_000)
+    options.signal.addEventListener("abort", () => {
+      clearTimeout(keepAlive)
+      reject(new DOMException("timed out", "TimeoutError"))
+    }, { once: true })
   })
   try {
     await assert.rejects(
@@ -658,7 +664,13 @@ test("hung daemon handoff listing and creation time out instead of wedging on pe
   })
 
   const neverAnswers = (options) => new Promise((_resolve, reject) => {
-    options.signal.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")), { once: true })
+    // AbortSignal.timeout's timer does not keep the event loop alive on Node 22; hold it
+    // like a real socket would until the abort lands.
+    const keepAlive = setTimeout(() => reject(new Error("fake fetch was never aborted")), 10_000)
+    options.signal.addEventListener("abort", () => {
+      clearTimeout(keepAlive)
+      reject(new DOMException("timed out", "TimeoutError"))
+    }, { once: true })
   })
   const methods = []
   const signals = []

@@ -126,21 +126,30 @@ const httpHostForTimeout = () => ({
   async start() {}
 })
 
-function neverAnswers(options, methods) {
+function neverAnswers(options, methods, signals) {
   return new Promise((_resolve, reject) => {
     methods.push(options.method)
-    options.signal.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")), { once: true })
+    signals.push(options.signal)
+    // AbortSignal.timeout's timer does not keep the event loop alive on Node 22, so a fake
+    // that only answers on abort would let the test process exit first. Hold the loop like
+    // a real socket would until the abort lands.
+    const keepAlive = setTimeout(() => reject(new Error("fake fetch was never aborted")), 10_000)
+    options.signal.addEventListener("abort", () => {
+      clearTimeout(keepAlive)
+      reject(new DOMException("timed out", "TimeoutError"))
+    }, { once: true })
   })
 }
 
 test("hung HTTP target listing times out as agent_unavailable before creating anything", async () => {
   const methods = []
+  const signals = []
   const runtime = createCrossMachineTargetRuntime({
     daemon: daemonFor({ kind: "http", host: httpHostForTimeout() }),
     machineID: "machine-b",
     acpService: () => undefined,
     sessionLinkStore: { async addHandoff() {} },
-    fetchImpl: (_url, options) => neverAnswers(options, methods),
+    fetchImpl: (_url, options) => neverAnswers(options, methods, signals),
     internalFetchTimeoutMs: 50
   })
   await assert.rejects(
@@ -148,10 +157,12 @@ test("hung HTTP target listing times out as agent_unavailable before creating an
     (error) => error.code === "agent_unavailable"
   )
   assert.deepEqual(methods, ["GET"])
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal))
 })
 
 test("hung HTTP target creation times out as handoff_uncertain with its recovery snapshot", async () => {
   const methods = []
+  const signals = []
   const runtime = createCrossMachineTargetRuntime({
     daemon: daemonFor({ kind: "http", host: httpHostForTimeout() }),
     machineID: "machine-b",
@@ -162,7 +173,7 @@ test("hung HTTP target creation times out as handoff_uncertain with its recovery
         methods.push("GET")
         return { ok: true, status: 200, async json() { return [] } }
       }
-      return neverAnswers(options, methods)
+      return neverAnswers(options, methods, signals)
     },
     internalFetchTimeoutMs: 50
   })
@@ -174,6 +185,7 @@ test("hung HTTP target creation times out as handoff_uncertain with its recovery
       && Array.isArray(error.recovery.beforeSessionIDs)
   )
   assert.deepEqual(methods, ["GET", "POST"])
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal))
 })
 
 test("runtime rejects a local source and a target Project owned by another machine before session/new", async () => {
