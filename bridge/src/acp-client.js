@@ -15,6 +15,14 @@ const ACTIVE_TOOL_TIMEOUT_MS = 2 * 60 * 60_000
 /** Kept so a failed handshake can report why the adapter died instead of just its exit code. */
 const STDERR_KEPT_CHARS = 600
 /**
+ * One ACP message rides on one stdout line, and a legitimate line can be several MB: a replayed
+ * 5MB image attachment is ~6.7MB of base64 on a single line, so the Copilot client's 4MB cap
+ * would kill adapters on ordinary traffic. Past this much on one line the adapter is runaway,
+ * not chatty, so #consume kills it instead of buffering a newline-less line for the daemon's
+ * whole life. Same mechanism as the Copilot client's bounded buffer, sized for ACP traffic.
+ */
+export const MAX_MESSAGE_CHARS = 8 * 1024 * 1024
+/**
  * How long one Session page may be reused. Background clients poll the Session status every
  * 4-5 seconds, and with the per-turn poll inside that window a 5s cache collapses several
  * `session/list` RPCs per agent into at most one per window. Membership, titles and cwd can
@@ -182,6 +190,10 @@ export class AcpClient extends EventEmitter {
     // message repeat the previous ones, so a single "pi-acp: not found" arrived three times over.
     this.#stderr = ""
     this.#stderrPartial = ""
+    // A partial line belongs to the previous process's stream; carrying it over would prefix
+    // (and corrupt) this process's first message. #handleExit clears it on exit, but close()
+    // is another way a process ends, so each start resets it here as the single choke point.
+    this.#buffer = ""
     child.stdout.setEncoding("utf8")
     const receiveStderr = (chunk) => {
       if (!chunk) return
@@ -381,6 +393,10 @@ export class AcpClient extends EventEmitter {
     this.#buffer += chunk
     let boundary = this.#buffer.indexOf("\n")
     while (boundary !== -1) {
+      if (boundary > MAX_MESSAGE_CHARS) {
+        this.#handleOversizedMessage(child)
+        return
+      }
       const line = this.#buffer.slice(0, boundary).trim()
       this.#buffer = this.#buffer.slice(boundary + 1)
       if (line) {
@@ -393,6 +409,10 @@ export class AcpClient extends EventEmitter {
       }
       boundary = this.#buffer.indexOf("\n")
     }
+    // Whatever is left has no newline yet. Complete lines drained above never count against
+    // the cap, however many arrive in one chunk; only this unterminated remainder can grow
+    // without bound across chunks.
+    if (this.#buffer.length > MAX_MESSAGE_CHARS) this.#handleOversizedMessage(child)
   }
 
   #consumeMessage(line) {
@@ -533,9 +553,23 @@ export class AcpClient extends EventEmitter {
     return lines.slice(-3).join(" ")
   }
 
+  #handleOversizedMessage(child) {
+    const error = new Error(`ACP adapter message exceeded the size limit (${MAX_MESSAGE_CHARS} characters)`)
+    // A throwing listener must not spare the runaway adapter: killing it is the point of this
+    // path, and #handleExit has already cleared the transport state before it emits "exit".
+    try { this.emit("protocol-error", error) } catch { /* faulty listener */ }
+    // #handleExit rejects pending requests with this error and emits "exit"; clearing #child
+    // first makes the kill's own exit event a no-op in the start handler, as in Copilot's client.
+    try { this.#handleExit(error, child) } catch { /* faulty exit listener; kill below must still run */ }
+    void closeOwnedChildProcess(child)
+  }
+
   #handleExit(error, child) {
     if (!child || this.#child !== child) return
     this.#child = undefined
+    // A partial line belongs to the dead stream. Keeping it would prefix the next process's
+    // first message with it (here, megabytes of the line that just killed this adapter).
+    this.#buffer = ""
     // A restarted adapter may not describe the same Sessions as the process that just died.
     this.#sessionPages.clear()
     this.#pendingPermissions.clear()

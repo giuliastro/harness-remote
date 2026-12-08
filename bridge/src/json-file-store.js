@@ -1,6 +1,26 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises"
 import path from "node:path"
+
+// Flush the directory entry left by rename(), otherwise the rename itself may not
+// survive a power loss even though the file contents were synced. Windows cannot
+// fsync a directory (EPERM), and some filesystems reject it too, so this is
+// best-effort: the file sync before rename is the part callers rely on to fail
+// the write, and reporting failure after a successful rename would be wrong.
+// shortcut: dir sync is best-effort and skipped on win32; upgrade only if a
+// platform offers a usable directory flush.
+async function syncDirectory(directory) {
+  if (process.platform === "win32") return
+  let handle
+  try {
+    handle = await open(directory, "r")
+    await handle.sync()
+  } catch {
+    // Unsupported on this filesystem; the synced file contents still hold.
+  } finally {
+    await handle?.close().catch(() => undefined)
+  }
+}
 
 export class JsonFileStore {
   #filePath
@@ -52,7 +72,23 @@ export class JsonFileStore {
     await mkdir(this.#stateDirectory, { recursive: true })
     const temporary = `${this.#filePath}.${process.pid}.${randomUUID()}.tmp`
     const content = pretty ? `${JSON.stringify(data, null, 2)}\n` : JSON.stringify(data)
-    await writeFile(temporary, content, { mode })
-    await rename(temporary, this.#filePath)
+    // Sync before rename so a resolved write (e.g. the ledger's "pending") is on
+    // disk, not just in the page cache, before the caller acts on it. The handle
+    // is closed before rename (required on Windows) and the temp file removed on
+    // any failure, leaving the previously persisted file untouched.
+    let handle
+    try {
+      handle = await open(temporary, "w", mode)
+      await handle.writeFile(content, "utf8")
+      await handle.sync()
+      await handle.close()
+      handle = undefined
+      await rename(temporary, this.#filePath)
+    } catch (error) {
+      await handle?.close().catch(() => undefined)
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
+    }
+    await syncDirectory(path.dirname(this.#filePath))
   }
 }

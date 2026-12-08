@@ -114,6 +114,61 @@ export function writeJSON(response, status, body) {
 }
 
 /**
+ * An SSE client that fell asleep holds its socket open while the agent keeps streaming. Once the
+ * kernel buffers fill, `response.write()` only queues in memory, so ignoring backpressure lets one
+ * sleeping phone grow the daemon without bound for the rest of a turn. Such a client is destroyed
+ * (its queued bytes are dropped, which `end()` would not do) and reconnects and resyncs from the
+ * transcript. `writableLength` is absent on test doubles; treat that as fully drained.
+ *
+ * Bytes alone cannot tell "stopped draining" from "slower than loopback": the managed fanout and
+ * the agent multiplex forward OpenCode's raw ~64KB chunks, so one multi-MB event (an image data
+ * URL in `message.part.updated`) arrives as a burst that a phone on Wi-Fi drains over seconds.
+ * So the soft bound only starts a clock: a client is destroyed when its backlog has stayed above
+ * MAX_SSE_BUFFERED_BYTES without fully draining for SSE_STALL_MS, or at once when the backlog
+ * passes MAX_SSE_HARD_BUFFERED_BYTES, the absolute memory ceiling per client.
+ */
+export const MAX_SSE_BUFFERED_BYTES = 1_048_576
+export const MAX_SSE_HARD_BUFFERED_BYTES = 32 * 1_048_576
+export const SSE_STALL_MS = 30_000
+
+const sseBacklogState = new WeakMap()
+
+function destroySSE(response) {
+  try { response.destroy?.() } catch { /* already gone */ }
+  return false
+}
+
+export function writeSSEChunk(response, chunk, { now = Date.now() } = {}) {
+  if (response.destroyed || response.writableEnded) return false
+  const backlog = response.writableLength ?? 0
+  let state = sseBacklogState.get(response)
+  if (backlog > MAX_SSE_BUFFERED_BYTES) {
+    if (!state) {
+      state = { stalledSince: undefined, listening: false }
+      sseBacklogState.set(response, state)
+    }
+    state.stalledSince ??= now
+    if (!state.listening && typeof response.once === "function") {
+      // 'drain' means the backlog emptied: the client is alive, so its clock starts over.
+      state.listening = true
+      response.once("drain", () => {
+        state.listening = false
+        state.stalledSince = undefined
+      })
+    }
+    if (backlog > MAX_SSE_HARD_BUFFERED_BYTES || now - state.stalledSince >= SSE_STALL_MS) return destroySSE(response)
+  } else if (state) {
+    state.stalledSince = undefined
+  }
+  try {
+    response.write(chunk)
+  } catch {
+    return destroySSE(response)
+  }
+  return true
+}
+
+/**
  * Request handlers are async and `http.Server` ignores their promise, so any throw (a malformed
  * percent-escape in `decodeURIComponent`, an unparsable Host header, a store failure) would become an
  * unhandled rejection and terminate the daemon. Contain it to the one request instead.

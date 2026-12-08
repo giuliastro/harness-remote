@@ -2,6 +2,8 @@ import { open, readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import * as zlib from "node:zlib"
+import { BoundedLru } from "./bounded-lru.js"
+import { transcriptWeight } from "./transcript-cache.js"
 
 const ZSTD_MAGIC = 0xfd2fb528
 const SESSION_FILE = "session.v4.jsonl.zstd"
@@ -218,32 +220,70 @@ function defaultSessionRoot() {
   return path.join(process.env.DSH_HOME || path.join(homedir(), ".dsh"), "sessions")
 }
 
-export function createDeepseekHistoryLoader(sessionRoot = defaultSessionRoot()) {
-  const files = new Map()
-  const cache = new Map()
+// Parsed journals are the resident cost: the weight budget governs (same 24MB as TranscriptCache,
+// weighed with the same helper) and the entry cap only stops a flood of tiny journals. Eviction is
+// safe - a miss re-reads and re-parses the journal, and a caller holding the old array keeps it.
+// The file index holds only an id and a path, so it gets live-session-status's generous cap; a miss
+// there just rescans. When one scan discovers more sessions than the cap holds, the index is known
+// to be incomplete: the scan hands its discovered paths to the locates already waiting on it (so an
+// entry evicted later in that same scan is still found), and it leaves indexedAt at 0 so the next
+// miss rescans immediately instead of being throttled into a spurious empty history for 1s.
+const DEFAULT_MAX_CACHE_ENTRIES = 64
+const DEFAULT_MAX_CACHE_WEIGHT = 24 * 1024 * 1024
+const MAX_SESSION_FILES = 32_768
+
+export function createDeepseekHistoryLoader(
+  sessionRoot = defaultSessionRoot(),
+  {
+    maxEntries = DEFAULT_MAX_CACHE_ENTRIES,
+    maxWeight = DEFAULT_MAX_CACHE_WEIGHT,
+    maxSessionFiles = MAX_SESSION_FILES
+  } = {}
+) {
+  const files = new BoundedLru({ maxEntries: maxSessionFiles })
+  const cache = new BoundedLru({
+    maxEntries,
+    maxWeight,
+    weightOf: (journal) => transcriptWeight(journal.messages)
+  })
   let indexRead
   let indexedAt = 0
+  // Session ids whose locate is currently waiting on (or about to start) a scan. A scan captures
+  // their paths as it walks, because inserting the rest of the tree may evict them from the bounded
+  // index before the scan even finishes.
+  const pendingLocateIDs = new Set()
 
   async function locateSession(sessionID) {
     if (!/^[A-Za-z0-9._-]+$/.test(sessionID)) return undefined
     const known = files.get(sessionID)
     if (known) return known
+    pendingLocateIDs.add(sessionID)
     try {
       if (!indexRead && Date.now() - indexedAt >= 1_000) {
         indexRead = readdir(sessionRoot, { recursive: true, withFileTypes: true }).then((entries) => {
+          const found = new Map()
+          let discovered = 0
           for (const entry of entries) {
             if (!entry.isFile() || entry.name !== SESSION_FILE) continue
             const parent = entry.parentPath ?? entry.path
-            if (parent) files.set(path.basename(parent), path.join(parent, entry.name))
+            if (!parent) continue
+            discovered += 1
+            const id = path.basename(parent)
+            const file = path.join(parent, entry.name)
+            files.set(id, file)
+            if (pendingLocateIDs.has(id)) found.set(id, file)
           }
-          indexedAt = Date.now()
+          indexedAt = discovered > maxSessionFiles ? 0 : Date.now()
+          return found
         }).finally(() => { indexRead = undefined })
       }
-      await indexRead
-      return files.get(sessionID)
+      const found = await indexRead
+      return files.get(sessionID) ?? found?.get(sessionID)
     } catch (error) {
       if (error?.code === "ENOENT") return undefined
       throw error
+    } finally {
+      pendingLocateIDs.delete(sessionID)
     }
   }
 

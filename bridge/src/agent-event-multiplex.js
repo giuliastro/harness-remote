@@ -1,4 +1,5 @@
 import http from "node:http"
+import { writeSSEChunk } from "./http-policy.js"
 
 export const AGENT_EVENT_MULTIPLEX_PATH = "/v1/events/agents"
 export const AGENT_EVENT_NAME = "hr.agent-event"
@@ -53,7 +54,8 @@ export function serveAgentEventMultiplex({
   let closed = false
   const write = (chunk) => {
     if (closed || response.destroyed || response.writableEnded) return
-    try { response.write(chunk) } catch { /* the client is gone; close() follows */ }
+    // Destroying an over-buffered client ends this stream via the response close listener.
+    writeSSEChunk(response, chunk)
   }
   const heartbeat = setInterval(() => write(": daemon ping\n\n"), heartbeatMs)
   heartbeat.unref?.()

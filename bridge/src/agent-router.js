@@ -210,7 +210,8 @@ export function createAgentRoutingServer({
   worktreeManager,
   diagnostics,
   createServer = http.createServer,
-  proxyRequest = proxyManagedHttpRequest
+  proxyRequest = proxyManagedHttpRequest,
+  eventFanoutIdleCloseMs
 }) {
   const activeRequests = new Map()
   const eventFanouts = new Map()
@@ -453,12 +454,17 @@ export function createAgentRoutingServer({
     if (request.method === "GET" && STREAMING_PATHS.has(route.path)) {
       const key = `${route.agentID}:${route.path}${route.search}`
       let fanout = eventFanouts.get(key)
-      if (!fanout) {
-        fanout = new ManagedEventFanout({
+      if (!fanout || fanout.closed) {
+        const created = new ManagedEventFanout({
           host: entry.host,
           path: `${route.path}${route.search}`,
-          ensureAvailable: () => ensureManagedHttpAvailable(daemon, entry, route.agentID)
+          ensureAvailable: () => ensureManagedHttpAvailable(daemon, entry, route.agentID),
+          idleCloseMs: eventFanoutIdleCloseMs,
+          onIdleClose: () => {
+            if (eventFanouts.get(key) === created) eventFanouts.delete(key)
+          }
         })
+        fanout = created
         eventFanouts.set(key, fanout)
       }
       fanout.subscribe(request, response)

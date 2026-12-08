@@ -405,6 +405,56 @@ test("managed SSE reconnect soak keeps one upstream subscription until daemon sh
   }
 })
 
+test("event fanouts close after the last client leaves and are dropped from the router", async () => {
+  let upstreamConnections = 0
+  let upstreamClosed = 0
+  const upstream = http.createServer((request, response) => {
+    upstreamConnections += 1
+    response.writeHead(200, { "Content-Type": "text/event-stream" })
+    response.write(": upstream connected\n\n")
+    request.once("close", () => {
+      upstreamClosed += 1
+    })
+  })
+  const upstreamPort = await listen(upstream)
+  const server = routedServer(
+    { readinessHost: "127.0.0.1", port: upstreamPort },
+    { eventFanoutIdleCloseMs: 50 }
+  )
+  const port = await listen(server)
+  const connectAndDrop = (suffix) => new Promise((resolve, reject) => {
+    const request = http.get(`http://127.0.0.1:${port}/v1/agents/opencode/global/event${suffix}`, (response) => {
+      response.once("data", () => {
+        request.destroy()
+        resolve()
+      })
+    })
+    request.once("error", (error) => {
+      if (error.code !== "ECONNRESET") reject(error)
+    })
+  })
+  const waitFor = async (predicate) => {
+    for (let attempt = 0; attempt < 200 && !predicate(); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.ok(predicate())
+  }
+  try {
+    await connectAndDrop("?room=a")
+    await connectAndDrop("?room=b")
+    await waitFor(() => upstreamConnections === 2)
+    await waitFor(() => upstreamClosed === 2)
+    const diagnostics = await (await fetch(`http://127.0.0.1:${port}/v1/diagnostics`)).json()
+    assert.deepEqual(diagnostics.router.eventStreams, {}, "idle fanouts are removed from the router map")
+    await connectAndDrop("?room=a")
+    await waitFor(() => upstreamConnections === 3)
+    assert.equal(upstreamConnections, 3, "a later client gets a fresh fanout instead of a closed one")
+  } finally {
+    await close(server)
+    await close(upstream)
+  }
+})
+
 test("an upstream reset is isolated to the proxied request", async () => {
   const upstream = http.createServer((_request, response) => {
     response.writeHead(200, { "Content-Type": "application/json" })

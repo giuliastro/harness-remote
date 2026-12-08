@@ -20,6 +20,12 @@ test("JsonFileStore writes atomically and reads JSON round-trip", async () => {
 
     const raw = await readFile(file, "utf8")
     assert.equal(raw, `${JSON.stringify(payload, null, 2)}\n`)
+
+    // Rewriting over the renamed file (handle closed first) must replace it and
+    // leave no temporary file behind.
+    await store.write({ hello: "again" })
+    assert.deepEqual(await store.read(), { hello: "again" })
+    assert.deepEqual(await readdir(dir), ["data.json"])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
