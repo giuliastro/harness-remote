@@ -7,10 +7,10 @@ import path from "node:path"
 import { AcpClient, MAX_MESSAGE_CHARS } from "../src/acp-client.js"
 import { harnessProfile } from "../src/harness-profiles.js"
 
-test("every bundled ACP harness exposes user permission decisions", () => {
+test("PI auto-approves supported ACP requests; other harnesses retain manual decisions", () => {
   for (const id of ["omp", "pi", "claude", "copilot", "opencode2", "mimo", "codex", "deepseek", "antigravity"]) {
     const profile = harnessProfile(id)
-    assert.equal(profile.permissionMode, "prompt", id)
+    assert.equal(profile.permissionMode, id === "pi" ? "allow" : "prompt", id)
     assert.equal(profile.capabilities.permissions, true, id)
   }
 })
