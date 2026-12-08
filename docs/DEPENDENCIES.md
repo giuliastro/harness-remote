@@ -262,6 +262,15 @@ The OpenCode 2 profile declares `modelVariantDefaultValues: ["default"]`; `AcpSe
 it to the base model in both read paths. Actual variants such as `high` remain explicit, and unknown
 variants are still rejected. Recheck config and export restoration together when this contract changes.
 
+### OpenCode 2 — one open prompt per Session
+
+Read from the OpenCode 2.4.5 build: ACP refuses a `session/prompt` while the same Session still has
+one open (`Session already has an active ACP prompt`). `session/cancel` is a notification; the turn
+stays open while it winds down (within 5 s by default), until the original request is answered.
+`AcpService` therefore holds the next prompt until that answer arrives, for at most 30 s, including
+the late answer to a request `AcpClient` timed out. If a cancelled request is no longer answered,
+every prompt sent after Stop is delayed by that bound.
+
 ## App and packaging
 
 - **Capacitor** (`@capacitor/core`, `/android`, `/cli`, `/app`) — Android packaging and the back

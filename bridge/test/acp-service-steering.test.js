@@ -561,3 +561,22 @@ test("Claude replies streamed back to back become separate paragraphs, keyed by 
   pi.releases.shift()()
   await waitFor(() => piService.status("s1").type === "idle", "the turn never settled")
 })
+
+test("a prompt sent while the next turn waits for a stopped one queues instead of steering", async () => {
+  const acp = new RecordingSteeringAcp({ holdPrompt: true, steer: "injected" })
+  const service = new AcpService(acp, { midTurnPrompt: "steer" })
+  void service.prompt("s1", "first")
+  await waitFor(() => service.status("s1").type === "busy", "the first turn never started")
+  service.abort("s1")
+  // The agent has not answered the stopped prompt, so "second" is held back; "third" must not be
+  // steered into the stopped turn the agent is still winding down.
+  await service.prompt("s1", "second")
+  const third = await service.prompt("s1", "third")
+  assert.equal(third.disposition, "queued")
+  assert.equal(acp.calls.some(([method]) => method === "_session/steering"), false)
+  acp.releasePrompt?.()
+  await waitFor(() => acp.calls.filter(([method]) => method === "session/prompt").length >= 3, "the queued prompt never started")
+  const prompts = acp.calls.filter(([method]) => method === "session/prompt").map(([, params]) => params.prompt[0].text)
+  assert.deepEqual(prompts, ["first", "second", "third"])
+  await waitFor(() => service.status("s1").type === "idle", "the queue never drained")
+})

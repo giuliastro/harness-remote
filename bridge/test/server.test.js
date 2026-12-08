@@ -675,6 +675,223 @@ test("queues a prompt sent while the agent is still working", async () => {
   }
 })
 
+/** Refuses a second session/prompt while one is open, the way opencode does. */
+class SinglePromptAcp extends HeldTurnOmpAcp {
+  notifications = []
+  #open = false
+
+  async request(method, params) {
+    if (method !== "session/prompt") return super.request(method, params)
+    if (this.#open) throw new Error(`Session already has an active ACP prompt: ${params.sessionId}`)
+    this.#open = true
+    try {
+      return await super.request(method, params)
+    } finally {
+      this.#open = false
+    }
+  }
+
+  notify(method, params) {
+    this.notifications.push({ method, params })
+  }
+}
+
+test("waits for the agent to close a stopped turn before sending the next prompt", async () => {
+  const acp = new SinglePromptAcp()
+  const bridge = await startServer({ acp })
+  const sendPrompt = (text) => fetch(`${bridge.baseURL}/session/session-1/prompt_async`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ parts: [{ type: "text", text }] })
+  })
+  try {
+    const firstStarted = acp.turnStarted()
+    await sendPrompt("first")
+    await firstStarted
+    await fetch(`${bridge.baseURL}/session/session-1/abort`, { method: "POST", headers: authHeaders() })
+
+    // The agent has not answered the stopped prompt yet, so the next one must not reach it.
+    const secondStarted = acp.turnStarted()
+    await sendPrompt("second")
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.deepEqual(acp.prompts, ["first"])
+
+    acp.releaseTurn()
+    // Bounded, so a regression fails the test instead of hanging it.
+    await Promise.race([secondStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
+    assert.deepEqual(acp.prompts, ["first", "second"], "the next prompt goes out once the stopped turn closes")
+    acp.releaseTurn()
+    await waitForIdle(bridge.baseURL, "session-1")
+  } finally {
+    acp.releaseTurn()
+    acp.releaseTurn()
+    await bridge.close()
+  }
+})
+
+test("cancels the turn in the agent when its prompt request times out", async () => {
+  class TimedOutAcp extends SinglePromptAcp {
+    async request(method, params) {
+      if (method === "session/prompt") throw new Error("ACP adapter request timed out: session/prompt")
+      return super.request(method, params)
+    }
+  }
+  const acp = new TimedOutAcp()
+  const bridge = await startServer({ acp })
+  try {
+    await fetch(`${bridge.baseURL}/session/session-1/prompt_async`, {
+      method: "POST",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ parts: [{ type: "text", text: "slow" }] })
+    })
+    await waitForIdle(bridge.baseURL, "session-1")
+    assert.deepEqual(
+      acp.notifications.filter((entry) => entry.method === "session/cancel"),
+      [{ method: "session/cancel", params: { sessionId: "session-1" } }],
+      "a turn the bridge gave up on must not stay open in the agent"
+    )
+  } finally {
+    await bridge.close()
+  }
+})
+
+test("a prompt sent right after a prompt timeout waits for the agent to close the cancelled turn", async () => {
+  class LateAnswerAcp extends HeldTurnOmpAcp {
+    notifications = []
+    rejected = []
+    #open = false
+    #timedOut = false
+    #closeLate
+
+    async request(method, params) {
+      if (method !== "session/prompt") return super.request(method, params)
+      if (this.#open) {
+        this.rejected.push(params.prompt[0].text)
+        throw new Error(`Session already has an active ACP prompt: ${params.sessionId}`)
+      }
+      this.#open = true
+      if (!this.#timedOut) {
+        // The bridge stops waiting, but the agent still runs the turn until it answers.
+        this.#timedOut = true
+        const error = new Error("ACP adapter request timed out: session/prompt")
+        error.lateResponse = new Promise((resolve) => {
+          this.#closeLate = () => { this.#open = false; resolve() }
+        })
+        throw error
+      }
+      try {
+        return await super.request(method, params)
+      } finally {
+        this.#open = false
+      }
+    }
+
+    notify(method, params) {
+      this.notifications.push({ method, params })
+      // Like opencode, the agent drains the cancelled turn before it answers the request.
+      if (method === "session/cancel") setTimeout(() => this.#closeLate?.(), 200)
+    }
+  }
+  const acp = new LateAnswerAcp()
+  const bridge = await startServer({ acp })
+  const sendPrompt = (text) => fetch(`${bridge.baseURL}/session/session-1/prompt_async`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ parts: [{ type: "text", text }] })
+  })
+  try {
+    await sendPrompt("slow")
+    await waitForIdle(bridge.baseURL, "session-1")
+    const retryStarted = acp.turnStarted()
+    await sendPrompt("retry")
+    await Promise.race([retryStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
+    assert.deepEqual(acp.rejected, [], "the retry must not reach the agent while the timed-out turn is open")
+    assert.deepEqual(acp.prompts, ["retry"])
+    acp.releaseTurn()
+    await waitForIdle(bridge.baseURL, "session-1")
+  } finally {
+    acp.releaseTurn()
+    await bridge.close()
+  }
+})
+
+test("a prompt stopped while it waits for the previous turn never reaches the agent", async () => {
+  const acp = new SinglePromptAcp()
+  const bridge = await startServer({ acp })
+  const sendPrompt = (text) => fetch(`${bridge.baseURL}/session/session-1/prompt_async`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ parts: [{ type: "text", text }] })
+  })
+  const stop = () => fetch(`${bridge.baseURL}/session/session-1/abort`, { method: "POST", headers: authHeaders() })
+  try {
+    const firstStarted = acp.turnStarted()
+    await sendPrompt("first")
+    await firstStarted
+    await stop()
+    await sendPrompt("second")
+    await stop()
+    // The agent closes the stopped turn: the prompt stopped behind it must not follow.
+    acp.releaseTurn()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.deepEqual(acp.prompts, ["first"])
+    await waitForIdle(bridge.baseURL, "session-1")
+
+    const thirdStarted = acp.turnStarted()
+    await sendPrompt("third")
+    await Promise.race([thirdStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
+    assert.deepEqual(acp.prompts, ["first", "third"], "the next prompt goes out at once")
+    acp.releaseTurn()
+    await waitForIdle(bridge.baseURL, "session-1")
+  } finally {
+    acp.releaseTurn()
+    acp.releaseTurn()
+    await bridge.close()
+  }
+})
+
+test("a prompt timeout on an adapter that is already gone does not break the next turn", async () => {
+  class GoneAfterTimeoutAcp extends SinglePromptAcp {
+    #timedOut = false
+    async request(method, params) {
+      if (method === "session/prompt" && !this.#timedOut) {
+        this.#timedOut = true
+        throw new Error("ACP adapter request timed out: session/prompt")
+      }
+      return super.request(method, params)
+    }
+
+    notify() {
+      throw new Error("ACP adapter is not running")
+    }
+  }
+  const unhandled = []
+  const onUnhandled = (error) => unhandled.push(error)
+  process.on("unhandledRejection", onUnhandled)
+  const acp = new GoneAfterTimeoutAcp()
+  const bridge = await startServer({ acp })
+  const sendPrompt = (text) => fetch(`${bridge.baseURL}/session/session-1/prompt_async`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ parts: [{ type: "text", text }] })
+  })
+  try {
+    await sendPrompt("slow")
+    await waitForIdle(bridge.baseURL, "session-1")
+    const nextStarted = acp.turnStarted()
+    await sendPrompt("next")
+    await Promise.race([nextStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
+    assert.deepEqual(acp.prompts, ["next"])
+    assert.deepEqual(unhandled, [], "a failed cancel must not escape as an unhandled rejection")
+    acp.releaseTurn()
+    await waitForIdle(bridge.baseURL, "session-1")
+  } finally {
+    process.off("unhandledRejection", onUnhandled)
+    acp.releaseTurn()
+    await bridge.close()
+  }
+})
+
 test("discards queued prompts when the session is aborted", async () => {
   const acp = new HeldTurnOmpAcp()
   const bridge = await startServer({ acp })

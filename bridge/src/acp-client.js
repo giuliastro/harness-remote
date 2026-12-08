@@ -55,6 +55,9 @@ export class AcpClient extends EventEmitter {
   #buffer = ""
   #nextID = 1
   #pending = new Map()
+  // Requests this client gave up on: the agent may still answer them, and that answer is the only
+  // sign of when it really finished one (a timed-out session/prompt is still a turn in the agent).
+  #abandoned = new Map()
   #pendingPermissions = new Map()
   #processGeneration = 0
   #starting
@@ -290,7 +293,17 @@ export class AcpClient extends EventEmitter {
       }
       const expire = () => {
         this.#pending.delete(id)
-        reject(new Error(`ACP adapter request timed out: ${method}`))
+        const error = new Error(`ACP adapter request timed out: ${method}`)
+        // Resolves when the agent answers after all, or its process goes away.
+        error.lateResponse = new Promise((resolveLate) => {
+          this.#abandoned.set(id, resolveLate)
+          if (this.#abandoned.size > 64) {
+            const [oldest, resolveOldest] = this.#abandoned.entries().next().value
+            this.#abandoned.delete(oldest)
+            resolveOldest()
+          }
+        })
+        reject(error)
       }
       pending.resetTimeout = () => {
         pending.lastActivityAt = Date.now()
@@ -434,7 +447,12 @@ export class AcpClient extends EventEmitter {
     }
     if (message.id !== undefined) {
       const pending = this.#pending.get(message.id)
-      if (!pending) return
+      if (!pending) {
+        const late = this.#abandoned.get(message.id)
+        this.#abandoned.delete(message.id)
+        late?.()
+        return
+      }
       clearTimeout(pending.timer)
       this.#pending.delete(message.id)
       if (message.error) pending.reject(new Error(acpErrorMessage(message.error)))
@@ -565,5 +583,8 @@ export class AcpClient extends EventEmitter {
       pending.reject(error)
     }
     this.#pending.clear()
+    // The process that held them is gone, and their work with it.
+    for (const resolveLate of this.#abandoned.values()) resolveLate()
+    this.#abandoned.clear()
   }
 }
