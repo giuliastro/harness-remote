@@ -34,6 +34,13 @@ function missingAcpSession(error) {
   return /\bsession\b.{0,180}\b(not found|unknown|unavailable|does not exist|no longer exists)\b/i.test(message)
 }
 
+/** Resolves when `promise` settles, either way, or after `ms`, whichever comes first. */
+function settleWithin(promise, ms) {
+  let timer
+  return Promise.race([promise.catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, ms) })])
+    .finally(() => clearTimeout(timer))
+}
+
 /**
  * The adapter method that takes new input while a turn is running. Codex's official adapter
  * documents `_session/steering` as "delivers a steering prompt to the session: injects it into the
@@ -43,6 +50,9 @@ function missingAcpSession(error) {
  * active prompt, which can make the adapter interrupt the late-started turn it was still holding.
  */
 const STEERING_METHOD = "_session/steering"
+// How long a new turn waits for the agent to answer the session/prompt of a turn that was stopped
+// or timed out. Bounded so an agent that never answers cannot block the session for good.
+const PREVIOUS_TURN_WAIT_MS = 30_000
 
 const MID_TURN_PROMPT_POLICIES = new Set(["queue", "steer"])
 
@@ -746,6 +756,11 @@ export class AcpService {
   #deletedSessionIndexWrite = Promise.resolve()
   #queues = new Map()
   #active = new Set()
+  // The agent's session/prompt request per session, kept past Stop and timeouts: agents such as
+  // opencode accept one prompt per session, so the next turn waits for the previous one to settle.
+  #promptsInFlight = new Map()
+  // The generation of a turn whose session/prompt is held back by #promptsInFlight, per session.
+  #turnsWaitingForPrevious = new Map()
   #listeners = new Set()
   #turnGenerations = new Map()
   // Turns the adapter runs without a session/prompt this bridge awaits: a steering prompt it started
@@ -2247,7 +2262,10 @@ export class AcpService {
     // A non-empty queue without an active turn is a queued prompt applying its model before it
     // starts; a new prompt waits behind it rather than overtaking it.
     if (this.#active.has(sessionID) || this.#queues.get(sessionID)?.length) {
-      if (this.#active.has(sessionID) && this.#midTurnPrompt === "steer" && !SLASH_PROMPT.test(text)) {
+      // A turn still waiting for the agent to close a stopped one has not reached the agent yet:
+      // steering now would inject into the stopped turn, so the prompt queues behind it instead.
+      if (this.#active.has(sessionID) && this.#midTurnPrompt === "steer" && !SLASH_PROMPT.test(text)
+        && !this.#turnsWaitingForPrevious.has(sessionID)) {
         // A harness that documents taking input while working gets the prompt immediately instead of
         // the queue. Slash commands must run as their own turn, so they keep the queue even here.
         return this.#steerPrompt(sessionID, text, attachments, variant)
@@ -2317,7 +2335,7 @@ export class AcpService {
     if (recorded) this.#promptAcknowledgements.set(sessionID, { text, received: "" })
     this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
     this.#emit("session.updated", sessionID)
-    void this.#requestPromptWithRecovery(sessionID, {
+    void this.#requestPromptAfterPrevious(sessionID, generation, {
       sessionId: sessionID,
       prompt: this.#promptBlocks(text, attachments)
     }).then(async (result) => {
@@ -2543,6 +2561,42 @@ export class AcpService {
     }, Math.min(STEER_ADOPT_SWEEP_INTERVAL_MS, Math.max(10, Math.floor(this.#agentTurnSettleIdleMs / 3))))
     // A daemon process must not be kept alive by bookkeeping that only exists to close a race.
     this.#adoptedTurnSweep.unref?.()
+  }
+
+  /**
+   * Stop and the prompt timeout settle a turn on the bridge side at once, but the agent only ends
+   * it when it answers the session/prompt. Sending the next prompt before that makes opencode reject
+   * it ("Session already has an active ACP prompt"), so wait for that answer first, bounded.
+   */
+  #requestPromptAfterPrevious(sessionID, generation, params) {
+    const previous = this.#promptsInFlight.get(sessionID)
+    const ready = previous ? settleWithin(previous, PREVIOUS_TURN_WAIT_MS) : Promise.resolve()
+    if (previous) this.#turnsWaitingForPrevious.set(sessionID, generation)
+    const request = ready.then(() => {
+      if (this.#turnsWaitingForPrevious.get(sessionID) === generation) this.#turnsWaitingForPrevious.delete(sessionID)
+      // A Stop, a delete or a newer turn while this one waited ended it before it reached the
+      // agent; sending it now would run a turn the app already shows as stopped.
+      if (this.#turnGenerations.get(sessionID) !== generation) return undefined
+      return this.#requestPromptWithRecovery(sessionID, params)
+    })
+    const settled = request.then(() => {}, (error) => {
+      // Our own timeout leaves the turn running in the agent: stop it there as well.
+      if (!/ACP adapter request timed out: session\/prompt/.test(error?.message ?? "")) return
+      try {
+        this.#acp.notify("session/cancel", { sessionId: sessionID })
+      } catch {
+        // The adapter is gone, and the turn with it.
+        return
+      }
+      // The agent ends the cancelled turn when it answers the request this bridge stopped waiting
+      // for; until then the next turn holds back as it does after a Stop. Its wait is bounded.
+      return error.lateResponse
+    })
+    this.#promptsInFlight.set(sessionID, settled)
+    void settled.then(() => {
+      if (this.#promptsInFlight.get(sessionID) === settled) this.#promptsInFlight.delete(sessionID)
+    })
+    return request
   }
 
   async #requestPromptWithRecovery(sessionID, params) {
