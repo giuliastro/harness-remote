@@ -335,7 +335,7 @@ async function main() {
   if (!username) ({ username, password } = generateCredentials())
 
   if (hasOption(args, "--allow-firewall")) {
-    const result = allowNodeThroughWindowsFirewall()
+    const result = allowNodeThroughWindowsFirewall({ port })
     process[result.ok ? "stdout" : "stderr"].write(`${result.message}\n`)
   }
 
