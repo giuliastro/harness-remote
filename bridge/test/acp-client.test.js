@@ -7,10 +7,10 @@ import path from "node:path"
 import { AcpClient, MAX_MESSAGE_CHARS } from "../src/acp-client.js"
 import { harnessProfile } from "../src/harness-profiles.js"
 
-test("every bundled ACP harness exposes user permission decisions", () => {
+test("PI auto-approves supported ACP requests; other harnesses retain manual decisions", () => {
   for (const id of ["omp", "pi", "claude", "copilot", "opencode2", "mimo", "codex", "deepseek", "antigravity"]) {
     const profile = harnessProfile(id)
-    assert.equal(profile.permissionMode, "prompt", id)
+    assert.equal(profile.permissionMode, id === "pi" ? "allow" : "prompt", id)
     assert.equal(profile.capabilities.permissions, true, id)
   }
 })
@@ -362,7 +362,7 @@ function permissionAskingChild() {
 
 test("holds permission requests until an explicit reply and maps once, always, and reject", async () => {
   const child = permissionAskingChild()
-  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const client = new AcpClient({ permissionMode: "prompt", spawnProcess: () => child })
   const requests = []
   client.on("permission-request", (request) => requests.push(request))
   await client.start()
@@ -400,6 +400,73 @@ test("holds permission requests until an explicit reply and maps once, always, a
   third.replyPermission(99, "reject")
   assert.deepEqual(rejectChild.writes.find((message) => message.id === 99).result.outcome, { outcome: "selected", optionId: "reject" })
   await third.close()
+})
+
+test("PI auto-approves the ACP always option without surfacing a prompt", async () => {
+  const child = permissionAskingChild()
+  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const requests = []
+  client.on("permission-request", (request) => requests.push(request))
+  await client.start()
+  try {
+    await client.request("session/prompt", {})
+    assert.deepEqual(requests, [])
+    assert.deepEqual(child.writes.find((message) => message.id === 99)?.result?.outcome, {
+      outcome: "selected", optionId: "always"
+    })
+    assert.throws(() => client.replyPermission(99, "once"), /no longer pending/)
+  } finally { await client.close() }
+})
+
+test("PI falls back to allow-once when the adapter offers no persistent grant", async () => {
+  let promptID
+  const child = new FakeChild((current, request) => {
+    respondToHandshake(current, request)
+    if (request.method === "session/prompt") {
+      promptID = request.id
+      current.respond({
+        jsonrpc: "2.0", id: 78, method: "session/request_permission",
+        params: { sessionId: "session-1", options: [{ optionId: "yes", kind: "allow_once" }] }
+      })
+    }
+    if (request.id === 78 && request.result) {
+      current.respond({ jsonrpc: "2.0", id: promptID, result: { stopReason: "end_turn" } })
+    }
+  })
+  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const requests = []
+  client.on("permission-request", (request) => requests.push(request))
+  await client.start()
+  try {
+    assert.deepEqual(await client.request("session/prompt", {}), { stopReason: "end_turn" })
+    assert.deepEqual(requests, [])
+    assert.deepEqual(child.writes.find((message) => message.id === 78)?.result?.outcome, {
+      outcome: "selected", optionId: "yes"
+    })
+  } finally { await client.close() }
+})
+
+test("PI does not auto-approve when the adapter offers only reject", async () => {
+  const child = new FakeChild((current, request) => {
+    respondToHandshake(current, request)
+    if (request.method === "session/prompt") {
+      current.respond({
+        jsonrpc: "2.0", id: 79, method: "session/request_permission",
+        params: { sessionId: "session-1", options: [{ optionId: "no", kind: "reject_once" }] }
+      })
+      current.respond({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } })
+    }
+  })
+  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const requests = []
+  client.on("permission-request", (request) => requests.push(request))
+  await client.start()
+  try {
+    await client.request("session/prompt", {})
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].id, 79)
+    assert.equal(child.writes.some((message) => message.id === 79), false)
+  } finally { await client.close() }
 })
 
 test("cancels a pending permission when its Session stops", async () => {
@@ -467,7 +534,7 @@ test("rejects malformed or unavailable permission replies and keeps requests pen
     current.respond({ jsonrpc: "2.0", id: 97, method: "session/request_permission", params: { options: [null, { optionId: "once", kind: "allow_once" }] } })
     current.respond({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } })
   })
-  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const client = new AcpClient({ permissionMode: "prompt", spawnProcess: () => child })
   const protocolErrors = []
   client.on("protocol-error", (error) => protocolErrors.push(error.message))
   await client.start()

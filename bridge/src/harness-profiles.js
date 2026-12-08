@@ -114,7 +114,9 @@ export const HARNESS_PROFILES = {
     launchPriority: 40,
     args: ["--yes", "--package=@automatalabs/pi-acp@0.5.0", "pi-acp"],
     adapterCommand: "pi-acp",
-    permissionMode: "prompt",
+    // PI has no ACP mode selector. Auto-approve only explicit ACP allow options;
+    // requests without an allow option still require a user decision.
+    permissionMode: "allow",
     historyLoader: createPiHistoryLoader(),
     preserveListedTimestamps: true,
     // PI journals are authoritative for transcript and title metadata. session/load is a live-session
