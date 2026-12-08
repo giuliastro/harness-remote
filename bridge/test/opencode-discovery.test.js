@@ -41,7 +41,7 @@ test("ACP prefers a verified v2 alias, supports a bare v2 opencode, and never la
   }
   assert.equal(resolveAcpLaunch(profile, discovery({ opencode2: "1.19.0", opencode: "1.19.0" })).source, "npx")
   assert.deepEqual(resolveAcpLaunch(profile, discovery({})).args,
-    ["--yes", "--package=@opencode/cli@2.0.28", "opencode2", "acp"])
+    ["--yes", "--package=@opencode/cli@2.4.6", "opencode2", "acp"])
 })
 
 test("an alias's name cannot override its actual generation", () => {

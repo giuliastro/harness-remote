@@ -50,9 +50,9 @@ test("an ACP adapter already on PATH is preferred over fetching one", async () =
   // temporary PATH explicitly and name the published executable. Keep this exact for all adapters
   // that share the fallback seam so PI, Claude and Codex cannot regress independently.
   const expectedFallbacks = {
-    pi: ["--yes", "--package=@automatalabs/pi-acp@0.5.0", "pi-acp"],
-    claude: ["--yes", "--package=@agentclientprotocol/claude-agent-acp@0.84.0", "claude-agent-acp"],
-    codex: ["--yes", "--package=@agentclientprotocol/codex-acp@1.13.1", "codex-acp"]
+    pi: ["--yes", "--package=@automatalabs/pi-acp@0.9.4", "pi-acp"],
+    claude: ["--yes", "--package=@agentclientprotocol/claude-agent-acp@0.115.1", "claude-agent-acp"],
+    codex: ["--yes", "--package=@agentclientprotocol/codex-acp@2.13.0", "codex-acp"]
   }
   for (const [backend, args] of Object.entries(expectedFallbacks)) {
     const profile = harnessProfile(backend)
@@ -66,7 +66,7 @@ test("an ACP adapter already on PATH is preferred over fetching one", async () =
   const openCode2 = harnessProfile("opencode2")
   assert.deepEqual(resolveAcpLaunch(openCode2, { find: () => null }), {
     command: process.platform === "win32" ? "npx.cmd" : "npx",
-    args: ["--yes", "--package=@opencode/cli@2.0.28", "opencode2", "acp"],
+    args: ["--yes", "--package=@opencode/cli@2.4.6", "opencode2", "acp"],
     source: "npx"
   })
   assert.deepEqual(resolveAcpLaunch(openCode2, { find: (name) => name === "opencode2" ? "/usr/bin/opencode2" : null, readVersion: () => "opencode v2.0.28" }), {

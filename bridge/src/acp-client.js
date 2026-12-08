@@ -48,6 +48,7 @@ export class AcpClient extends EventEmitter {
   #args
   #spawn
   #permissionMode
+  #sessionPermissionModes = new Map()
   #preferredAuthMethod
   #authenticate
   #environment
@@ -80,6 +81,13 @@ export class AcpClient extends EventEmitter {
     this.#environment = environment && typeof environment === "object" ? { ...environment } : {}
     this.#cwd = typeof cwd === "string" && cwd ? cwd : undefined
     this.#spawn = spawnProcess
+  }
+
+  /** Override the ACP permission policy for one Session without changing other Sessions. */
+  setPermissionMode(sessionID, mode) {
+    if (typeof sessionID !== "string" || !sessionID) throw new Error("A session id is required")
+    if (mode !== "allow" && mode !== "prompt") throw new Error("Permission mode must be allow or prompt")
+    this.#sessionPermissionModes.set(sessionID, mode)
   }
 
   get agentInfo() {
@@ -441,7 +449,7 @@ export class AcpClient extends EventEmitter {
         if (this.#holdPermissionRequest(message.id, message.params)) {
           const options = Array.isArray(message.params?.options) ? message.params.options : []
           const canAllow = options.some((option) => option?.kind === "allow_always" || option?.kind === "allow_once")
-          if (this.#permissionMode === "allow" && canAllow) {
+          if ((this.#sessionPermissionModes.get(message.params?.sessionId) ?? this.#permissionMode) === "allow" && canAllow) {
             this.replyPermission(message.id, options.some((option) => option?.kind === "allow_always") ? "always" : "once")
           } else {
             this.emit("permission-request", { id: message.id, params: message.params })

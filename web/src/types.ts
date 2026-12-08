@@ -32,7 +32,7 @@ export type HarnessCapabilities = {
   /** What happens to a prompt sent while a reply is already streaming: "steer" forwards it into the
    * live turn (the agent reads it immediately), "queue" holds it behind the running turn. */
   midTurnPrompt?: "steer" | "queue"
-  /** The harness's own ACP session modes can be listed and switched at /session/:id/mode. */
+  /** Native ACP modes, or bridge-managed permission modes when none are advertised. */
   sessionModes?: boolean
 }
 

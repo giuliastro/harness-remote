@@ -418,6 +418,56 @@ test("PI auto-approves the ACP always option without surfacing a prompt", async 
   } finally { await client.close() }
 })
 
+test("permission mode overrides persist per Session without changing other Sessions", async () => {
+  let nextPermissionID = 100
+  const promptIDs = new Map()
+  const permissionIDs = new Map()
+  const child = new FakeChild((current, request) => {
+    respondToHandshake(current, request)
+    if (request.method === "session/prompt") {
+      const sessionID = request.params.sessionId
+      const permissionID = nextPermissionID++
+      promptIDs.set(permissionID, request.id)
+      permissionIDs.set(permissionID, sessionID)
+      current.respond({
+        jsonrpc: "2.0",
+        id: permissionID,
+        method: "session/request_permission",
+        params: {
+          sessionId: sessionID,
+          options: [{ optionId: "always", kind: "allow_always", name: "Always allow" }]
+        }
+      })
+    }
+    const sessionID = permissionIDs.get(request.id)
+    if (sessionID) {
+      permissionIDs.delete(request.id)
+      current.respond({ jsonrpc: "2.0", id: promptIDs.get(request.id), result: { stopReason: "end_turn" } })
+    }
+  })
+  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const requests = []
+  client.on("permission-request", (request) => requests.push(request))
+  client.setPermissionMode("session-ask", "prompt")
+  assert.throws(() => client.setPermissionMode("session-ask", "sometimes"), /must be allow or prompt/)
+  await client.start()
+  try {
+    const askTurn = client.request("session/prompt", { sessionId: "session-ask" })
+    assert.equal(requests.length, 1, "the ask override surfaces a permission request")
+    assert.equal(requests[0].params.sessionId, "session-ask")
+    assert.equal(client.replyPermission(requests[0].id, "always"), true)
+    assert.deepEqual(await askTurn, { stopReason: "end_turn" })
+
+    assert.deepEqual(await client.request("session/prompt", { sessionId: "session-auto" }), { stopReason: "end_turn" })
+    assert.equal(requests.length, 1, "the ask override does not change the default auto policy for another Session")
+
+    const secondAskTurn = client.request("session/prompt", { sessionId: "session-ask" })
+    assert.equal(requests.length, 2, "the Session override remains in effect for later requests")
+    assert.equal(client.replyPermission(requests[1].id, "always"), true)
+    assert.deepEqual(await secondAskTurn, { stopReason: "end_turn" })
+  } finally { await client.close() }
+})
+
 test("PI falls back to allow-once when the adapter offers no persistent grant", async () => {
   let promptID
   const child = new FakeChild((current, request) => {
