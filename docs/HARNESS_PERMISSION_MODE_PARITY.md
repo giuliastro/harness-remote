@@ -31,3 +31,18 @@ The PI profile intentionally disables session modes: its pinned third-party ACP 
 6. Never silently auto-approve ACP `session/request_permission` as a substitute for a native mode.
 
 References: `bridge/src/harness-profiles.js`, `bridge/src/acp-session-modes.js`, `docs/DEPENDENCIES.md`, `docs/releases/3.10.0.md`, PR #689.
+
+## Requested target behavior (December 2026)
+
+- **Configurable harness:** show an in-chat permission selector with the native approval policies (including an unrestricted policy when genuinely supported), and remember the selection across sessions, daemon restarts, and app restarts.
+- **Harness without a configurable permission policy:** the requested default is to run without repeated permission prompts. This is a **new behavior requirement**, not current behavior and not evidence that its adapter supports it.
+- Distinguish the absence of an ACP session-mode selector from the absence of *all* native permission configuration. Probe native CLI flags, config files, and adapter APIs before selecting a fallback.
+- If no native unrestricted policy exists, an ACP permission auto-response would be a separate, explicit security policy at the bridge boundary. It must be opt-in with a conspicuous unrestricted indicator and an immediate way to turn it off, and must never be confused with an adapter-provided "Always allow" decision. Define request scope, trust boundary, and denial semantics before implementing.
+- **No silent rollout:** changing default approval behavior affects execution of shell commands and filesystem changes. Require regression tests and an explicit migration/consent decision before changing existing installations.
+
+### Implementation work still outstanding
+
+1. Test PI adapter's actual permission requests and native PI policy settings, including whether an adapter upgrade exposes a supported configuration.
+2. Probe all remaining harnesses against their installed versions; update the matrix with verified command/config paths.
+3. Implement persistent permission policy selection and UI only for verified capabilities; provide an explicit fallback policy if the adapter truly lacks configuration.
+4. Add tests for persistence, denial, cancellation, replay, and the ability to revoke unrestricted access.
