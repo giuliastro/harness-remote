@@ -7,7 +7,9 @@ const NODE = "C:\Program Files\nodejs\node.exe"
 test("the firewall rule replaces any previous rule for this Node and allows inbound only on the daemon port, on every profile", () => {
   const command = firewallRuleCommand(NODE, 4097)
   assert.match(command, /^netsh advfirewall firewall delete rule name="Harness Remote \(Node\.js\)" program="C:\Program Files\nodejs\node\.exe" & /)
-  assert.match(command, /add rule name="Harness Remote \(Node\.js\)" program="C:\Program Files\nodejs\node\.exe" dir=in action=allow enable=yes profile=any localport=4097$/)
+  assert.match(command, /add rule name="Harness Remote \(Node\.js\)" program="C:\Program Files\nodejs\node\.exe" dir=in action=allow enable=yes profile=any protocol=tcp localport=4097$/)
+  // The protocol=tcp above is load-bearing: netsh rejects localport without a protocol, and
+  // the delete runs first, so a rejected add would leave no rule at all (#712 review).
   // The delete stays port-less so it also removes the legacy rule that had no localport.
   assert.doesNotMatch(command.split(" & ")[0], /localport=/)
 })

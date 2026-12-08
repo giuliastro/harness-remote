@@ -8,6 +8,9 @@ export const FIREWALL_RULE_NAME = "Harness Remote (Node.js)"
  * would not let the phone in. The added rule is scoped to this daemon's port, so other Node
  * listeners on other ports stay blocked. The delete deliberately carries no port filter:
  * filtering it would miss the previous unscoped rule (and a rule left by an earlier port).
+ * netsh rejects a localport with no protocol ("ports can only be specified when the protocol is
+ * TCP or UDP"), so the add must carry protocol=tcp — without it the delete has already removed
+ * the old rule and the add fails, leaving no rule at all (#712 review).
  */
 export function firewallRuleCommand(program, port) {
   const normalizedPort = Number(port)
@@ -15,7 +18,7 @@ export function firewallRuleCommand(program, port) {
     throw new Error("--port must be an integer between 1 and 65535")
   }
   const rule = `name="${FIREWALL_RULE_NAME}" program="${program}"`
-  return `netsh advfirewall firewall delete rule ${rule} & netsh advfirewall firewall add rule ${rule} dir=in action=allow enable=yes profile=any localport=${normalizedPort}`
+  return `netsh advfirewall firewall delete rule ${rule} & netsh advfirewall firewall add rule ${rule} dir=in action=allow enable=yes profile=any protocol=tcp localport=${normalizedPort}`
 }
 
 /**

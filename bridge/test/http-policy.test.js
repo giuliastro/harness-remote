@@ -94,10 +94,27 @@ test("writes SSE chunks to a draining client without touching its socket", () =>
   assert.equal(response.destroyCalls, 0)
 })
 
-test("destroys an SSE client whose queued writes pass the bound, so a sleeping phone cannot buffer a whole turn", () => {
+test("destroys an SSE client whose already-queued backlog passes the bound before writing more, so a sleeping phone cannot buffer a whole turn", () => {
   const response = sseResponse({ writableLength: MAX_SSE_BUFFERED_BYTES + 1 })
   assert.equal(writeSSEChunk(response, "event: message.updated\n\n"), false)
   assert.equal(response.destroyCalls, 1)
+  assert.deepEqual(response.chunks, [], "nothing more is queued behind the old backlog")
+})
+
+test("one event larger than the bound does not destroy a client that was draining when it arrived", () => {
+  const response = sseResponse()
+  const write = response.write.bind(response)
+  // Model a real stream: the write lands in the buffer synchronously, so after the write the
+  // queued length includes this (oversized) chunk itself.
+  response.write = (chunk) => {
+    const written = write(chunk)
+    response.writableLength = Buffer.byteLength(String(chunk))
+    return written
+  }
+  const bigEvent = "x".repeat(MAX_SSE_BUFFERED_BYTES + 1)
+  assert.equal(writeSSEChunk(response, bigEvent), true)
+  assert.equal(response.destroyCalls, 0)
+  assert.deepEqual(response.chunks, [bigEvent])
 })
 
 test("treats a missing writableLength (test doubles) as drained, not overloaded", () => {

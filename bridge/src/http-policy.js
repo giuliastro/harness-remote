@@ -120,18 +120,24 @@ export function writeJSON(response, status, body) {
  * the client is not draining at all: destroy the socket (its queued bytes are dropped, which
  * `end()` would not do) and let it reconnect and resync from the transcript. `writableLength` is
  * absent on test doubles; treat that as fully drained.
+ *
+ * The bound is measured on the backlog queued *before* this write, not after it: the chunk being
+ * written is excluded, because one legitimate event can exceed the bound by itself (a
+ * `message.part.updated` carrying a multi-MB image as a data URL) and must not destroy a client
+ * that was draining fine when it arrived (#712 review). A client that has stopped draining is
+ * caught at the next write, when the previous chunks are the backlog.
  */
 export const MAX_SSE_BUFFERED_BYTES = 1_048_576
 
 export function writeSSEChunk(response, chunk) {
   if (response.destroyed || response.writableEnded) return false
-  try {
-    response.write(chunk)
-  } catch {
+  if ((response.writableLength ?? 0) > MAX_SSE_BUFFERED_BYTES) {
     try { response.destroy?.() } catch { /* already gone */ }
     return false
   }
-  if ((response.writableLength ?? 0) > MAX_SSE_BUFFERED_BYTES) {
+  try {
+    response.write(chunk)
+  } catch {
     try { response.destroy?.() } catch { /* already gone */ }
     return false
   }

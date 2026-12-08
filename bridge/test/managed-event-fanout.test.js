@@ -172,7 +172,9 @@ test("a client that already went away before subscribing starts no upstream and 
     path: "/global/event",
     requestImpl,
     heartbeatMs: 60_000,
-    idleCloseMs: 30
+    // Generous window: the assertions below must observe the scheduled close, which a 30ms
+    // timer could fire past under full-suite load on Windows (#712 review flake).
+    idleCloseMs: 1_000
   })
   try {
     const gone = mockClient()
@@ -182,7 +184,7 @@ test("a client that already went away before subscribing starts no upstream and 
     assert.equal(calls.length, 0, "no upstream subscription is opened for a departed client")
     assert.equal(fanout.diagnostics().downstreamClients, 0)
     assert.equal(fanout.diagnostics().idleCloseScheduled, true)
-    await waitFor(() => fanout.closed)
+    await waitFor(() => fanout.closed, 5_000)
   } finally {
     fanout.close()
   }
