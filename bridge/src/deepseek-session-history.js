@@ -2,6 +2,8 @@ import { open, readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import * as zlib from "node:zlib"
+import { BoundedLru } from "./bounded-lru.js"
+import { transcriptWeight } from "./transcript-cache.js"
 
 const ZSTD_MAGIC = 0xfd2fb528
 const SESSION_FILE = "session.v4.jsonl.zstd"
@@ -218,9 +220,25 @@ function defaultSessionRoot() {
   return path.join(process.env.DSH_HOME || path.join(homedir(), ".dsh"), "sessions")
 }
 
-export function createDeepseekHistoryLoader(sessionRoot = defaultSessionRoot()) {
-  const files = new Map()
-  const cache = new Map()
+// Parsed journals are the resident cost: the weight budget governs (same 24MB as TranscriptCache,
+// weighed with the same helper) and the entry cap only stops a flood of tiny journals. Eviction is
+// safe - a miss re-reads and re-parses the journal, and a caller holding the old array keeps it.
+// The file index holds only an id and a path, so it gets live-session-status's generous cap; a miss
+// there just rescans.
+const DEFAULT_MAX_CACHE_ENTRIES = 64
+const DEFAULT_MAX_CACHE_WEIGHT = 24 * 1024 * 1024
+const MAX_SESSION_FILES = 32_768
+
+export function createDeepseekHistoryLoader(
+  sessionRoot = defaultSessionRoot(),
+  { maxEntries = DEFAULT_MAX_CACHE_ENTRIES, maxWeight = DEFAULT_MAX_CACHE_WEIGHT } = {}
+) {
+  const files = new BoundedLru({ maxEntries: MAX_SESSION_FILES })
+  const cache = new BoundedLru({
+    maxEntries,
+    maxWeight,
+    weightOf: (journal) => transcriptWeight(journal.messages)
+  })
   let indexRead
   let indexedAt = 0
 

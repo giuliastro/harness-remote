@@ -90,6 +90,56 @@ test("DSH journal history keeps visible turns and joins tool results into Activi
   }
 })
 
+function writeJournal(root, id, text) {
+  const directory = path.join(root, "project", id)
+  fs.mkdirSync(directory, { recursive: true })
+  fs.writeFileSync(path.join(directory, "session.v4.jsonl.zstd"), Buffer.concat([
+    frame({ type: "session", version: 4, id, cwd: "/work" }),
+    frame({ type: "user/message", seq: 1, time: 10, data: { id: `${id}-user`, role: "user", source: { kind: "user" }, content: [{ type: "text", text }] } })
+  ]))
+}
+
+test("the DeepSeek journal cache evicts the least recently used session past its entry cap", { skip: !zstdAvailable }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-cache-entries-"))
+  try {
+    for (const id of ["session-a", "session-b", "session-c"]) writeJournal(root, id, `hello from ${id}`)
+    const loader = createDeepseekHistoryLoader(root, { maxEntries: 2 })
+
+    const firstA = await loader("session-a")
+    assert.equal(await loader("session-a"), firstA, "a cache hit serves the same parsed journal")
+    const firstB = await loader("session-b")
+    assert.equal(await loader("session-a"), firstA, "reading A again makes B the least recently used")
+    await loader("session-c")
+    assert.equal(await loader("session-a"), firstA, "A survives; opening C evicted B instead")
+
+    const reloadedB = await loader("session-b")
+    assert.notEqual(reloadedB, firstB, "the evicted journal is re-parsed rather than served from cache")
+    assert.deepEqual(reloadedB, firstB, "re-parsing yields the same history the cache held")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the DeepSeek journal cache evicts by parsed weight even below its entry cap", { skip: !zstdAvailable }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-cache-weight-"))
+  try {
+    // Each journal weighs ~324 (160 per message + 64 per part + 100 chars of text), so two of
+    // them exceed the 500 budget while either one alone fits.
+    writeJournal(root, "session-a", "x".repeat(100))
+    writeJournal(root, "session-b", "y".repeat(100))
+    const loader = createDeepseekHistoryLoader(root, { maxEntries: 10, maxWeight: 500 })
+
+    const firstA = await loader("session-a")
+    const firstB = await loader("session-b")
+    assert.equal(await loader("session-b"), firstB, "the newest journal stays cached")
+    const reloadedA = await loader("session-a")
+    assert.notEqual(reloadedA, firstA, "inserting B over the weight budget evicted A")
+    assert.equal(reloadedA[0].parts[0].text, "x".repeat(100), "the re-parsed history is intact")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("merging a DeepSeek tool turn never writes the reply into the loader's cached messages", { skip: !zstdAvailable }, async () => {
   const { mergeFragmentedPiSnapshot } = await import("../src/acp-service.js")
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-merge-"))
