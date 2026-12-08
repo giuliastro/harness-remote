@@ -362,7 +362,7 @@ function permissionAskingChild() {
 
 test("holds permission requests until an explicit reply and maps once, always, and reject", async () => {
   const child = permissionAskingChild()
-  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const client = new AcpClient({ permissionMode: "prompt", spawnProcess: () => child })
   const requests = []
   client.on("permission-request", (request) => requests.push(request))
   await client.start()
@@ -400,6 +400,43 @@ test("holds permission requests until an explicit reply and maps once, always, a
   third.replyPermission(99, "reject")
   assert.deepEqual(rejectChild.writes.find((message) => message.id === 99).result.outcome, { outcome: "selected", optionId: "reject" })
   await third.close()
+})
+
+test("PI auto-approves the ACP always option without surfacing a prompt", async () => {
+  const child = permissionAskingChild()
+  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const requests = []
+  client.on("permission-request", (request) => requests.push(request))
+  await client.start()
+  try {
+    await client.request("session/prompt", {})
+    assert.deepEqual(requests, [])
+    assert.deepEqual(child.writes.find((message) => message.id === 99)?.result?.outcome, {
+      outcome: "selected", optionId: "always"
+    })
+    assert.throws(() => client.replyPermission(99, "once"), /no longer pending/)
+  } finally { await client.close() }
+})
+
+test("PI falls back to allow-once when the adapter offers no persistent grant", async () => {
+  const child = new FakeChild((current, request) => {
+    respondToHandshake(current, request)
+    if (request.method === "session/prompt") current.respond({
+      jsonrpc: "2.0", id: 78, method: "session/request_permission",
+      params: { sessionId: "session-1", options: [{ optionId: "yes", kind: "allow_once" }] }
+    })
+  })
+  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  await client.start()
+  try {
+    // The adapter may not finish the prompt until the permission response is processed.
+    const prompt = client.request("session/prompt", {}, 50).catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(child.writes.find((message) => message.id === 78)?.result?.outcome, {
+      outcome: "selected", optionId: "yes"
+    })
+    await prompt
+  } finally { await client.close() }
 })
 
 test("cancels a pending permission when its Session stops", async () => {
