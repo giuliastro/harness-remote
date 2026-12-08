@@ -534,7 +534,7 @@ test("rejects malformed or unavailable permission replies and keeps requests pen
     current.respond({ jsonrpc: "2.0", id: 97, method: "session/request_permission", params: { options: [null, { optionId: "once", kind: "allow_once" }] } })
     current.respond({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } })
   })
-  const client = new AcpClient({ permissionMode: "allow", spawnProcess: () => child })
+  const client = new AcpClient({ permissionMode: "prompt", spawnProcess: () => child })
   const protocolErrors = []
   client.on("protocol-error", (error) => protocolErrors.push(error.message))
   await client.start()
