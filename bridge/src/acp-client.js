@@ -47,6 +47,7 @@ export class AcpClient extends EventEmitter {
   #command
   #args
   #spawn
+  #permissionMode
   #preferredAuthMethod
   #authenticate
   #environment
@@ -73,6 +74,7 @@ export class AcpClient extends EventEmitter {
     super()
     this.#command = command
     this.#args = args
+    this.#permissionMode = _permissionMode === "allow" ? "allow" : "prompt"
     this.#preferredAuthMethod = preferredAuthMethod
     this.#authenticate = authenticate !== false
     this.#environment = environment && typeof environment === "object" ? { ...environment } : {}
@@ -437,7 +439,13 @@ export class AcpClient extends EventEmitter {
     if (message.id !== undefined && message.method) {
       if (message.method === "session/request_permission") {
         if (this.#holdPermissionRequest(message.id, message.params)) {
-          this.emit("permission-request", { id: message.id, params: message.params })
+          const options = Array.isArray(message.params?.options) ? message.params.options : []
+          const canAllow = options.some((option) => option?.kind === "allow_always" || option?.kind === "allow_once")
+          if (this.#permissionMode === "allow" && canAllow) {
+            this.replyPermission(message.id, options.some((option) => option?.kind === "allow_always") ? "always" : "once")
+          } else {
+            this.emit("permission-request", { id: message.id, params: message.params })
+          }
         }
       } else {
         this.#respondUnsupported(message.id, message.method)
