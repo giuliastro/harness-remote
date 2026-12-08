@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import test from "node:test"
 import { ManagedEventFanout } from "../src/managed-event-fanout.js"
+import { MAX_SSE_BUFFERED_BYTES } from "../src/http-policy.js"
 
 function mockClient() {
   const request = new EventEmitter()
@@ -126,6 +127,39 @@ test("an upstream ending with no clients schedules no reconnect until a client s
     fanout.subscribe(second.request, second.response)
     await tick()
     assert.equal(calls.length, 2, "the next client re-establishes the upstream")
+  } finally {
+    fanout.close()
+  }
+})
+
+test("a client that stops draining is destroyed and detached while healthy clients keep receiving", async () => {
+  const { calls, requestImpl } = mockUpstream()
+  const fanout = new ManagedEventFanout({
+    host: {},
+    path: "/global/event",
+    requestImpl,
+    heartbeatMs: 60_000,
+    idleCloseMs: 60_000
+  })
+  try {
+    const slow = mockClient()
+    const healthy = mockClient()
+    fanout.subscribe(slow.request, slow.response)
+    fanout.subscribe(healthy.request, healthy.response)
+    await tick()
+    calls[0].onResponse(calls[0].response)
+
+    // Simulate a phone asleep with a half-open socket: writes queue past the bound in memory.
+    slow.response.writableLength = MAX_SSE_BUFFERED_BYTES + 1
+    calls[0].response.emit("data", "event: message.updated\n\n")
+
+    assert.equal(slow.response.destroyed, true, "the slow client's socket is destroyed, dropping its queued bytes")
+    assert.equal(fanout.diagnostics().downstreamClients, 1, "only the slow client is detached")
+    assert.ok(healthy.response.chunks.some((chunk) => chunk.includes("message.updated")), "the healthy client still receives the event")
+
+    calls[0].response.emit("data", "event: session.updated\n\n")
+    assert.ok(healthy.response.chunks.some((chunk) => chunk.includes("session.updated")), "later events still reach the healthy client")
+    assert.equal(fanout.closed, false, "the fanout and its upstream survive one slow client")
   } finally {
     fanout.close()
   }

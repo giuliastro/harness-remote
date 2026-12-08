@@ -793,6 +793,38 @@ test("beats on the event stream so an idle session is not mistaken for a dead on
   }
 })
 
+test("counts event-stream clients exactly once when disconnect signals race", async () => {
+  const bridge = await startServer({ heartbeatMs: 25 })
+  const controllers = [new AbortController(), new AbortController()]
+  try {
+    for (const controller of controllers) {
+      const response = await fetch(`${bridge.baseURL}/global/event`, {
+        headers: authHeaders(),
+        signal: controller.signal
+      })
+      assert.equal(response.status, 200)
+    }
+    const sseClients = async () => (await readJSON(bridge.baseURL, "/v1/diagnostics")).sseClients
+    const waitForClients = async (expected) => {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (await sseClients() === expected) return
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      assert.equal(await sseClients(), expected)
+    }
+    await waitForClients(2)
+    // One client going away must remove exactly that client, however many close signals its
+    // socket loss produces; the survivor keeps its stream counted.
+    controllers[0].abort()
+    await waitForClients(1)
+    controllers[1].abort()
+    await waitForClients(0)
+  } finally {
+    for (const controller of controllers) controller.abort()
+    await bridge.close()
+  }
+})
+
 test("allows only explicitly configured browser origins", async () => {
   const bridge = await startServer({ corsOrigins: ["http://192.168.1.64:5199"] })
   try {

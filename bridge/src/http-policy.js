@@ -114,6 +114,31 @@ export function writeJSON(response, status, body) {
 }
 
 /**
+ * An SSE client that fell asleep holds its socket open while the agent keeps streaming. Once the
+ * kernel buffers fill, `response.write()` only queues in memory, so ignoring backpressure lets one
+ * sleeping phone grow the daemon without bound for the rest of a turn. Past this much queued data
+ * the client is not draining at all: destroy the socket (its queued bytes are dropped, which
+ * `end()` would not do) and let it reconnect and resync from the transcript. `writableLength` is
+ * absent on test doubles; treat that as fully drained.
+ */
+export const MAX_SSE_BUFFERED_BYTES = 1_048_576
+
+export function writeSSEChunk(response, chunk) {
+  if (response.destroyed || response.writableEnded) return false
+  try {
+    response.write(chunk)
+  } catch {
+    try { response.destroy?.() } catch { /* already gone */ }
+    return false
+  }
+  if ((response.writableLength ?? 0) > MAX_SSE_BUFFERED_BYTES) {
+    try { response.destroy?.() } catch { /* already gone */ }
+    return false
+  }
+  return true
+}
+
+/**
  * Request handlers are async and `http.Server` ignores their promise, so any throw (a malformed
  * percent-escape in `decodeURIComponent`, an unparsable Host header, a store failure) would become an
  * unhandled rejection and terminate the daemon. Contain it to the one request instead.

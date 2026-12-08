@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { parseConfig } from "../src/config.js"
-import { allowedOrigin, applyCorsHeaders, matchesCredentials, normalizeCorsOrigin } from "../src/http-policy.js"
+import { MAX_SSE_BUFFERED_BYTES, allowedOrigin, applyCorsHeaders, matchesCredentials, normalizeCorsOrigin, writeSSEChunk } from "../src/http-policy.js"
 
 function request(origin, extraHeaders = {}) {
   return { headers: { origin, ...extraHeaders } }
@@ -66,6 +66,59 @@ test("authenticated mode is unaffected by Host or Origin", () => {
   assert.equal(matchesCredentials({ headers }, basicAuth), true)
   assert.equal(matchesCredentials({ headers: { authorization: basic("omp:secret") } }, basicAuth), true)
   assert.equal(matchesCredentials({ headers: { host: "127.0.0.1:4097", authorization: basic("omp:wrong") } }, basicAuth), false)
+})
+
+function sseResponse({ writableLength = 0, writeError } = {}) {
+  return {
+    destroyed: false,
+    writableEnded: false,
+    writableLength,
+    chunks: [],
+    destroyCalls: 0,
+    write(chunk) {
+      if (writeError) throw writeError
+      this.chunks.push(String(chunk))
+      return true
+    },
+    destroy() {
+      this.destroyCalls += 1
+      this.destroyed = true
+    }
+  }
+}
+
+test("writes SSE chunks to a draining client without touching its socket", () => {
+  const response = sseResponse()
+  assert.equal(writeSSEChunk(response, ": ping\n\n"), true)
+  assert.deepEqual(response.chunks, [": ping\n\n"])
+  assert.equal(response.destroyCalls, 0)
+})
+
+test("destroys an SSE client whose queued writes pass the bound, so a sleeping phone cannot buffer a whole turn", () => {
+  const response = sseResponse({ writableLength: MAX_SSE_BUFFERED_BYTES + 1 })
+  assert.equal(writeSSEChunk(response, "event: message.updated\n\n"), false)
+  assert.equal(response.destroyCalls, 1)
+})
+
+test("treats a missing writableLength (test doubles) as drained, not overloaded", () => {
+  const response = sseResponse()
+  delete response.writableLength
+  assert.equal(writeSSEChunk(response, ": ping\n\n"), true)
+  assert.equal(response.destroyCalls, 0)
+})
+
+test("skips a destroyed SSE response without writing", () => {
+  const response = sseResponse()
+  response.destroyed = true
+  assert.equal(writeSSEChunk(response, ": ping\n\n"), false)
+  assert.deepEqual(response.chunks, [])
+  assert.equal(response.destroyCalls, 0)
+})
+
+test("contains a throwing SSE write by destroying that client instead of propagating into the publisher", () => {
+  const response = sseResponse({ writeError: new Error("socket gone") })
+  assert.equal(writeSSEChunk(response, ": ping\n\n"), false)
+  assert.equal(response.destroyCalls, 1)
 })
 
 test("does not turn a path into an allowed origin", () => {

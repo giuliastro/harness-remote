@@ -1,4 +1,5 @@
 import http from "node:http"
+import { writeSSEChunk } from "./http-policy.js"
 
 const DEFAULT_RECONNECT_MIN_MS = 500
 const DEFAULT_RECONNECT_MAX_MS = 10_000
@@ -129,11 +130,9 @@ export class ManagedEventFanout {
         this.#detachClient(client)
         continue
       }
-      try {
-        client.response.write(chunk)
-      } catch {
-        this.#detachClient(client)
-      }
+      // A client that stops draining is destroyed inside writeSSEChunk; detach it here as well
+      // because the close event may not arrive (or may arrive after later broadcasts).
+      if (!writeSSEChunk(client.response, chunk)) this.#detachClient(client)
     }
   }
 

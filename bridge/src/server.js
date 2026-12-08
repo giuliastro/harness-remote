@@ -8,7 +8,7 @@ import { harnessProfile } from "./harness-profiles.js"
 import { createClaudeSessionIdleGuard, createLiveStatusProbe, overlayLiveStatus, probeLiveStatuses } from "./live-session-status.js"
 import { classifyProjectDirectory, insideRoot, mapBounded } from "./project-catalog.js"
 import { createClaudeSessionActivityReader, createClaudeSessionModeReader, createClaudeTranscriptLocator } from "./claude-session-activity.js"
-import { allowedOrigin, applyCorsHeaders, matchesCredentials, guardRequestHandler, writeJSON } from "./http-policy.js"
+import { allowedOrigin, applyCorsHeaders, matchesCredentials, guardRequestHandler, writeJSON, writeSSEChunk } from "./http-policy.js"
 
 const ATTACHMENT_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 const MAX_ATTACHMENTS = 8
@@ -123,7 +123,7 @@ async function readBody(request) {
 }
 
 function writeSSE(response, event, data) {
-  response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  return writeSSEChunk(response, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
 async function allowedDirectory(candidate, config) {
@@ -474,16 +474,31 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive"
         })
-        response.write(": connected\n\n")
         sseClients += 1
-        const unsubscribe = service.subscribe((event) => writeSSE(response, event.type, event))
-        const heartbeat = setInterval(() => response.write(": ping\n\n"), config.heartbeatMs ?? 10_000)
-        heartbeat.unref?.()
-        request.on("close", () => {
+        let closed = false
+        const close = () => {
+          if (closed) return
+          closed = true
           clearInterval(heartbeat)
           unsubscribe()
           sseClients = Math.max(0, sseClients - 1)
+        }
+        const unsubscribe = service.subscribe((event) => {
+          if (!writeSSE(response, event.type, event)) close()
         })
+        const heartbeat = setInterval(() => {
+          if (!writeSSEChunk(response, ": ping\n\n")) close()
+        }, config.heartbeatMs ?? 10_000)
+        heartbeat.unref?.()
+        // Response close is the authoritative end of the stream (a destroyed slow client lands
+        // here); the request listener covers a socket lost before the response sees it.
+        request.on("close", close)
+        response.on("close", close)
+        response.on("error", () => {
+          close()
+          response.destroy()
+        })
+        if (!writeSSEChunk(response, ": connected\n\n")) close()
         return
       }
       if (request.method === "GET" && url.pathname === "/experimental/session") {
