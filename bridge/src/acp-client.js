@@ -187,6 +187,10 @@ export class AcpClient extends EventEmitter {
     // message repeat the previous ones, so a single "pi-acp: not found" arrived three times over.
     this.#stderr = ""
     this.#stderrPartial = ""
+    // A partial line belongs to the previous process's stream; carrying it over would prefix
+    // (and corrupt) this process's first message. #handleExit clears it on exit, but close()
+    // is another way a process ends, so each start resets it here as the single choke point.
+    this.#buffer = ""
     child.stdout.setEncoding("utf8")
     const receiveStderr = (chunk) => {
       if (!chunk) return
@@ -533,10 +537,12 @@ export class AcpClient extends EventEmitter {
 
   #handleOversizedMessage(child) {
     const error = new Error(`ACP adapter message exceeded the size limit (${MAX_MESSAGE_CHARS} characters)`)
-    this.emit("protocol-error", error)
+    // A throwing listener must not spare the runaway adapter: killing it is the point of this
+    // path, and #handleExit has already cleared the transport state before it emits "exit".
+    try { this.emit("protocol-error", error) } catch { /* faulty listener */ }
     // #handleExit rejects pending requests with this error and emits "exit"; clearing #child
     // first makes the kill's own exit event a no-op in the start handler, as in Copilot's client.
-    this.#handleExit(error, child)
+    try { this.#handleExit(error, child) } catch { /* faulty exit listener; kill below must still run */ }
     void closeOwnedChildProcess(child)
   }
 

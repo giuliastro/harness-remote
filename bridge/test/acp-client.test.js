@@ -717,3 +717,40 @@ test("delivers a complete ACP line just under the size limit, split across chunk
     assert.equal(client.processID, 4242)
   } finally { await client.close() }
 })
+
+test("an oversized message still kills the adapter when protocol-error and exit listeners throw", async () => {
+  const child = new FakeChild((current, request) => respondToHandshake(current, request))
+  const client = new AcpClient({ spawnProcess: () => child })
+  client.on("protocol-error", () => { throw new Error("faulty protocol listener") })
+  client.on("exit", () => { throw new Error("faulty exit listener") })
+  try {
+    await client.start()
+    const hanging = client.request("session/hang", {})
+    const assertion = assert.rejects(hanging, /exceeded the size limit/)
+    // Neither listener's fault may escape the stdout handler or spare the runaway process.
+    assert.doesNotThrow(() => child.stdout.emit("data", "x".repeat(MAX_MESSAGE_CHARS + 1)))
+    await assertion
+    assert.equal(child.killed, true)
+    assert.equal(client.processID, undefined)
+  } finally { await client.close() }
+})
+
+test("a partial line from a closed adapter does not prefix the next process's first message", async () => {
+  const children = []
+  const client = new AcpClient({
+    spawnProcess: () => {
+      const child = new FakeChild((current, request) => respondToHandshake(current, request))
+      children.push(child)
+      return child
+    }
+  })
+  try {
+    await client.start()
+    children[0].stdout.emit("data", '{"jsonrpc":"2.0","id":99,"result":{"unterminated')
+    await client.close()
+    // The restart's handshake only completes if the leftover partial line was dropped.
+    await client.start()
+    assert.equal(children.length, 2)
+    assert.equal(client.processID, 4242)
+  } finally { await client.close() }
+})

@@ -140,6 +140,28 @@ test("the DeepSeek journal cache evicts by parsed weight even below its entry ca
   }
 })
 
+test("every session stays findable when one index scan overflows the session-file cap", { skip: !zstdAvailable }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-file-index-"))
+  try {
+    // Three journals behind a two-entry file index: whichever session a scan inserts first is
+    // evicted by the third insert, before the scan's own lookup. Every session must still load.
+    for (const id of ["session-a", "session-b", "session-c"]) writeJournal(root, id, `hello from ${id}`)
+    const loader = createDeepseekHistoryLoader(root, { maxSessionFiles: 2 })
+
+    for (const id of ["session-a", "session-b", "session-c"]) {
+      const messages = await loader(id)
+      assert.equal(messages[0]?.parts[0]?.text, `hello from ${id}`, `${id} is located despite the cap`)
+    }
+    // A second pass (all cache hits or rescans) still finds each of them.
+    for (const id of ["session-c", "session-b", "session-a"]) {
+      const messages = await loader(id)
+      assert.equal(messages[0]?.parts[0]?.text, `hello from ${id}`)
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("merging a DeepSeek tool turn never writes the reply into the loader's cached messages", { skip: !zstdAvailable }, async () => {
   const { mergeFragmentedPiSnapshot } = await import("../src/acp-service.js")
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-merge-"))

@@ -64,12 +64,19 @@ export class ManagedEventFanout {
     if (this.closed) throw new Error("Managed event fanout is closed")
     clearTimeout(this.idleCloseTimer)
     this.idleCloseTimer = undefined
-    response.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive"
-    })
-    response.write(": connected through Harness daemon\n\n")
+    try {
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive"
+      })
+    } catch (error) {
+      // The idle timer was just cleared; without rescheduling, a fanout whose only subscribe
+      // failed here would leak (heartbeat + router map entry) with no client and no way out.
+      this.#scheduleIdleClose()
+      throw error
+    }
+    writeSSEChunk(response, ": connected through Harness daemon\n\n")
     const client = { request, response }
     this.clients.add(client)
     this.everStarted = true
@@ -88,6 +95,13 @@ export class ManagedEventFanout {
     request.once("aborted", remove)
     response.once("close", remove)
 
+    // The router awaits readiness before subscribing, so a client that went away during that
+    // await has already emitted its close before these listeners existed. Detach instead of
+    // starting an upstream nobody is listening to; remove() schedules the idle close.
+    if (response.destroyed || response.writableEnded) {
+      remove()
+      return remove
+    }
     this.#ensureUpstream()
     return remove
   }

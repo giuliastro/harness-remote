@@ -164,3 +164,50 @@ test("a client that stops draining is destroyed and detached while healthy clien
     fanout.close()
   }
 })
+
+test("a client that already went away before subscribing starts no upstream and schedules idle close", async () => {
+  const { calls, requestImpl } = mockUpstream()
+  const fanout = new ManagedEventFanout({
+    host: {},
+    path: "/global/event",
+    requestImpl,
+    heartbeatMs: 60_000,
+    idleCloseMs: 30
+  })
+  try {
+    const gone = mockClient()
+    gone.response.destroyed = true
+    fanout.subscribe(gone.request, gone.response)
+    await tick()
+    assert.equal(calls.length, 0, "no upstream subscription is opened for a departed client")
+    assert.equal(fanout.diagnostics().downstreamClients, 0)
+    assert.equal(fanout.diagnostics().idleCloseScheduled, true)
+    await waitFor(() => fanout.closed)
+  } finally {
+    fanout.close()
+  }
+})
+
+test("a subscribe that fails while writing headers still schedules idle close instead of leaking", async () => {
+  const { calls, requestImpl } = mockUpstream()
+  let idleCloses = 0
+  const fanout = new ManagedEventFanout({
+    host: {},
+    path: "/global/event",
+    requestImpl,
+    heartbeatMs: 60_000,
+    idleCloseMs: 30,
+    onIdleClose: () => { idleCloses += 1 }
+  })
+  try {
+    const broken = mockClient()
+    broken.response.writeHead = () => { throw new Error("socket gone") }
+    assert.throws(() => fanout.subscribe(broken.request, broken.response), /socket gone/)
+    assert.equal(fanout.diagnostics().downstreamClients, 0)
+    assert.equal(calls.length, 0)
+    await waitFor(() => fanout.closed)
+    assert.equal(idleCloses, 1, "the failed fanout is dropped by the usual idle-close path")
+  } finally {
+    fanout.close()
+  }
+})
