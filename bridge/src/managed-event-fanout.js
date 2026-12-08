@@ -3,6 +3,7 @@ import http from "node:http"
 const DEFAULT_RECONNECT_MIN_MS = 500
 const DEFAULT_RECONNECT_MAX_MS = 10_000
 const DEFAULT_HEARTBEAT_MS = 10_000
+const DEFAULT_IDLE_CLOSE_MS = 5_000
 
 function internalAuthorization(host) {
   if (!host.username && !host.password) return undefined
@@ -15,7 +16,10 @@ function internalAuthorization(host) {
  * OpenCode attaches one GlobalBus listener per `/global/event` subscriber. Android background /
  * foreground transitions and short network losses used to tear down and recreate the upstream
  * subscription for every phone reconnect. Keeping the upstream connection daemon-owned means a
- * client reconnect changes only the downstream set; it cannot multiply OpenCode listeners.
+ * client reconnect changes only the downstream set; it cannot multiply OpenCode listeners. When
+ * the last client leaves, the fanout stays open for a short grace period so a brief reconnect
+ * reuses the same upstream, then it closes itself (releasing the upstream connection, heartbeat
+ * and reconnect timers) instead of living until daemon shutdown.
  */
 export class ManagedEventFanout {
   constructor({
@@ -25,7 +29,9 @@ export class ManagedEventFanout {
     requestImpl = http.request,
     reconnectMinMs = DEFAULT_RECONNECT_MIN_MS,
     reconnectMaxMs = DEFAULT_RECONNECT_MAX_MS,
-    heartbeatMs = DEFAULT_HEARTBEAT_MS
+    heartbeatMs = DEFAULT_HEARTBEAT_MS,
+    idleCloseMs = DEFAULT_IDLE_CLOSE_MS,
+    onIdleClose
   }) {
     this.host = host
     this.path = path
@@ -34,10 +40,13 @@ export class ManagedEventFanout {
     this.reconnectMinMs = reconnectMinMs
     this.reconnectMaxMs = reconnectMaxMs
     this.heartbeatMs = heartbeatMs
+    this.idleCloseMs = idleCloseMs
+    this.onIdleClose = onIdleClose
     this.clients = new Set()
     this.upstreamRequest = undefined
     this.upstreamResponse = undefined
     this.reconnectTimer = undefined
+    this.idleCloseTimer = undefined
     this.connecting = false
     this.closed = false
     this.everStarted = false
@@ -52,6 +61,8 @@ export class ManagedEventFanout {
 
   subscribe(request, response) {
     if (this.closed) throw new Error("Managed event fanout is closed")
+    clearTimeout(this.idleCloseTimer)
+    this.idleCloseTimer = undefined
     response.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
@@ -66,7 +77,7 @@ export class ManagedEventFanout {
     const remove = () => {
       if (removed) return
       removed = true
-      this.clients.delete(client)
+      this.#detachClient(client)
       request.off("aborted", remove)
       response.off("close", remove)
     }
@@ -86,6 +97,8 @@ export class ManagedEventFanout {
       downstreamClients: this.clients.size,
       upstreamStreams: this.upstreamRequest ? 1 : 0,
       connecting: this.connecting,
+      closed: this.closed,
+      idleCloseScheduled: Boolean(this.idleCloseTimer),
       reconnectScheduled: Boolean(this.reconnectTimer),
       reconnects: this.reconnects,
       lastConnectedAt: this.lastConnectedAt,
@@ -100,6 +113,8 @@ export class ManagedEventFanout {
     clearInterval(this.heartbeat)
     clearTimeout(this.reconnectTimer)
     this.reconnectTimer = undefined
+    clearTimeout(this.idleCloseTimer)
+    this.idleCloseTimer = undefined
     this.upstreamResponse?.destroy()
     this.upstreamRequest?.destroy()
     this.upstreamResponse = undefined
@@ -111,26 +126,46 @@ export class ManagedEventFanout {
   #broadcast(chunk) {
     for (const client of [...this.clients]) {
       if (client.response.destroyed || client.response.writableEnded) {
-        this.clients.delete(client)
+        this.#detachClient(client)
         continue
       }
       try {
         client.response.write(chunk)
       } catch {
-        this.clients.delete(client)
+        this.#detachClient(client)
       }
     }
   }
 
+  #detachClient(client) {
+    if (!this.clients.delete(client)) return
+    if (this.clients.size === 0) this.#scheduleIdleClose()
+  }
+
+  #scheduleIdleClose() {
+    if (this.closed || this.idleCloseTimer || this.clients.size > 0) return
+    this.idleCloseTimer = setTimeout(() => {
+      this.idleCloseTimer = undefined
+      if (this.closed || this.clients.size > 0) return
+      // Drop the owner's map entry first; close() must run even if that callback throws.
+      try {
+        this.onIdleClose?.()
+      } finally {
+        this.close()
+      }
+    }, this.idleCloseMs)
+    this.idleCloseTimer.unref?.()
+  }
+
   async #ensureUpstream() {
-    if (this.closed || this.connecting || this.upstreamRequest || this.reconnectTimer || !this.everStarted) return
+    if (this.closed || this.connecting || this.upstreamRequest || this.reconnectTimer || !this.everStarted || this.clients.size === 0) return
     this.connecting = true
     try {
       const availability = await this.ensureAvailable?.()
       if (availability && availability.ok === false) {
         throw availability.error ?? new Error("Managed agent is unavailable")
       }
-      if (this.closed) return
+      if (this.closed || this.clients.size === 0) return
       this.#openUpstream()
     } catch (error) {
       this.lastError = error instanceof Error ? error.message : String(error)
@@ -185,7 +220,7 @@ export class ManagedEventFanout {
   }
 
   #scheduleReconnect() {
-    if (this.closed || this.reconnectTimer || !this.everStarted) return
+    if (this.closed || this.reconnectTimer || !this.everStarted || this.clients.size === 0) return
     const delay = Math.min(this.reconnectMaxMs, this.reconnectMinMs * 2 ** this.reconnectAttempt)
     this.reconnectAttempt += 1
     this.reconnectTimer = setTimeout(() => {
