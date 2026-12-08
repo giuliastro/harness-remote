@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import test from "node:test"
 import { serveAgentEventMultiplex } from "../src/agent-event-multiplex.js"
-import { MAX_SSE_BUFFERED_BYTES } from "../src/http-policy.js"
+import { MAX_SSE_HARD_BUFFERED_BYTES } from "../src/http-policy.js"
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -27,7 +27,7 @@ function mockStream({ writableLength = 0 } = {}) {
 }
 
 test("destroys a multiplex client that stops draining instead of buffering the stream in memory", async () => {
-  const { request, response } = mockStream({ writableLength: MAX_SSE_BUFFERED_BYTES + 1 })
+  const { request, response } = mockStream({ writableLength: MAX_SSE_HARD_BUFFERED_BYTES + 1 })
   const close = serveAgentEventMultiplex({
     request,
     response,

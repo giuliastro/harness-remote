@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import test from "node:test"
 import { ManagedEventFanout } from "../src/managed-event-fanout.js"
-import { MAX_SSE_BUFFERED_BYTES } from "../src/http-policy.js"
+import { MAX_SSE_HARD_BUFFERED_BYTES } from "../src/http-policy.js"
 
 function mockClient() {
   const request = new EventEmitter()
@@ -150,7 +150,7 @@ test("a client that stops draining is destroyed and detached while healthy clien
     calls[0].onResponse(calls[0].response)
 
     // Simulate a phone asleep with a half-open socket: writes queue past the bound in memory.
-    slow.response.writableLength = MAX_SSE_BUFFERED_BYTES + 1
+    slow.response.writableLength = MAX_SSE_HARD_BUFFERED_BYTES + 1
     calls[0].response.emit("data", "event: message.updated\n\n")
 
     assert.equal(slow.response.destroyed, true, "the slow client's socket is destroyed, dropping its queued bytes")

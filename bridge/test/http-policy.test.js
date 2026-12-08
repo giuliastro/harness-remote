@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { parseConfig } from "../src/config.js"
-import { MAX_SSE_BUFFERED_BYTES, allowedOrigin, applyCorsHeaders, matchesCredentials, normalizeCorsOrigin, writeSSEChunk } from "../src/http-policy.js"
+import { MAX_SSE_BUFFERED_BYTES, MAX_SSE_HARD_BUFFERED_BYTES, SSE_STALL_MS, allowedOrigin, applyCorsHeaders, matchesCredentials, normalizeCorsOrigin, writeSSEChunk } from "../src/http-policy.js"
 
 function request(origin, extraHeaders = {}) {
   return { headers: { origin, ...extraHeaders } }
@@ -94,11 +94,47 @@ test("writes SSE chunks to a draining client without touching its socket", () =>
   assert.equal(response.destroyCalls, 0)
 })
 
-test("destroys an SSE client whose already-queued backlog passes the bound before writing more, so a sleeping phone cannot buffer a whole turn", () => {
+test("a backlog over the soft bound only starts a clock: a slow client that is still draining keeps its stream", () => {
   const response = sseResponse({ writableLength: MAX_SSE_BUFFERED_BYTES + 1 })
-  assert.equal(writeSSEChunk(response, "event: message.updated\n\n"), false)
+  assert.equal(writeSSEChunk(response, "a", { now: 1_000 }), true)
+  assert.equal(writeSSEChunk(response, "b", { now: 1_000 + SSE_STALL_MS - 1 }), true)
+  assert.equal(response.destroyCalls, 0)
+  assert.deepEqual(response.chunks, ["a", "b"])
+})
+
+test("destroys an SSE client whose backlog stays over the soft bound for the stall window, so a sleeping phone cannot buffer a whole turn", () => {
+  const response = sseResponse({ writableLength: MAX_SSE_BUFFERED_BYTES + 1 })
+  assert.equal(writeSSEChunk(response, "a", { now: 1_000 }), true)
+  assert.equal(writeSSEChunk(response, "event: message.updated\n\n", { now: 1_000 + SSE_STALL_MS }), false)
   assert.equal(response.destroyCalls, 1)
-  assert.deepEqual(response.chunks, [], "nothing more is queued behind the old backlog")
+  assert.deepEqual(response.chunks, ["a"], "nothing more is queued behind the stalled backlog")
+})
+
+test("falling back under the soft bound restarts the stall clock", () => {
+  const response = sseResponse({ writableLength: MAX_SSE_BUFFERED_BYTES + 1 })
+  assert.equal(writeSSEChunk(response, "a", { now: 0 }), true)
+  response.writableLength = 10
+  assert.equal(writeSSEChunk(response, "b", { now: SSE_STALL_MS - 10 }), true)
+  response.writableLength = MAX_SSE_BUFFERED_BYTES + 1
+  assert.equal(writeSSEChunk(response, "c", { now: SSE_STALL_MS }), true, "a new stall starts its own window")
+  assert.equal(response.destroyCalls, 0)
+})
+
+test("a drain event restarts the stall clock even if the next write finds a new backlog", () => {
+  const response = sseResponse({ writableLength: MAX_SSE_BUFFERED_BYTES + 1 })
+  const listeners = {}
+  response.once = (name, listener) => { listeners[name] = listener }
+  assert.equal(writeSSEChunk(response, "a", { now: 0 }), true)
+  listeners.drain()
+  assert.equal(writeSSEChunk(response, "b", { now: SSE_STALL_MS + 5 }), true)
+  assert.equal(response.destroyCalls, 0)
+})
+
+test("destroys at once past the hard backlog ceiling, whatever the clock says", () => {
+  const response = sseResponse({ writableLength: MAX_SSE_HARD_BUFFERED_BYTES + 1 })
+  assert.equal(writeSSEChunk(response, "event: message.updated\n\n", { now: 0 }), false)
+  assert.equal(response.destroyCalls, 1)
+  assert.deepEqual(response.chunks, [])
 })
 
 test("one event larger than the bound does not destroy a client that was draining when it arrived", () => {
