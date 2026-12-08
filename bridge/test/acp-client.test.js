@@ -4,7 +4,7 @@ import test from "node:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { AcpClient } from "../src/acp-client.js"
+import { AcpClient, MAX_MESSAGE_CHARS } from "../src/acp-client.js"
 import { harnessProfile } from "../src/harness-profiles.js"
 
 test("every bundled ACP harness exposes user permission decisions", () => {
@@ -661,4 +661,59 @@ test("an adapter whose stdin fails with EPIPE rejects the request without crashi
   })
   await assert.rejects(client.start(), /EPIPE|exited/)
   client.close()
+})
+
+test("kills an adapter whose stdout line exceeds the size limit and restarts cleanly", async () => {
+  const children = []
+  const client = new AcpClient({
+    spawnProcess: () => {
+      const child = new FakeChild((current, request) => respondToHandshake(current, request))
+      children.push(child)
+      return child
+    }
+  })
+  const protocolErrors = []
+  const exits = []
+  client.on("protocol-error", (error) => protocolErrors.push(error.message))
+  client.on("exit", (error) => exits.push(error.message))
+  try {
+    await client.start()
+    const hanging = client.request("session/hang", {})
+    const assertion = assert.rejects(hanging, /exceeded the size limit/)
+    // Exactly at the limit with no newline yet is still a line in flight, not a runaway.
+    children[0].stdout.emit("data", "x".repeat(MAX_MESSAGE_CHARS))
+    assert.equal(children[0].killed, false)
+    assert.deepEqual(protocolErrors, [])
+    children[0].stdout.emit("data", "x")
+    await assertion
+    assert.equal(protocolErrors.length, 1)
+    assert.match(protocolErrors[0], /exceeded the size limit/)
+    assert.equal(exits.length, 1, "the kill must surface once, as the adapter's exit")
+    assert.match(exits[0], /exceeded the size limit/)
+    assert.equal(children[0].killed, true)
+    assert.equal(client.processID, undefined)
+    // The oversized partial line must not be prefixed onto the next process's first message.
+    await client.start()
+    assert.equal(children.length, 2)
+    assert.equal(client.processID, 4242)
+  } finally { await client.close() }
+})
+
+test("delivers a complete ACP line just under the size limit, split across chunks", async () => {
+  const child = new FakeChild((current, request) => respondToHandshake(current, request))
+  const client = new AcpClient({ spawnProcess: () => child })
+  const notifications = []
+  client.on("notification", (message) => notifications.push(message))
+  try {
+    await client.start()
+    const prefix = '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"plan","pad":"'
+    const suffix = '"}}}'
+    const line = `${prefix}${"x".repeat(MAX_MESSAGE_CHARS - prefix.length - suffix.length - 1)}${suffix}\n`
+    child.stdout.emit("data", line.slice(0, 100))
+    child.stdout.emit("data", line.slice(100))
+    assert.equal(notifications.length, 1)
+    assert.equal(notifications[0].params.update.sessionUpdate, "plan")
+    assert.equal(child.killed, false)
+    assert.equal(client.processID, 4242)
+  } finally { await client.close() }
 })
