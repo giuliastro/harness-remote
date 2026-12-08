@@ -46,3 +46,11 @@ References: `bridge/src/harness-profiles.js`, `bridge/src/acp-session-modes.js`,
 2. Probe all remaining harnesses against their installed versions; update the matrix with verified command/config paths.
 3. Implement persistent permission policy selection and UI only for verified capabilities; provide an explicit fallback policy if the adapter truly lacks configuration.
 4. Add tests for persistence, denial, cancellation, replay, and the ability to revoke unrestricted access.
+
+## PI upstream verification (December 8, 2026)
+
+The upstream `@automatalabs/pi-acp` package is published at **0.9.4**, while this repository pins **0.5.0**. Upstream describes pi's permission hook as opt-in: pi itself does not create built-in permission popups; an embedder must wire `beforeToolCall`. Therefore **no ACP Mode dropdown does not imply PI is asking for approvals**. In the default native configuration, PI tools can execute without an ACP approval prompt; permission extensions may introduce additional checks.
+
+This changes the implementation order: do not create an unconditional bridge-side allow-all responder for PI. First test the pinned adapter's default behavior with a real tool call, and test with an installed permission extension. An upgrade to 0.9.4 is a separate compatibility change requiring replay, history, session, and permission regression tests. Upstream package documentation: https://www.npmjs.com/package/@automatalabs/pi-acp ; design: https://github.com/agentprism/agentprism-workflows/issues/198 .
+
+**Status:** Upstream behavior verified from published documentation; no real-harness smoke test has been run and no permission bypass has been implemented.
