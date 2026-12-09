@@ -1,7 +1,7 @@
 import { findExecutable, findPiExecutable, codexAdapterEnvironment, claudeAdapterEnvironment } from "./executable-discovery.js"
 import { createCodexHistoryLoader } from "./codex-session-history.js"
 import { createDeepseekHistoryLoader } from "./deepseek-session-history.js"
-import { createOmpHistoryLoader } from "./omp-session-history.js"
+import { createOmpHistoryLoader, withoutTitleCard } from "./omp-session-history.js"
 import { createPiHistoryLoader } from "./pi-session-history.js"
 import { OMP_EXTENSION_ACTION_PROVIDERS } from "./extension-actions.js"
 import { createAcpProviderRegistry, defineAcpProvider } from "./acp-provider-kit.js"
@@ -71,6 +71,8 @@ export const HARNESS_PROFILES = {
     // harness's lightweight listing, and gone entirely for a Session reopened from OMP.
     nativeRenameCommand: "rename",
     preferListedTitles: true,
+    // OMP's listing carries its terminal title card; the app shows the name it heads.
+    listedTitle: withoutTitleCard,
     // A transcript that already came from the journal must not be asked for again over ACP, so an
     // owned OMP Session is opened with `session/resume` rather than the replaying `session/load`.
     // Reloading on refresh would reintroduce exactly that replay.

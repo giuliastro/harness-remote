@@ -417,6 +417,34 @@ test("native session index keeps creation time unknown and uses journal activity
   }
 })
 
+test("OMP Session titles reach the app without OMP's terminal title card", async () => {
+  // OMP's own listing: a Nerd Font card, an emoji card, and titles that only look like a card.
+  const listed = [
+    ["nerd-font", "\u{F0455} RENAME: Login bug", "Login bug"],
+    ["emoji", "\u{1F9D1}\u200D\u{1F4BB} DEV: Build the parser", "Build the parser"],
+    ["plain-colon", "Fix: the parser", "Fix: the parser"],
+    ["ascii-icon", "x FIX: keep me", "x FIX: keep me"],
+    ["long-code", "\u{1F9EA} TOOLONG: keep me", "\u{1F9EA} TOOLONG: keep me"]
+  ]
+  class CardAcp extends EventEmitter {
+    sessions = listed.map(([sessionId, title]) => ({ sessionId, title, cwd: process.cwd(), updatedAt: "2026-11-02T00:00:00.000Z" }))
+    async start() {}
+    async listSessionPage() { return { sessions: this.sessions } }
+    async listSessions() { return this.sessions }
+    async request() { return {} }
+    notify() {}
+  }
+  const bridge = await startServer({ acp: new CardAcp(), backend: "omp", serviceOptions: { historyLoader: async () => [] } })
+  try {
+    const expected = Object.fromEntries(listed.map(([id, , title]) => [id, title]))
+    const titles = (sessions) => Object.fromEntries(sessions.map(({ id, title }) => [id, title]))
+    assert.deepEqual(titles(await readJSON(bridge.baseURL, "/experimental/session")), expected, "the Session index")
+    assert.deepEqual(titles(await readJSON(bridge.baseURL, "/session")), expected, "the Session list")
+  } finally {
+    await bridge.close()
+  }
+})
+
 function authHeaders() {
   return { authorization: `Basic ${Buffer.from("omp:secret").toString("base64")}` }
 }

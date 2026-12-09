@@ -807,6 +807,7 @@ export class AcpService {
   #replaySettleMs
   #promptSettleMs
   #preferListedTitles
+  #listedTitle
   #nativeRenameCommand
   #journalPageWhileOwned
   #replayAuthoritative
@@ -843,6 +844,8 @@ export class AcpService {
     // permanent Activity spinner.
     promptSettleMs = 0,
     preferListedTitles = false,
+    /** Turns a title from the harness's listing into the one the app shows (OMP drops its title card). */
+    listedTitle,
     nativeRenameCommand,
     /**
      * Whether a paged read of a Session this bridge owns may still be answered from the harness's
@@ -920,6 +923,7 @@ export class AcpService {
     this.#replaySettleMs = replaySettleMs
     this.#promptSettleMs = promptSettleMs
     this.#preferListedTitles = preferListedTitles
+    this.#listedTitle = typeof listedTitle === "function" ? listedTitle : undefined
     this.#nativeRenameCommand = nativeRenameCommand
     this.#journalPageWhileOwned = journalPageWhileOwned
     this.#replayAuthoritative = replayAuthoritative
@@ -1261,7 +1265,7 @@ export class AcpService {
       const updatedAt = this.#preserveListedTimestamps && known?.updatedAt
         ? known.updatedAt
         : session.updatedAt ?? known?.updatedAt ?? new Date().toISOString()
-      const normalized = { ...session, updatedAt }
+      const normalized = { ...session, updatedAt, ...(this.#listedTitle ? { title: this.#listedTitle(session.title) } : {}) }
       this.#sessions.set(normalized.sessionId, normalized)
       return normalized
     })

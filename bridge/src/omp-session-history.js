@@ -317,6 +317,22 @@ function resolveBranch(journal, activeSessionLeaf) {
  */
 const OMP_SESSION_LISTING_TTL_MS = 1_000
 
+/**
+ * OMP heads generated and `/rename` titles with a card, `<icon> <CODE>: <title>` (`🧪 FLAKY: Fix
+ * flaky tests`, setting `title.icons`), for terminals that index panes by it. The code is picked by
+ * a title model even for a name the user typed, and the icon is often a Nerd Font glyph no phone or
+ * browser font has, so the app shows the title the card heads. Same rule as OMP's `splitCardTitle`:
+ * the icon is 1-8 non-ASCII characters, so `Fix: the parser` stays whole.
+ */
+const TITLE_CARD = /^(\S+) [A-Z0-9]{1,6}: (\S.*)$/u
+
+export function withoutTitleCard(title) {
+  const card = typeof title === "string" ? TITLE_CARD.exec(title) : null
+  if (!card) return title
+  const icon = [...card[1]]
+  return icon.length <= 8 && icon.every((char) => char.charCodeAt(0) >= 0x80) ? card[2] : title
+}
+
 export function createOmpHistoryLoader(sessionRoot = path.join(homedir(), ".omp", "agent", "sessions")) {
   const sessionFiles = new Map()
   let listing = []
