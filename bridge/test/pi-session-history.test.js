@@ -56,6 +56,44 @@ test("PI journal loader follows the current leaf instead of replaying abandoned 
   ])
 })
 
+test("PI journal keeps tool calls and results in the assistant activity across paged reads", async () => {
+  const { root, sessionID, file, project } = await fixture()
+  const records = [
+    { type: "session", version: 3, id: sessionID, parentId: null, timestamp: "2026-08-18T10:00:00.000Z", cwd: project },
+    { type: "message", id: "u1", parentId: sessionID, timestamp: "2026-08-18T10:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "Read the file" }] } },
+    { type: "message", id: "a1", parentId: "u1", timestamp: "2026-08-18T10:00:02.000Z", message: { role: "assistant", content: [
+      { type: "thinking", thinking: "I should inspect it" },
+      { type: "toolCall", id: "call-read", name: "read", arguments: { path: "probe.txt" } }
+    ] } },
+    { type: "message", id: "r1", parentId: "a1", timestamp: "2026-08-18T10:00:03.000Z", message: { role: "toolResult", toolCallId: "call-read", toolName: "read", content: [{ type: "text", text: "file contents" }], isError: false } },
+    { type: "message", id: "a2", parentId: "r1", timestamp: "2026-08-18T10:00:04.000Z", message: { role: "assistant", content: [
+      { type: "toolCall", id: "call-fail", name: "bash", arguments: { command: "false" } }
+    ] } },
+    { type: "message", id: "r2", parentId: "a2", timestamp: "2026-08-18T10:00:05.000Z", message: { role: "toolResult", toolCallId: "call-fail", toolName: "bash", content: [{ type: "text", text: "failed" }], isError: true } },
+    { type: "message", id: "a3", parentId: "r2", timestamp: "2026-08-18T10:00:06.000Z", message: { role: "assistant", content: [{ type: "text", text: "Done" }] } }
+  ]
+  await writeFile(file, records.map((record) => JSON.stringify(record)).join("\n") + "\n")
+  const loader = createPiHistoryLoader(root)
+  const full = await loader(sessionID)
+  assert.deepEqual(full.map((message) => message.info.id), ["u1", "a1", "a2", "a3"])
+  assert.deepEqual(full[1].parts.map((part) => part.type), ["reasoning", "tool"])
+  assert.deepEqual(full[1].parts[1].state, {
+    status: "completed", input: { path: "probe.txt" }, title: "read", output: "file contents",
+    time: { start: Date.parse(records[2].timestamp), end: Date.parse(records[3].timestamp) }
+  })
+  assert.equal(full[2].parts[0].state.status, "error")
+  assert.equal(full[2].parts[0].state.output, "failed")
+
+  const pages = []
+  let page = await loader.page(sessionID, { limit: 1 })
+  while (true) {
+    pages.push(...page.messages)
+    if (!page.before) break
+    page = await loader.page(sessionID, { limit: 1, before: page.before })
+  }
+  assert.deepEqual(pages.reverse(), full)
+})
+
 test("PI journal pager follows only the active branch across cursor pages", async () => {
   const { root, sessionID, file, project } = await fixture()
   const records = [
