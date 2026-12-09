@@ -238,6 +238,8 @@ export type MessagePart = {
   messageID?: string
   type: string
   text?: string
+  /** Assistant dialogue already confirmed by its native turn. */
+  final?: boolean
   tool?: string
   /** ACP's classification of a tool call (read, edit, execute, search, fetch, think, other). */
   kind?: string

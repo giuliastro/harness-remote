@@ -39,3 +39,26 @@ test("Codex owned paging keeps an ACP reply visible while journal durability lag
   assert.equal(journalReads, 1)
   assert.equal(nativePage.messages[1].info.id, `${id}:byte:assistant`)
 })
+
+test("Codex late activity cannot turn an already delivered reply into working narration", async () => {
+  const acp = new Acp()
+  const service = new AcpService(acp, {
+    modelProviderID: "codex", agentTurnGraceMs: 0, agentTurnSettleIdleMs: 30
+  })
+  await service.createSession({ directory: "/sandbox" })
+  await service.promptAndWait(id, "Test prompt")
+  const previous = (await service.messagePage(id)).messages.at(-1)
+  assert.equal(previous.parts[0].text, "CODEX-OK")
+  assert.equal(previous.parts[0].final, true)
+  acp.emit("notification", { method: "session/update", params: { sessionId: id, update: {
+    sessionUpdate: "agent_thought_chunk", messageId: "native-live-id", content: { type: "text", text: "Late reasoning" }
+  } } })
+  const during = (await service.messagePage(id)).messages
+  assert.deepEqual(during.find((message) => message.info.id === previous.info.id).parts.map((part) => part.text), ["CODEX-OK"])
+  assert.equal(during.at(-1).parts.at(-1).text, "Late reasoning")
+  for (let attempt = 0; attempt < 100 && service.status(id).type === "busy"; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(service.status(id).type, "idle")
+  assert.deepEqual((await service.messagePage(id)).messages.find((message) => message.info.id === previous.info.id).parts.map((part) => part.text), ["CODEX-OK"])
+})

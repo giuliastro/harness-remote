@@ -47,8 +47,9 @@ export function groupConversationParts(parts: MessagePart[], options: Conversati
 
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index]
+    const finalText = part.type === "text" && part.final === true
     const workingText = part.type === "text" && lastActivity >= 0 && index < lastActivity
-    const kind = options.forceActivity || isConversationActivityPart(part) || workingText ? "activity" : "content"
+    const kind = !finalText && (options.forceActivity || isConversationActivityPart(part) || workingText) ? "activity" : "content"
     const previous = groups[groups.length - 1]
 
     if (previous?.kind === kind) {
