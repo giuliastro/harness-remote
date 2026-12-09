@@ -748,6 +748,8 @@ export class AcpService {
   #acpOpenSessions = new Set()
   #promptAcknowledgements = new Map()
   #titles = new Map()
+  /** A name a busy Session was given, handed to the harness once the Session is idle. */
+  #pendingNativeNames = new Map()
   #titleIndexLoaded = false
   #titleIndexLoading
   #titleIndexWrite = Promise.resolve()
@@ -1388,8 +1390,7 @@ export class AcpService {
       )
     }
 
-    if (await this.#nativeRenameAvailable(sessionID)) {
-      await this.#sendNativeSessionName(sessionID, normalized)
+    if (await this.#nativeRenameAvailable(sessionID) && await this.#sendNativeSessionName(sessionID, normalized)) {
       this.#titles.delete(sessionID)
       await this.#persistTitleIndex()
       await this.#refreshSessions()
@@ -1436,29 +1437,60 @@ export class AcpService {
   }
 
   /**
-   * Run the harness's rename command without letting it show up as a turn.
+   * Run the harness's rename command without letting it show up as a turn. Without a title it sends
+   * the pending name, if any. Returns false, sending nothing, while the Session is busy: the name is
+   * kept pending instead, because the command would run alongside the live turn, and restoring the
+   * transcript afterwards would discard what that turn streamed meanwhile.
    *
    * The command is delivered the only way a slash command can be, as a prompt, and the harness
    * answers it with a confirmation line. That line is not conversation, so the transcript and todos
    * are captured before and restored after; the session is marked active meanwhile so the harness's
-   * own output is not mistaken for unsolicited streaming.
+   * own output is not mistaken for unsolicited streaming. It holds the prompt gate, so a prompt sent
+   * meanwhile waits for it instead of being queued behind a turn that never settles; the pending
+   * name is read and written inside the gate too, so the newest rename always wins.
    */
-  async #sendNativeSessionName(sessionID, title) {
-    const messagesBefore = structuredClone(this.#messages.get(sessionID) ?? [])
-    const todosBefore = structuredClone(this.#todos.get(sessionID) ?? [])
-    const wasActive = this.#active.has(sessionID)
-    if (!wasActive) this.#active.add(sessionID)
+  #sendNativeSessionName(sessionID, title) {
+    return this.#serializePrompt(sessionID, async () => {
+      title ??= this.#pendingNativeNames.get(sessionID)
+      if (!title) return false
+      if (this.#isBusy(sessionID)) {
+        this.#pendingNativeNames.set(sessionID, title)
+        return false
+      }
+      this.#pendingNativeNames.delete(sessionID)
+      const messagesBefore = structuredClone(this.#messages.get(sessionID) ?? [])
+      const todosBefore = structuredClone(this.#todos.get(sessionID) ?? [])
+      this.#active.add(sessionID)
+      try {
+        await this.#acp.request("session/prompt", {
+          sessionId: sessionID,
+          prompt: [{ type: "text", text: `/${this.#nativeRenameCommand} ${title}` }]
+        }, 300_000)
+      } finally {
+        this.#active.delete(sessionID)
+        this.#messages.set(sessionID, messagesBefore)
+        this.#todos.set(sessionID, todosBefore)
+        this.#chunkMessageIDs.delete(`${sessionID}:user`)
+        this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
+        void this.#runNextQueued(sessionID)
+      }
+      return true
+    })
+  }
+
+  /** Hand a busy Session's new name to the harness now that its turn is over. */
+  async #applyPendingNativeName(sessionID) {
+    if (!this.#pendingNativeNames.has(sessionID)) return
     try {
-      await this.#acp.request("session/prompt", {
-        sessionId: sessionID,
-        prompt: [{ type: "text", text: `/${this.#nativeRenameCommand} ${title}` }]
-      }, 300_000)
-    } finally {
-      if (!wasActive) this.#active.delete(sessionID)
-      this.#messages.set(sessionID, messagesBefore)
-      this.#todos.set(sessionID, todosBefore)
-      this.#chunkMessageIDs.delete(`${sessionID}:user`)
-      this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
+      // Still busy (a queued prompt started): the name stays pending for the next settle.
+      if (!await this.#sendNativeSessionName(sessionID)) return
+      this.#titles.delete(sessionID)
+      await this.#persistTitleIndex()
+      await this.#refreshSessions()
+      this.#persistSnapshot(sessionID)
+      this.#emit("session.updated", sessionID)
+    } catch {
+      // The harness refused it: the Session keeps the name stored here, as before the rename reached it.
     }
   }
 
@@ -1471,8 +1503,8 @@ export class AcpService {
    */
   async #applyNativeSessionName(sessionID, title) {
     try {
-      if (!await this.#nativeRenameAvailable(sessionID)) return
-      await this.#sendNativeSessionName(sessionID, title)
+      // A busy Session keeps the name here until #applyPendingNativeName hands it over.
+      if (!await this.#nativeRenameAvailable(sessionID) || !await this.#sendNativeSessionName(sessionID, title)) return
       this.#titles.delete(sessionID)
       await this.#persistTitleIndex()
       await this.#refreshSessions()
@@ -1553,6 +1585,7 @@ export class AcpService {
     this.#promptedSessions.delete(sessionID)
     this.#queues.delete(sessionID)
     this.#active.delete(sessionID)
+    this.#pendingNativeNames.delete(sessionID)
     this.#acpOpenSessions.delete(sessionID)
     this.#lastActivity.delete(sessionID)
     this.#lastPrompt.delete(sessionID)
@@ -1979,7 +2012,15 @@ export class AcpService {
     })
   }
 
-  async invokeAction(sessionID, actionID) {
+  /**
+   * An action is a slash command sent as a turn of its own, so it holds the prompt gate: a prompt
+   * sent meanwhile waits for it rather than racing it, and one already starting makes it busy.
+   */
+  invokeAction(sessionID, actionID) {
+    return this.#serializePrompt(sessionID, () => this.#invokeAction(sessionID, actionID))
+  }
+
+  async #invokeAction(sessionID, actionID) {
     const available = await this.actions(sessionID)
     if (!available.some((action) => action.id === actionID)) throw new Error(`Harness action is not available: ${actionID}`)
     if (!available.some((action) => action.id === actionID && action.enabled)) throw new Error(`Harness action is disabled: ${actionID}`)
@@ -2019,6 +2060,7 @@ export class AcpService {
     } finally {
       this.#active.delete(sessionID)
       this.#emit("session.updated", sessionID)
+      void this.#runNextQueued(sessionID)
     }
     return {
       action: actionID,
@@ -2354,6 +2396,8 @@ export class AcpService {
       }
     }).finally(() => {
       void this.#settleTurn(sessionID, generation)
+      // A stopped turn never settles; its request ending is when the harness is free for a pending name.
+      if (this.#turnGenerations.get(sessionID) !== generation) void this.#applyPendingNativeName(sessionID)
     })
     return messageID
   }
@@ -2392,6 +2436,7 @@ export class AcpService {
     this.#emit("session.updated", sessionID)
     this.#persistSnapshot(sessionID)
     void this.#runNextQueued(sessionID)
+    void this.#applyPendingNativeName(sessionID)
   }
 
   /**
