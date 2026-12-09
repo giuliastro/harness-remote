@@ -448,9 +448,12 @@ export class AcpClient extends EventEmitter {
       if (message.method === "session/request_permission") {
         if (this.#holdPermissionRequest(message.id, message.params)) {
           const options = Array.isArray(message.params?.options) ? message.params.options : []
-          const canAllow = options.some((option) => option?.kind === "allow_always" || option?.kind === "allow_once")
-          if ((this.#sessionPermissionModes.get(message.params?.sessionId) ?? this.#permissionMode) === "allow" && canAllow) {
-            this.replyPermission(message.id, options.some((option) => option?.kind === "allow_always") ? "always" : "once")
+          // Auto approve is a bridge policy that can switch back to Ask. An adapter may cache
+          // "always" internally and stop asking the bridge even after that switch.
+          const canAllowOnce = options.some((option) => option?.kind === "allow_once"
+            && ["string", "number"].includes(typeof option.optionId))
+          if ((this.#sessionPermissionModes.get(message.params?.sessionId) ?? this.#permissionMode) === "allow" && canAllowOnce) {
+            this.replyPermission(message.id, "once")
           } else {
             this.emit("permission-request", { id: message.id, params: message.params })
           }
@@ -525,7 +528,7 @@ export class AcpClient extends EventEmitter {
       this.#pendingPermissions.delete(id)
       this.#setPermissionWaiting(sessionID, id, false)
       if (pending.child === this.#child && pending.generation === this.#processGeneration && pending.child.stdin?.writable) {
-        pending.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: { outcome: "cancelled" } })}\n`)
+        pending.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } })}\n`)
       }
     }
   }
