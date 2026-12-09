@@ -281,13 +281,10 @@
   padding: 8px 8px 10px;
 }
 
-/* The agent's notes are the point of the section: full-contrast prose, set apart from the final
-   answer only by size and a quiet rule. */
+/* The agent's notes are full-contrast prose, set apart from the final answer by size. */
 .hr-act-note {
   min-width: 0;
-  margin: 4px 4px 4px 9px;
-  padding-left: 12px;
-  border-left: 2px solid var(--td3-blue-border-soft);
+  margin: 4px;
 }
 
 .hr-activity .hr-act-note .uw-markdown {
@@ -532,8 +529,6 @@
 .hr-act-thought-body {
   min-width: 0;
   margin: 2px 4px 8px 32px;
-  padding-left: 11px;
-  border-left: 2px solid var(--td3-border);
 }
 
 .hr-activity .hr-act-thought-body .uw-markdown {

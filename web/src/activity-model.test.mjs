@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import {
-  buildActivityTimeline, currentStep, describeTool, formatSpan, latestNote, summarizeActivity, textValue, toolKind
+  buildActivityTimeline, currentStep, describeTool, formatSpan, latestActivityUpdate, summarizeActivity, textValue, toolKind
 } from "./activity-model.ts"
 
 const tool = (id, extra) => ({ id, type: "tool", ...extra })
@@ -78,7 +78,7 @@ test("the summary counts steps by kind, failed ones included, and spans the turn
   assert.equal(summary.durationMs, 8_500)
 })
 
-test("the live step and the latest note are read from the end of the turn", () => {
+test("the live step and latest readable update are read from the end of the turn", () => {
   const parts = [
     text("n1", "First."),
     tool("a", { tool: "bash", state: { status: "completed" } }),
@@ -86,9 +86,21 @@ test("the live step and the latest note are read from the end of the turn", () =
     tool("b", { tool: "bash", state: { status: "running", input: { command: "npm run build" } } })
   ]
   assert.equal(currentStep(parts)?.kind, "tool")
-  assert.equal(latestNote(parts)?.id, "n2")
+  assert.equal(latestActivityUpdate(buildActivityTimeline(parts)), "Now the build.")
   assert.equal(currentStep([...parts, reasoning("r", "hm", { start: 5 })])?.kind, "thinking")
   assert.equal(currentStep([tool("c", { tool: "bash", state: { status: "completed" } })]), null)
+})
+
+test("the collapsed live update includes PI reasoning and follows the newest narration or thought", () => {
+  const items = buildActivityTimeline([
+    text("n1", "Checking the session."),
+    reasoning("r1", "Inspecting the journal."),
+    reasoning("r2", "Then resuming PI."),
+    tool("t1", { tool: "read", state: { status: "running" } })
+  ])
+  assert.equal(latestActivityUpdate(items), "Inspecting the journal.\n\nThen resuming PI.")
+  assert.equal(latestActivityUpdate(items.filter((item) => item.kind !== "thought")), "Checking the session.", "hidden reasoning stays hidden")
+  assert.equal(latestActivityUpdate(buildActivityTimeline([reasoning("r", "", { start: 1 })])), "", "empty thinking has no preview")
 })
 
 test("durations stay quiet below a second", () => {

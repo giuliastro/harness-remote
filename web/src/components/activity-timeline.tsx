@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
-  buildActivityTimeline, currentStep, describeTool, formatSpan, isThoughtRunning, latestNote, spanMs, startedAt,
+  buildActivityTimeline, currentStep, describeTool, formatSpan, isThoughtRunning, latestActivityUpdate, spanMs, startedAt,
   summarizeActivity, textValue, toolKind, toolStatus, type ActivityItem, type ToolKind
 } from "../activity-model"
 import type { ActivityPreferences } from "../activity-preferences"
@@ -260,15 +260,15 @@ const Note = memo(function Note({ part }: { part: MessagePart }) {
 }, (previous, next) => previous.part.text === next.part.text)
 
 /** The newest update, clipped to its last few lines; the fade marks the clip only when there is one. */
-function LatestNote({ part }: { part: MessagePart }) {
+const LatestUpdate = memo(function LatestUpdate({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const [clipped, setClipped] = useState(false)
   useLayoutEffect(() => {
     const element = ref.current
     if (element) setClipped(element.scrollHeight > element.clientHeight + 1)
-  }, [part.text])
-  return <div className={`hr-act-latest${clipped ? " is-clipped" : ""}`} ref={ref}><Note part={part} /></div>
-}
+  }, [text])
+  return <div className={`hr-act-latest${clipped ? " is-clipped" : ""}`} ref={ref}><div className="hr-act-note"><Markdown text={text} /></div></div>
+})
 
 function visibleItems(parts: MessagePart[], preferences: ActivityPreferences): ActivityItem[] {
   const items = buildActivityTimeline(parts)
@@ -384,7 +384,7 @@ export function ActivitySection({ group, preferences }: { group: ActivityGroupVa
   const collapsedView = running
     ? preferences.live === "latest" || preferences.live === "highlights" ? preferences.live : "none"
     : preferences.finished === "highlights" ? "highlights" : "none"
-  const latest = collapsedView === "latest" ? latestNote(group.parts) : undefined
+  const latest = collapsedView === "latest" ? latestActivityUpdate(items) : ""
   const expandable = items.length > 0
   const detailed = items.some((item) => item.kind === "steps" || item.kind === "thought")
 
@@ -439,7 +439,7 @@ export function ActivitySection({ group, preferences }: { group: ActivityGroupVa
       {open ? null : collapsedView === "highlights" ? (
         <Highlights items={items} running={running} onOpen={() => toggle(true)} />
       ) : latest ? (
-        <LatestNote part={latest} />
+        <LatestUpdate text={latest} />
       ) : null}
     </section>
   )
