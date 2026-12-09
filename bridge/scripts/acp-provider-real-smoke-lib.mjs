@@ -157,7 +157,7 @@ export async function runAcpProviderRealSmoke(providerID, {
     answer = visibleText(page.messages)
     check(answer.includes(afterStopMarker), "same native Session accepts a new prompt after Stop")
 
-    first.acp.close()
+    await first.acp.close()
     first = null
 
     second = runtime()
@@ -175,9 +175,8 @@ export async function runAcpProviderRealSmoke(providerID, {
     failures.push(error instanceof Error ? error.message : String(error))
     console.error(error)
   } finally {
-    first?.acp.close()
-    second?.acp.close()
-    if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true })
+    await Promise.all([first?.acp.close(), second?.acp.close()])
+    if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 
   if (failures.length) {

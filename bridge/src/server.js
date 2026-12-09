@@ -240,6 +240,9 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
   const claudeTranscript = backend === "claude" ? createClaudeTranscriptLocator() : undefined
   const service = new AcpService(serviceAcp, {
     ...serviceOptions,
+    clientPermissionModes: profile.capabilities?.permissions === true,
+    clientPermissionModeOnly: backend === "pi",
+    clientPermissionDefaultMode: profile.permissionMode === "allow" ? "auto" : "ask",
     // Claude Code's transcript records the permission mode of each turn; its ACP adapter reopens
     // every Session in the default mode, so the transcript says which mode to put back.
     nativeModeReader: serviceOptions?.nativeModeReader

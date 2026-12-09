@@ -130,6 +130,32 @@ test("an ACP Session already opened successfully by this daemon can be claimed w
   assert.equal(loadRequests(acp).length, 1)
 })
 
+test("an existing PI-style authoritative journal resumes without the adapter's failing replay", async () => {
+  const acp = new FakeAcp()
+  acp.sessionCapabilities = { resume: {} }
+  const request = acp.request.bind(acp)
+  acp.request = async (method, params) => {
+    if (method === "session/load") throw new Error("Internal error: internal error")
+    if (method === "session/resume") {
+      acp.requests.push([method, params])
+      return { configOptions: [] }
+    }
+    return request(method, params)
+  }
+  const loader = journalLoader()
+  loader.authoritativeHistory = true
+  loader.claimOnLoad = true
+  const service = new AcpService(acp, { historyLoader: loader })
+
+  assert.equal((await service.messages("native-1"))[0].info.id, "persisted-assistant")
+  assert.deepEqual(acp.requests, [], "reading the journal does not open the ACP Session")
+  await service.prompt("native-1", "Continue from PI")
+  assert.equal(acp.requests.filter(([method]) => method === "session/resume").length, 1)
+  assert.equal(loadRequests(acp).length, 0)
+  assert.equal(acp.requests.filter(([method]) => method === "session/prompt").length, 1)
+  assert.equal((await service.listSessions())[0].external, undefined)
+})
+
 test("claim refuses a native Session that no longer exists", async () => {
   const acp = new FakeAcp()
   acp.listSessions = async () => []

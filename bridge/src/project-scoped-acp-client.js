@@ -217,6 +217,13 @@ export class ProjectScopedAcpClient extends EventEmitter {
     return entry.client.notify(method, params)
   }
 
+  setPermissionMode(sessionID, mode) {
+    const root = this.#sessionRoots.get(sessionID)
+    const entry = root ? this.#clients.get(root) : undefined
+    if (!entry) throw new Error("The project adapter is closed; reopen the Session before changing permissions")
+    return entry.client.setPermissionMode(sessionID, mode)
+  }
+
   async close() {
     this.#epoch += 1
     this.#pages.clear()

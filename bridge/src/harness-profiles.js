@@ -38,9 +38,9 @@ const COMMON_CAPABILITIES = {
   permissions: true,
   sessionRename: true,
   sessionDelete: true,
-  // GET/POST /session/:id/mode list and switch the modes the harness itself advertises over ACP
+  // GET/POST /session/:id/mode list and switch the modes the harness advertises over ACP
   // (Claude Code's Manual/Accept edits/Plan/Auto/Bypass, Codex's approval presets, OpenCode's
-  // build/plan). A harness that advertises none answers with an empty list.
+  // build/plan). A permission-capable adapter with no native modes gets bridge-managed Ask/Auto.
   sessionModes: true,
   // What a prompt decoded while the harness is still working does. `steer` posts it into the live
   // turn, where the official adapter documents that behavior; `queue` holds it until that turn
@@ -104,7 +104,7 @@ export const HARNESS_PROFILES = {
   pi: defineAcpProvider({
     id: "pi",
     label: "PI",
-    // @automatalabs/pi-acp embeds PI through its published SDK and runs on Node. Version 0.5.0
+    // @automatalabs/pi-acp embeds PI through its published SDK and runs on Node. Version 0.9.4
     // advertises PI's credential- and provider-filter-aware model catalog directly over ACP, so
     // Harness Remote must not launch a second native `pi` process just to filter membership.
     // npx cannot reliably infer a scoped package's executable from a package spec. Add the package
@@ -114,10 +114,10 @@ export const HARNESS_PROFILES = {
     detectCommands: ["pi"],
     detectExecutable: findPiExecutable,
     launchPriority: 40,
-    args: ["--yes", "--package=@automatalabs/pi-acp@0.5.0", "pi-acp"],
+    args: ["--yes", "--package=@automatalabs/pi-acp@0.9.4", "pi-acp"],
     adapterCommand: "pi-acp",
-    // PI has no ACP mode selector. Auto-approve only explicit ACP allow options;
-    // requests without an allow option still require a user decision.
+    // PI has no native ACP mode selector. The bridge offers per-Session Ask/Auto approve;
+    // Auto approves only a valid advertised allow_once option; allow_always stays manual.
     permissionMode: "allow",
     historyLoader: createPiHistoryLoader(),
     preserveListedTimestamps: true,
@@ -125,7 +125,7 @@ export const HARNESS_PROFILES = {
     // operation and cannot be used as a refresh primitive because PI rejects a second open.
     reloadOnHistoryRefresh: false,
     preferListedTitles: true,
-    // Keep the replay tail for the one real session/load used when the bridge takes ownership to prompt.
+    // Keep the replay tail for older adapters that cannot resume without session/load.
     replaySettleMs: 250,
     // PI can acknowledge session/prompt before its final session/update notifications arrive. Keep
     // that same short drain window around a completed prompt so late reasoning closes as Done.
@@ -139,8 +139,8 @@ export const HARNESS_PROFILES = {
       discovery: "native-list",
       transcript: "native-journal-authoritative",
       externalWriterObservation: "supported-via-journal",
-      continuation: "session-load",
-      writerOwnership: "claim-on-session-load",
+      continuation: "session-resume-when-supported",
+      writerOwnership: "claim-on-session-open",
       stop: "owned-session-native-cancel"
     },
     capabilities: {
@@ -151,9 +151,8 @@ export const HARNESS_PROFILES = {
       actions: false,
       sessionRename: true,
       sessionDelete: true,
-      // pi-acp advertises no session modes, and reopening a Session over ACP only to look for them
-      // can crash its replay ("replayEntry is not a function") on Sessions the journal reads fine.
-      sessionModes: false
+      // These are bridge permission modes; reading them never reopens PI's ACP Session.
+      sessionModes: true
     }
   }),
   claude: defineAcpProvider({
@@ -172,11 +171,8 @@ export const HARNESS_PROFILES = {
     launchPriority: 20,
     // Pinned to avoid the `notarget` scenario that PI hit. Like PI, install the scoped package
     // explicitly and invoke its published binary instead of relying on npx package-spec inference.
-    // 0.63.0 embeds Claude Agent SDK 0.3.220, whose Claude Code core rejects newer advertised
-    // models such as Fable 5.1 at prompt time. 0.75.1 embeds 0.3.257 and retains the adapter's
-    // session-load fixes while keeping the same ACP executable contract. 0.84.0 embeds 0.3.284,
-    // whose model catalog includes Opus 5.5.
-    args: ["--yes", "--package=@agentclientprotocol/claude-agent-acp@0.84.0", "claude-agent-acp"],
+    // 0.115.1 embeds Claude Agent SDK 0.3.337 and retains the adapter's ACP executable contract.
+    args: ["--yes", "--package=@agentclientprotocol/claude-agent-acp@0.115.1", "claude-agent-acp"],
     adapterCommand: "claude-agent-acp",
     // The embedded Agent SDK cannot always find its optional native Claude binary. Point it at the
     // user's installed CLI, which is what the adapter is meant to drive.
@@ -284,7 +280,7 @@ export const HARNESS_PROFILES = {
     command: process.platform === "win32" ? "npx.cmd" : "npx",
     detectCommands: ["opencode2", "opencode"],
     launchPriority: 60,
-    args: ["--yes", "--package=@opencode/cli@2.0.28", "opencode2", "acp"],
+    args: ["--yes", "--package=@opencode/cli@2.4.6", "opencode2", "acp"],
     adapterCommand: "opencode2",
     adapterArgs: ["acp"],
     executableGeneration: 2,
@@ -387,7 +383,7 @@ export const HARNESS_PROFILES = {
     launchPriority: 10,
     // Pinned to avoid the `notarget` scenario that PI hit. Like PI, install the scoped package
     // explicitly and invoke its published binary instead of relying on npx package-spec inference.
-    args: ["--yes", "--package=@agentclientprotocol/codex-acp@1.13.1", "codex-acp"],
+    args: ["--yes", "--package=@agentclientprotocol/codex-acp@2.13.0", "codex-acp"],
     adapterCommand: "codex-acp",
     permissionMode: "prompt",
     // The adapter checks the existing account before each operation. Calling authenticate
@@ -449,7 +445,7 @@ export const HARNESS_PROFILES = {
     command: process.platform === "win32" ? "npx.cmd" : "npx",
     detectCommands: ["dsh", "dsh-acp"],
     launchPriority: 80,
-    args: ["--yes", "--package=@openma/deepseek-harness-acp@0.4.40", "dsh-acp"],
+    args: ["--yes", "--package=@openma/deepseek-harness-acp@0.4.43", "dsh-acp"],
     adapterCommand: "dsh-acp",
     allowPackageFallback: true,
     // On the first npx launch the adapter also unpacks its bundled runtime. Give that cold start

@@ -9,7 +9,7 @@ test("DeepSeek Harness uses the pinned ACP adapter and the native ACP surface", 
 
   assert.equal(provider.label, "DeepSeek Harness")
   assert.equal(provider.command, process.platform === "win32" ? "npx.cmd" : "npx")
-  assert.deepEqual(provider.args, ["--yes", "--package=@openma/deepseek-harness-acp@0.4.40", "dsh-acp"])
+  assert.deepEqual(provider.args, ["--yes", "--package=@openma/deepseek-harness-acp@0.4.43", "dsh-acp"])
   assert.equal(provider.adapterCommand, "dsh-acp")
   assert.equal(provider.allowPackageFallback, true)
   assert.deepEqual(provider.detectCommands, ["dsh", "dsh-acp"])
@@ -51,7 +51,7 @@ test("an installed dsh-acp is preferred over the npx package fallback", () => {
     resolveAcpLaunch(harnessProfile("deepseek"), { find: () => undefined }),
     {
       command: process.platform === "win32" ? "npx.cmd" : "npx",
-      args: ["--yes", "--package=@openma/deepseek-harness-acp@0.4.40", "dsh-acp"],
+      args: ["--yes", "--package=@openma/deepseek-harness-acp@0.4.43", "dsh-acp"],
       source: "npx"
     }
   )

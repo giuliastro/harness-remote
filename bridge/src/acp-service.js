@@ -723,6 +723,9 @@ export class AcpService {
   // The mode a Session last ran a turn in, read from the harness's own transcript (Claude Code):
   // `(sessionID, cwd) => ({ modeId, at })`. A reopened Session goes back to it instead of the default.
   #nativeModeReader
+  #clientPermissionModes
+  #clientPermissionModeOnly
+  #clientPermissionDefaultMode
   // The mode last picked in Harness Remote for any Session of this harness: what a new Session starts
   // in, the way a harness's own default mode setting works.
   #preferredMode
@@ -835,6 +838,9 @@ export class AcpService {
     snapshotDirectory,
     historyLoader,
     nativeModeReader,
+    clientPermissionModes = false,
+    clientPermissionModeOnly = false,
+    clientPermissionDefaultMode = "ask",
     preserveListedTimestamps = false,
     reloadOnHistoryRefresh = true,
     replaySettleMs = 0,
@@ -918,6 +924,9 @@ export class AcpService {
     this.#snapshotDirectory = snapshotDirectory
     this.#historyLoader = historyLoader
     this.#nativeModeReader = typeof nativeModeReader === "function" ? nativeModeReader : undefined
+    this.#clientPermissionModes = clientPermissionModes === true
+    this.#clientPermissionModeOnly = clientPermissionModeOnly === true
+    this.#clientPermissionDefaultMode = clientPermissionDefaultMode === "auto" ? "auto" : "ask"
     this.#preserveListedTimestamps = preserveListedTimestamps
     this.#reloadOnHistoryRefresh = reloadOnHistoryRefresh
     this.#replaySettleMs = replaySettleMs
@@ -1797,6 +1806,10 @@ export class AcpService {
    * the same open a model switch or a rename already pays for.
    */
   async modes(sessionID, { load = false } = {}) {
+    if (this.#clientPermissionModeOnly) {
+      await this.#restoreModeIndex()
+      return this.#clientPermissionModeState(sessionID)
+    }
     // The app reads this on every reconcile tick, so the plain read only looks at what is already in
     // memory; validating the Session would re-list the harness's Sessions on some profiles.
     if (load) {
@@ -1806,6 +1819,10 @@ export class AcpService {
     const loaded = this.#configOptions.has(sessionID) || this.#legacyModes.has(sessionID)
     const state = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
     if (state) return { loaded, currentModeId: state.currentModeId, modes: state.modes }
+    if ((loaded || this.#loaded.has(sessionID)) && this.#clientPermissionModes) {
+      await this.#restoreModeIndex()
+      return this.#clientPermissionModeState(sessionID)
+    }
     if (!loaded) {
       // Not opened yet: answer with the mode opening it would put it in, so the control shows the
       // Session's mode instead of "Choose mode" until someone clicks it.
@@ -1813,6 +1830,13 @@ export class AcpService {
       if (predicted) return { loaded, ...predicted }
     }
     return { loaded, modes: [] }
+  }
+
+  #clientPermissionModeState(sessionID) {
+    return { loaded: true, currentModeId: this.#modeChoices.get(sessionID) ?? this.#clientPermissionDefaultMode, modes: [
+      { id: "ask", name: "Ask", description: "Ask before each ACP tool request" },
+      { id: "auto", name: "Auto approve", description: "Approve ACP tool requests automatically", unrestricted: true }
+    ] }
   }
 
   async #predictedModes(sessionID) {
@@ -1859,9 +1883,24 @@ export class AcpService {
     if (typeof modeID !== "string" || !modeID) throw new Error("A mode id is required")
     await this.#restoreModeIndex()
     await this.#requireSession(sessionID)
+    if (this.#clientPermissionModeOnly) {
+      if (modeID !== "ask" && modeID !== "auto") throw new Error(`Harness mode is not available: ${modeID}`)
+      this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
+      this.#chooseMode(sessionID, modeID)
+      this.#preferredMode = modeID
+      await this.#persistModeIndex()
+      this.#emit("session.updated", sessionID)
+      return this.modes(sessionID)
+    }
     await this.#withNativeSession(sessionID, async () => {
       await this.#loadForConfigOptions(sessionID)
-      await this.#applyMode(sessionID, modeID)
+      const native = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
+      if (!native && this.#clientPermissionModes) {
+        if (modeID !== "ask" && modeID !== "auto") throw new Error(`Harness mode is not available: ${modeID}`)
+        this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
+      } else {
+        await this.#applyMode(sessionID, modeID)
+      }
     })
     this.#chooseMode(sessionID, modeID)
     this.#preferredMode = modeID
@@ -1928,7 +1967,22 @@ export class AcpService {
    */
   async #applyPreferredMode(sessionID) {
     await this.#restoreModeIndex()
+    if (this.#clientPermissionModeOnly) {
+      const modeID = this.#preferredMode === "ask" ? "ask" : "auto"
+      this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
+      this.#chooseMode(sessionID, modeID)
+      await this.#persistModeIndex()
+      return
+    }
     const created = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
+    if (!created && this.#clientPermissionModes) {
+      const modeID = this.#preferredMode === "auto" || this.#preferredMode === "ask"
+        ? this.#preferredMode : this.#clientPermissionDefaultMode
+      this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
+      this.#chooseMode(sessionID, modeID)
+      await this.#persistModeIndex()
+      return
+    }
     await this.#rememberModeCatalog(created, { created: true })
     const preferred = this.#preferredMode
     if (!preferred) return
@@ -1951,7 +2005,17 @@ export class AcpService {
   async #restoreModeChoice(sessionID) {
     // Loaded first: remembering the catalog writes the index, which must not drop stored choices.
     await this.#restoreModeIndex()
+    if (this.#clientPermissionModeOnly) {
+      const modeID = this.#modeChoices.get(sessionID) ?? this.#clientPermissionDefaultMode
+      this.#acp.setPermissionMode(sessionID, modeID === "ask" ? "prompt" : "allow")
+      return
+    }
     const state = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
+    if (!state && this.#clientPermissionModes) {
+      const modeID = this.#modeChoices.get(sessionID) ?? this.#clientPermissionDefaultMode
+      this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
+      return
+    }
     // Just reopened, so the harness reports its own default here.
     await this.#rememberModeCatalog(state)
     const { choice, fromHarness } = await this.#modeToRestore(sessionID)
@@ -3372,14 +3436,18 @@ export class AcpService {
    * it flattens into `user_message_chunk`s. For a Session whose transcript already came from the
    * journal that replay is pure cost - minutes of notifications on a long conversation - and pure
    * harm, because the ids it invents do not match the ones the app was just given, and the
-   * pseudo-user messages in it are not turns anyone typed.
+   * pseudo-user messages in it are not turns anyone typed. PI also has an authoritative journal,
+   * and its adapter can fail while replaying a session created by a newer native PI release.
    *
    * ACP's own answer to this is `session/resume`, which opens the same stored Session and returns
    * the same `configOptions` with no replay at all. It is used only when the running adapter
    * advertised it, so an older build of the same harness still opens through `session/load`.
    */
   async #openWithoutReplay(sessionID, session) {
-    if (!this.#journalSeedsOwnedTranscript()) return false
+    if (!this.#historyLoader || (
+      !this.#journalSeedsOwnedTranscript()
+      && !(this.#historyLoader.authoritativeHistory && this.#historyLoader.claimOnLoad)
+    )) return false
     if (!this.#acp.sessionCapabilities?.resume) return false
     const result = await this.#acp.request(
       "session/resume",
@@ -3387,6 +3455,7 @@ export class AcpService {
       300_000
     )
     this.#acpOpenSessions.add(sessionID)
+    if (this.#historyLoader.claimOnLoad) this.#ownedSessions.add(sessionID)
     this.#rememberSessionConfiguration(sessionID, result)
     await this.#restoreModeChoice(sessionID)
     this.#loaded.add(sessionID)

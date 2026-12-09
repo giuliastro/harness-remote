@@ -302,11 +302,19 @@ export function currentStep(parts: MessagePart[]): CurrentStep | null {
   return null
 }
 
-/** The most recent thing the agent said to the user, for the live "latest update" view. */
-export function latestNote(parts: MessagePart[]): MessagePart | undefined {
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    const part = parts[index]
-    if (part.type === "text" && hasText(part)) return part
+/** Latest readable live update, whether it arrived as narration or as reasoning. The caller passes
+ *  only items allowed by the reader's reasoning preference. */
+export function latestActivityUpdate(items: ActivityItem[]): string {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]
+    if (item.kind === "note") {
+      const text = item.part.text?.trim()
+      if (text) return text
+    }
+    if (item.kind === "thought") {
+      const text = item.parts.map((part) => part.text?.trim() || "").filter(Boolean).join("\n\n")
+      if (text) return text
+    }
   }
-  return undefined
+  return ""
 }

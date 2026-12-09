@@ -43,7 +43,7 @@ test("configures a non-OMP ACP adapter command and arguments", () => {
 })
 
 test("selects PI defaults for the ACP backend", () => {
-  const expectedArgs = ["--yes", "--package=@automatalabs/pi-acp@0.5.0", "pi-acp"]
+  const expectedArgs = ["--yes", "--package=@automatalabs/pi-acp@0.9.4", "pi-acp"]
   assert.deepEqual(parseConfig(["--backend", "pi"], {}).backend, "pi")
   assert.equal(parseConfig(["--backend", "pi"], {}).acpCommand, process.platform === "win32" ? "npx.cmd" : "npx")
   assert.deepEqual(parseConfig(["--backend", "pi"], {}).acpArgs, expectedArgs)
@@ -52,7 +52,7 @@ test("selects PI defaults for the ACP backend", () => {
 })
 
 test("selects Codex defaults for the ACP backend", () => {
-  const expectedArgs = ["--yes", "--package=@agentclientprotocol/codex-acp@1.13.1", "codex-acp"]
+  const expectedArgs = ["--yes", "--package=@agentclientprotocol/codex-acp@2.13.0", "codex-acp"]
   const withoutInstalledAdapter = { resolveLaunch: profile => ({ command: profile.command, args: profile.args }) }
   assert.deepEqual(parseConfig(["--backend", "codex"], {}, withoutInstalledAdapter).backend, "codex")
   assert.equal(parseConfig(["--backend", "codex"], {}, withoutInstalledAdapter).acpCommand, process.platform === "win32" ? "npx.cmd" : "npx")
@@ -67,7 +67,7 @@ test("selects OpenCode 2 package fallback and MiMo native ACP defaults", () => {
   const openCode2 = parseConfig(["--backend", "opencode2"], {}, { resolveLaunch: (profile) => ({ command: profile.command, args: profile.args }) })
   assert.equal(openCode2.backend, "opencode2")
   assert.equal(openCode2.acpCommand, process.platform === "win32" ? "npx.cmd" : "npx")
-  assert.deepEqual(openCode2.acpArgs, ["--yes", "--package=@opencode/cli@2.0.28", "opencode2", "acp"])
+  assert.deepEqual(openCode2.acpArgs, ["--yes", "--package=@opencode/cli@2.4.6", "opencode2", "acp"])
 
   const mimo = parseConfig(["--backend", "mimo"], {}, uninstalled)
   assert.equal(mimo.backend, "mimo")

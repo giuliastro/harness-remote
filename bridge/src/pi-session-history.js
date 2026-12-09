@@ -12,7 +12,18 @@ function defaultSessionRoot() {
   return path.join(agentDir, "sessions")
 }
 
-function messageParts(content, messageID) {
+function toolResult(record) {
+  if (record?.type !== "message" || record.message?.role !== "toolResult") return undefined
+  const callID = record.message.toolCallId
+  if (typeof callID !== "string" || !callID) return undefined
+  const output = Array.isArray(record.message.content)
+    ? record.message.content.flatMap((item) => item?.type === "text" && typeof item.text === "string" ? [item.text] : []).join("\n")
+    : ""
+  const ended = Date.parse(record.timestamp ?? "")
+  return { callID, output, isError: record.message.isError === true, ended: Number.isFinite(ended) ? ended : undefined }
+}
+
+function messageParts(content, messageID, results = new Map(), started) {
   if (typeof content === "string") return content ? [{ id: `${messageID}:text:0`, messageID, type: "text", text: content }] : []
   if (!Array.isArray(content)) return []
   return content.flatMap((item, index) => {
@@ -25,6 +36,23 @@ function messageParts(content, messageID) {
     if (item?.type === "image" && typeof item.data === "string" && item.data) {
       const mime = typeof item.mimeType === "string" && item.mimeType ? item.mimeType : "image/png"
       return [{ id: `${messageID}:file:${index}`, messageID, type: "file", mime, url: `data:${mime};base64,${item.data}` }]
+    }
+    if (item?.type === "toolCall" && typeof item.id === "string" && item.id) {
+      const result = results.get(item.id)
+      return [{
+        id: `${messageID}:tool:${index}`,
+        messageID,
+        type: "tool",
+        tool: typeof item.name === "string" && item.name ? item.name : "tool",
+        callID: item.id,
+        state: {
+          status: result ? result.isError ? "error" : "completed" : "incomplete",
+          input: item.arguments && typeof item.arguments === "object" ? item.arguments : {},
+          title: typeof item.name === "string" && item.name ? item.name : "tool",
+          ...(result?.output ? { output: result.output } : {}),
+          time: { start: started, ...(result?.ended ? { end: result.ended } : {}) }
+        }
+      }]
     }
     return []
   })
@@ -43,18 +71,18 @@ function messageError(message) {
   return { name: "HarnessTurnError", message: detail }
 }
 
-function messageEnvelope(record, sessionID) {
+function messageEnvelope(record, sessionID, results) {
   if (record?.type !== "message") return undefined
   const role = record.message?.role
   if (role !== "user" && role !== "assistant") return undefined
   const messageID = record.id
   if (typeof messageID !== "string") return undefined
-  const parts = messageParts(record.message?.content, messageID)
+  const created = Date.parse(record.timestamp ?? "")
+  const parts = messageParts(record.message?.content, messageID, results, Number.isFinite(created) ? created : undefined)
   const error = messageError(record.message)
   // A Stop is journalled as an aborted reply: not an error, but the turn did not finish.
   const interrupted = role === "assistant" && record.message?.stopReason === "aborted"
   if (parts.length === 0 && !error && !interrupted) return undefined
-  const created = Date.parse(record.timestamp ?? "")
   return {
     info: {
       id: messageID,
@@ -146,6 +174,7 @@ async function readPiPage(file, sessionID, { limit = 100, before } = {}) {
     let done = false
     let selectedModel
     let selectedVariant
+    const results = new Map()
 
     const visit = (line, offset) => {
       const record = parseRecordBuffer(line)
@@ -162,7 +191,9 @@ async function readPiPage(file, sessionID, { limit = 100, before } = {}) {
       selectedModel ??= modelSelectionFromRecord(record)
       selectedVariant ??= thinkingLevelFromRecord(record)
       target = typeof record.parentId === "string" && record.parentId ? record.parentId : undefined
-      const message = messageEnvelope(record, sessionID)
+      const result = toolResult(record)
+      if (result) results.set(result.callID, result)
+      const message = messageEnvelope(record, sessionID, results)
       if (message) {
         if (messages.length < boundedLimit) {
           messages.push(message)
@@ -238,9 +269,13 @@ export function createPiHistoryLoader(sessionRoot = defaultSessionRoot()) {
       current = typeof current.parentId === "string" ? byID.get(current.parentId) : undefined
     }
     branch.reverse()
+    const results = new Map(branch.flatMap((record) => {
+      const result = toolResult(record)
+      return result ? [[result.callID, result]] : []
+    }))
 
     return branch.flatMap((record) => {
-      const message = messageEnvelope(record, sessionID)
+      const message = messageEnvelope(record, sessionID, results)
       return message ? [message] : []
     })
   }

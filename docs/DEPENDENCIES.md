@@ -97,7 +97,7 @@ This is the only dependency that is neither ours nor first-party, and the one to
 - **Adapter:** [`@automatalabs/pi-acp`](https://www.npmjs.com/package/@automatalabs/pi-acp),
   Apache-2.0, in [`VikashLoomba/agentprism-workflows`](https://github.com/VikashLoomba/agentprism-workflows)
   under `packages/pi-acp`. Single maintainer (`automatalabsteam`).
-- **Pinned to `0.5.0`** in `bridge/src/harness-profiles.js`.
+- **Pinned to `0.9.4`** in `bridge/src/harness-profiles.js`.
 - **It is young and moves fast:** first published 2026-07-16, eleven versions in the following ten
   days. Treat a bump as a change worth testing, not a routine refresh.
 
@@ -137,7 +137,7 @@ party entirely.
 ### Claude Code — ACP over stdio, via the official adapter
 
 - **Adapter:** [`@agentclientprotocol/claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp),
-  which wraps the Claude Agent SDK and speaks ACP over stdio. **Pinned to `0.84.0`** in
+  which wraps the Claude Agent SDK and speaks ACP over stdio. **Pinned to `0.115.1`** in
   `bridge/src/harness-profiles.js`.
 - **Authentication:** the host must already have `claude login` credentials or
   `ANTHROPIC_API_KEY` available to the adapter. The bridge does not manage Claude credentials.
@@ -178,7 +178,7 @@ expose agent selection, server slash commands or VCS/diff for this backend.
 ### Codex — ACP over stdio, via the official adapter
 
 - **Adapter:** [`@agentclientprotocol/codex-acp`](https://www.npmjs.com/package/@agentclientprotocol/codex-acp),
-  published by the Agent Client Protocol project, MIT. **Pinned to `1.13.1`** in
+  published by the Agent Client Protocol project, MIT. **Pinned to `2.13.0`** in
   `bridge/src/harness-profiles.js`.
 - **The adapter embeds `@openai/codex`**, so no separate Codex installation is needed on the host —
   but its optional native binary dependency must be present. Discovery first honors `CODEX_PATH`,
@@ -223,7 +223,7 @@ rollout record shape, and any new `sessionUpdate` / notification shape.
 ### DeepSeek Harness (DSH) — ACP over stdio, via a third-party adapter
 
 - **Adapter:** [`@openma/deepseek-harness-acp`](https://www.npmjs.com/package/@openma/deepseek-harness-acp),
-  MIT, **pinned to `0.4.40`** in `bridge/src/harness-profiles.js`. The package publishes `dsh-acp`
+  MIT, **pinned to `0.4.43`** in `bridge/src/harness-profiles.js`. The package publishes `dsh-acp`
   and embeds a standalone DeepSeek Harness runtime (`@deepseek-ai/dsh`), so no separate `dsh`
   install is required. An installed `dsh-acp` on PATH is preferred; otherwise `npx` fetches the
   pinned package.
@@ -254,6 +254,9 @@ rollout record shape, and any new `sessionUpdate` / notification shape.
 `effort` option id, and the steering response shape.
 
 ### OpenCode 2 — native default effort
+
+The ACP profile fetches the published `@opencode/cli@2.4.6` package through `npx` when no
+verified local OpenCode 2 executable is available.
 
 Observed with OpenCode 2.0.11: both ACP session config and native session export may report
 `default` as the selected effort even when it is absent from selectable model variants. Restoring

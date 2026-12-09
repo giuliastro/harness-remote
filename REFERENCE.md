@@ -290,7 +290,7 @@ The default ACP launch is `omp acp`. The bridge can launch another ACP adapter w
 npx --yes ./bridge \
   --acp-command npx \
   --acp-arg --yes \
-  --acp-arg --package=@automatalabs/pi-acp@0.5.0 \
+  --acp-arg --package=@automatalabs/pi-acp@0.9.4 \
   --acp-arg pi-acp
 ```
 
@@ -423,7 +423,7 @@ npx --yes ./bridge \
   --root "$HOME/Software"
 ```
 
-The `pi` backend defaults to `npx --yes --package=@automatalabs/pi-acp@0.5.0 pi-acp`. The version is pinned
+The `pi` backend defaults to `npx --yes --package=@automatalabs/pi-acp@0.9.4 pi-acp`. The version is pinned
 deliberately: an unpinned default failed with `notarget` when an upstream release appeared in
 the registry index before its tarball could be fetched. Use `--acp-command` and repeated
 `--acp-arg` options to track a newer adapter, or to launch one installed globally or from a
@@ -479,7 +479,7 @@ npx --yes ./bridge \
   --root "$HOME/Software"
 ```
 
-The `claude` backend defaults to `npx -y @agentclientprotocol/claude-agent-acp@0.84.0`.
+The `claude` backend defaults to `npx -y @agentclientprotocol/claude-agent-acp@0.115.1`.
 The version is pinned to avoid the same `notarget` issue that motivated pinning the
 PI adapter. Use `--acp-command` and repeated `--acp-arg` options to track a newer
 adapter. The first start downloads the adapter, which is why the handshake allows 90s.
@@ -561,7 +561,7 @@ npx --yes ./bridge \
   --root "$HOME/Software"
 ```
 
-The `codex` backend defaults to `npx -y @agentclientprotocol/codex-acp@1.13.1` and authenticates
+The `codex` backend defaults to `npx -y @agentclientprotocol/codex-acp@2.13.0` and authenticates
 through the adapter's ChatGPT method, so a `codex login` on the host machine is what the bridge
 uses — an `OPENAI_API_KEY` environment variable works too, but is not required and is not preferred.
 The version is pinned to avoid the same `notarget` issue that motivated pinning the PI adapter. Use
