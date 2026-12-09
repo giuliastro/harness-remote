@@ -4,6 +4,7 @@ import path from "node:path"
 import { CachedCatalog } from "./agent-model-catalog.js"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { findExecutable } from "./executable-discovery.js"
+import { windowsShimInvocation } from "./windows-command.js"
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_HEADER_BYTES = 8 * 1024
@@ -64,11 +65,11 @@ export class CopilotSdkClient extends EventEmitter {
     const windowsShell = process.platform === "win32"
       && this.#spawn === spawn
       && /\.(cmd|bat)$/i.test(command)
-    const executable = windowsShell ? process.env.ComSpec ?? "cmd.exe" : command
-    const executableArgs = windowsShell ? ["/d", "/s", "/c", command, ...args] : args
+    const launch = windowsShell ? windowsShimInvocation(command, args) : { command, args }
     let child
     try {
-      child = this.#spawn(executable, executableArgs, {
+      child = this.#spawn(launch.command, launch.args, {
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         env: withoutGatewayCredentials({ ...process.env, ...this.#environment })

@@ -106,9 +106,21 @@ function versionAtLeast(version, minimum) {
   return true
 }
 
+// npm installs these tools as `.cmd` shims, which need cmd.exe. Node's shell joins the line
+// unquoted and `cmd /s /c` strips its outer quotes, so a path with a space breaks unless each part
+// is quoted. Kept local: plugins run standalone and do not import bridge internals.
+function windowsCommandLine(command, args) {
+  return [command, ...args].map((value) => {
+    if (/["\r\n]/.test(value)) throw new Error(`Cannot pass ${JSON.stringify(value)} through cmd.exe`)
+    // A trailing backslash would otherwise escape the closing quote for the program's own parser.
+    return `"${value.replace(/\\+$/, "$&$&")}"`
+  }).join(" ")
+}
+
 async function run(command, args, { cwd, env, timeout = 30_000 } = {}) {
+  const windows = process.platform === "win32"
   try {
-    const result = await execFileAsync(command, args, {
+    const result = await execFileAsync(windows ? windowsCommandLine(command, args) : command, windows ? [] : args, {
       cwd,
       env: {
         ...process.env,
@@ -119,7 +131,7 @@ async function run(command, args, { cwd, env, timeout = 30_000 } = {}) {
       timeout,
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
-      ...(process.platform === "win32" ? { shell: true } : {})
+      ...(windows ? { shell: true } : {})
     })
     return { code: 0, stdout: result.stdout, stderr: result.stderr }
   } catch (error) {

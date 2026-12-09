@@ -1,16 +1,18 @@
 import { spawnSync } from "node:child_process"
 import { findExecutable } from "./executable-discovery.js"
+import { windowsShimInvocation } from "./windows-command.js"
 
 const COMMANDS = ["opencode2", "opencode-legacy", "opencode1", "opencode"]
 
 /** Only a successful, bounded version probe identifies the shared executable's generation. */
 export function readOpenCodeVersion(command, { platform = process.platform, environment = process.env, run = spawnSync } = {}) {
   const shim = platform === "win32" && /\.(?:cmd|bat)$/i.test(command)
-  const result = run(shim ? environment.ComSpec ?? "cmd.exe" : command,
-    shim ? ["/d", "/s", "/c", command, "--version"] : ["--version"], {
-      encoding: "utf8", timeout: 3_000, maxBuffer: 16_384, windowsHide: true,
-      stdio: ["ignore", "pipe", "ignore"], env: environment
-    })
+  const launch = shim ? windowsShimInvocation(command, ["--version"], environment) : { command, args: ["--version"] }
+  const result = run(launch.command, launch.args, {
+    encoding: "utf8", timeout: 3_000, maxBuffer: 16_384, windowsHide: true,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments,
+    stdio: ["ignore", "pipe", "ignore"], env: environment
+  })
   return !result.error && result.status === 0 ? result.stdout.trim() : ""
 }
 

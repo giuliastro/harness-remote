@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { ownChildProcess } from "./managed-child-process.js"
+import { windowsShimInvocation } from "./windows-command.js"
 
 // OpenCode's standalone export streams the JSON to stdout and can exit 0 with a truncated document
 // when several exports of the same Session overlap, which happens while the app polls a live turn.
@@ -96,9 +97,9 @@ export function createOpenCode2HistoryLoader({ command = "opencode2", args = ["a
     // OpenCode's exporter can exit 0 with a truncated document when stdout is a pipe: a large
     // Session loses its tail and cannot be parsed. Hand the child a real file descriptor instead,
     // where the same export is written completely, then read the finished file.
-    const child = ownChildProcess(spawn(shim ? process.env.ComSpec ?? "cmd.exe" : command,
-      shim ? ["/d", "/s", "/c", command, ...exportArgs] : exportArgs,
-      { stdio: ["ignore", output.fd, "pipe"], windowsHide: true, env: withoutGatewayCredentials() }))
+    const launch = shim ? windowsShimInvocation(command, exportArgs) : { command, args: exportArgs }
+    const child = ownChildProcess(spawn(launch.command, launch.args,
+      { stdio: ["ignore", output.fd, "pipe"], windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments, env: withoutGatewayCredentials() }))
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
