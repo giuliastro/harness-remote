@@ -56,7 +56,10 @@ function writeLog(chunk) {
 }
 
 writeFileSync(logPath, "")
-const child = spawn(cli, ["ui", "--no-open"], {
+const shell = process.platform === "win32" && /\.cmd$/i.test(cli)
+// Node's shell joins the line unquoted and `cmd /s /c` strips its outer quotes, so a `.cmd` path
+// with a space ("C:\Users\John Smith\...") must carry its own quotes.
+const child = spawn(shell ? `"${cli}" ui --no-open` : cli, shell ? [] : ["ui", "--no-open"], {
   cwd: home || undefined,
   env: {
     ...process.env,
@@ -65,7 +68,7 @@ const child = spawn(cli, ["ui", "--no-open"], {
   stdio: ["ignore", "pipe", "pipe"],
   detached: process.platform !== "win32",
   windowsHide: true,
-  shell: process.platform === "win32" && /\.cmd$/i.test(cli)
+  shell
 })
 
 function removeOwnState() {

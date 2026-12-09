@@ -251,6 +251,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     requireExistingDirectory: profile.requireExistingDirectory,
     actionProviders: profile.actionProviders,
     preferListedTitles: profile.preferListedTitles,
+    listedTitle: profile.listedTitle,
     nativeRenameCommand: profile.nativeRenameCommand,
     journalPageWhileOwned: profile.journalPageWhileOwned !== false,
     replayAuthoritative: profile.replayAuthoritative === true,
@@ -345,6 +346,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
       .filter((session) => !directory || sameListedDirectory(session.cwd, directory))
       .filter((session) => !hiddenSessionIDs?.has(session.sessionId))
       .filter((session) => !deletedSessionIDs.has(session.sessionId))
+      .map((session) => profile.listedTitle ? { ...session, title: profile.listedTitle(session.title) } : session)
     const owned = service.ownedSessionIndex(directory)
     const historyUpdatedAtByID = new Map()
     if (includeIndexMetadata && historyActivityAt) {

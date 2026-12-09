@@ -263,16 +263,31 @@ function endpointIdentity(machine: WorkspaceMachine): string {
   return machineBaseUrl(machine.config).toLowerCase()
 }
 
-/** Pairing may be repeated after the old grant expires. Re-pairing the same physical machine or
- * endpoint updates credentials in place instead of duplicating the machine and breaking local keys. */
+/** Re-pairing the same endpoint updates credentials in place instead of duplicating the machine and
+ * breaking local keys. Only the endpoint identifies a saved machine: the id is whatever the claimed
+ * server reports, so matching on it would let any server take over another saved machine. */
 export function upsertPairedMachine(machines: WorkspaceMachine[], paired: WorkspaceMachine): WorkspaceMachine[] {
   const endpoint = endpointIdentity(paired)
-  const index = machines.findIndex((machine) => machine.id === paired.id || endpointIdentity(machine) === endpoint)
-  if (index < 0) return [...machines, paired]
+  const index = machines.findIndex((machine) => endpointIdentity(machine) === endpoint)
+  if (index < 0) {
+    const id = machines.some((machine) => machine.id === paired.id)
+      ? globalThis.crypto?.randomUUID?.() ?? `machine-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      : paired.id
+    return [...machines, { ...paired, id }]
+  }
   const current = machines[index]
   const next = [...machines]
   next[index] = { ...paired, id: current.id }
   return next
+}
+
+/** The saved address a pairing left alone because only the server-reported id matched it: the same
+ * computer at an older address, or another server claiming its id. Only the user can tell which. */
+export function pairedMachineSavedElsewhere(machines: WorkspaceMachine[], paired: WorkspaceMachine): string | undefined {
+  const endpoint = endpointIdentity(paired)
+  if (machines.some((machine) => endpointIdentity(machine) === endpoint)) return undefined
+  const saved = machines.find((machine) => machine.id === paired.id)
+  return saved ? machineBaseUrl(saved.config) : undefined
 }
 
 /** Capacitor receives both warm appUrlOpen activations and cold launch URLs. Duplicate delivery is

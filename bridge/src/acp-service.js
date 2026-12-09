@@ -748,11 +748,13 @@ export class AcpService {
   #acpOpenSessions = new Set()
   #promptAcknowledgements = new Map()
   #titles = new Map()
+  /** A name a busy Session was given, handed to the harness once the Session is idle. */
+  #pendingNativeNames = new Map()
   #titleIndexLoaded = false
   #titleIndexLoading
   #titleIndexWrite = Promise.resolve()
   #deletedSessions = new Set()
-  #deletedSessionIndexLoaded = false
+  #deletedSessionIndexLoading
   #deletedSessionIndexWrite = Promise.resolve()
   #queues = new Map()
   #active = new Set()
@@ -805,6 +807,7 @@ export class AcpService {
   #replaySettleMs
   #promptSettleMs
   #preferListedTitles
+  #listedTitle
   #nativeRenameCommand
   #journalPageWhileOwned
   #replayAuthoritative
@@ -841,6 +844,8 @@ export class AcpService {
     // permanent Activity spinner.
     promptSettleMs = 0,
     preferListedTitles = false,
+    /** Turns a title from the harness's listing into the one the app shows (OMP drops its title card). */
+    listedTitle,
     nativeRenameCommand,
     /**
      * Whether a paged read of a Session this bridge owns may still be answered from the harness's
@@ -918,6 +923,7 @@ export class AcpService {
     this.#replaySettleMs = replaySettleMs
     this.#promptSettleMs = promptSettleMs
     this.#preferListedTitles = preferListedTitles
+    this.#listedTitle = typeof listedTitle === "function" ? listedTitle : undefined
     this.#nativeRenameCommand = nativeRenameCommand
     this.#journalPageWhileOwned = journalPageWhileOwned
     this.#replayAuthoritative = replayAuthoritative
@@ -1259,7 +1265,7 @@ export class AcpService {
       const updatedAt = this.#preserveListedTimestamps && known?.updatedAt
         ? known.updatedAt
         : session.updatedAt ?? known?.updatedAt ?? new Date().toISOString()
-      const normalized = { ...session, updatedAt }
+      const normalized = { ...session, updatedAt, ...(this.#listedTitle ? { title: this.#listedTitle(session.title) } : {}) }
       this.#sessions.set(normalized.sessionId, normalized)
       return normalized
     })
@@ -1388,8 +1394,7 @@ export class AcpService {
       )
     }
 
-    if (await this.#nativeRenameAvailable(sessionID)) {
-      await this.#sendNativeSessionName(sessionID, normalized)
+    if (await this.#nativeRenameAvailable(sessionID) && await this.#sendNativeSessionName(sessionID, normalized)) {
       this.#titles.delete(sessionID)
       await this.#persistTitleIndex()
       await this.#refreshSessions()
@@ -1436,29 +1441,63 @@ export class AcpService {
   }
 
   /**
-   * Run the harness's rename command without letting it show up as a turn.
+   * Run the harness's rename command without letting it show up as a turn. Without a title it sends
+   * the pending name, if any. Returns false, sending nothing, while the Session is busy: the name is
+   * kept pending instead, because the command would run alongside the live turn, and restoring the
+   * transcript afterwards would discard what that turn streamed meanwhile.
    *
    * The command is delivered the only way a slash command can be, as a prompt, and the harness
    * answers it with a confirmation line. That line is not conversation, so the transcript and todos
    * are captured before and restored after; the session is marked active meanwhile so the harness's
-   * own output is not mistaken for unsolicited streaming.
+   * own output is not mistaken for unsolicited streaming. It holds the prompt gate, so a prompt sent
+   * meanwhile waits for it instead of being queued behind a turn that never settles; the pending
+   * name is read and written inside the gate too, so the newest rename always wins.
    */
-  async #sendNativeSessionName(sessionID, title) {
-    const messagesBefore = structuredClone(this.#messages.get(sessionID) ?? [])
-    const todosBefore = structuredClone(this.#todos.get(sessionID) ?? [])
-    const wasActive = this.#active.has(sessionID)
-    if (!wasActive) this.#active.add(sessionID)
+  #sendNativeSessionName(sessionID, title) {
+    return this.#serializePrompt(sessionID, async () => {
+      title ??= this.#pendingNativeNames.get(sessionID)
+      if (!title) return false
+      if (this.#isBusy(sessionID)) {
+        this.#pendingNativeNames.set(sessionID, title)
+        return false
+      }
+      this.#pendingNativeNames.delete(sessionID)
+      // A stopped or timed-out turn stays open in the agent until it answers; wait for that as a new
+      // turn does, so the command neither lands in that turn nor discards its last output.
+      const previous = this.#promptsInFlight.get(sessionID)
+      if (previous) await settleWithin(previous, PREVIOUS_TURN_WAIT_MS)
+      const messagesBefore = structuredClone(this.#messages.get(sessionID) ?? [])
+      const todosBefore = structuredClone(this.#todos.get(sessionID) ?? [])
+      this.#active.add(sessionID)
+      try {
+        await this.#acp.request("session/prompt", {
+          sessionId: sessionID,
+          prompt: [{ type: "text", text: `/${this.#nativeRenameCommand} ${title}` }]
+        }, 300_000)
+      } finally {
+        this.#active.delete(sessionID)
+        this.#messages.set(sessionID, messagesBefore)
+        this.#todos.set(sessionID, todosBefore)
+        this.#chunkMessageIDs.delete(`${sessionID}:user`)
+        this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
+      }
+      return true
+    })
+  }
+
+  /** Hand a busy Session's new name to the harness now that its turn is over. */
+  async #applyPendingNativeName(sessionID) {
+    if (!this.#pendingNativeNames.has(sessionID)) return
     try {
-      await this.#acp.request("session/prompt", {
-        sessionId: sessionID,
-        prompt: [{ type: "text", text: `/${this.#nativeRenameCommand} ${title}` }]
-      }, 300_000)
-    } finally {
-      if (!wasActive) this.#active.delete(sessionID)
-      this.#messages.set(sessionID, messagesBefore)
-      this.#todos.set(sessionID, todosBefore)
-      this.#chunkMessageIDs.delete(`${sessionID}:user`)
-      this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
+      // Still busy (a queued prompt started): the name stays pending for the next settle.
+      if (!await this.#sendNativeSessionName(sessionID)) return
+      this.#titles.delete(sessionID)
+      await this.#persistTitleIndex()
+      await this.#refreshSessions()
+      this.#persistSnapshot(sessionID)
+      this.#emit("session.updated", sessionID)
+    } catch {
+      // The harness refused it: the Session keeps the name stored here, as before the rename reached it.
     }
   }
 
@@ -1471,8 +1510,8 @@ export class AcpService {
    */
   async #applyNativeSessionName(sessionID, title) {
     try {
-      if (!await this.#nativeRenameAvailable(sessionID)) return
-      await this.#sendNativeSessionName(sessionID, title)
+      // A busy Session keeps the name here until #applyPendingNativeName hands it over.
+      if (!await this.#nativeRenameAvailable(sessionID) || !await this.#sendNativeSessionName(sessionID, title)) return
       this.#titles.delete(sessionID)
       await this.#persistTitleIndex()
       await this.#refreshSessions()
@@ -1553,6 +1592,7 @@ export class AcpService {
     this.#promptedSessions.delete(sessionID)
     this.#queues.delete(sessionID)
     this.#active.delete(sessionID)
+    this.#pendingNativeNames.delete(sessionID)
     this.#acpOpenSessions.delete(sessionID)
     this.#lastActivity.delete(sessionID)
     this.#lastPrompt.delete(sessionID)
@@ -1979,7 +2019,15 @@ export class AcpService {
     })
   }
 
-  async invokeAction(sessionID, actionID) {
+  /**
+   * An action is a slash command sent as a turn of its own, so it holds the prompt gate: a prompt
+   * sent meanwhile waits for it rather than racing it, and one already starting makes it busy.
+   */
+  invokeAction(sessionID, actionID) {
+    return this.#serializePrompt(sessionID, () => this.#invokeAction(sessionID, actionID))
+  }
+
+  async #invokeAction(sessionID, actionID) {
     const available = await this.actions(sessionID)
     if (!available.some((action) => action.id === actionID)) throw new Error(`Harness action is not available: ${actionID}`)
     if (!available.some((action) => action.id === actionID && action.enabled)) throw new Error(`Harness action is disabled: ${actionID}`)
@@ -1989,6 +2037,9 @@ export class AcpService {
       actionID
     )
     if (!resolved) throw new Error(`Harness action is not available: ${actionID}`)
+    // Same as a rename: an agent still closing a stopped turn would receive the command inside it.
+    const previous = this.#promptsInFlight.get(sessionID)
+    if (previous) await settleWithin(previous, PREVIOUS_TURN_WAIT_MS)
 
     const beforeState = this.#authoritativeActionStates.get(sessionID)
     this.#ownedSessions.add(sessionID)
@@ -2354,6 +2405,8 @@ export class AcpService {
       }
     }).finally(() => {
       void this.#settleTurn(sessionID, generation)
+      // A stopped turn never settles; its request ending is when the harness is free for a pending name.
+      if (this.#turnGenerations.get(sessionID) !== generation) void this.#applyPendingNativeName(sessionID)
     })
     return messageID
   }
@@ -2392,6 +2445,7 @@ export class AcpService {
     this.#emit("session.updated", sessionID)
     this.#persistSnapshot(sessionID)
     void this.#runNextQueued(sessionID)
+    void this.#applyPendingNativeName(sessionID)
   }
 
   /**
@@ -2909,9 +2963,18 @@ export class AcpService {
     return path.join(this.#snapshotDirectory, "deleted-sessions.json")
   }
 
-  async #restoreDeletedSessionIndex() {
-    if (!this.#snapshotDirectory || this.#deletedSessionIndexLoaded) return
-    this.#deletedSessionIndexLoaded = true
+  // One shared read: concurrent callers wait for it instead of seeing an empty set, and a failed
+  // read is retried instead of leaving deleted Sessions visible.
+  #restoreDeletedSessionIndex() {
+    if (!this.#snapshotDirectory) return Promise.resolve()
+    this.#deletedSessionIndexLoading ??= this.#readDeletedSessionIndex().catch((error) => {
+      this.#deletedSessionIndexLoading = undefined
+      throw error
+    })
+    return this.#deletedSessionIndexLoading
+  }
+
+  async #readDeletedSessionIndex() {
     try {
       const state = JSON.parse(await readFile(this.#deletedSessionIndexPath(), "utf8"))
       if (state?.version !== 1 || !Array.isArray(state.sessionIDs)) return
@@ -2919,10 +2982,7 @@ export class AcpService {
         if (typeof sessionID === "string" && sessionID) this.#deletedSessions.add(sessionID)
       }
     } catch (error) {
-      if (error?.code !== "ENOENT") {
-        this.#deletedSessionIndexLoaded = false
-        throw error
-      }
+      if (error?.code !== "ENOENT") throw error
     }
   }
 

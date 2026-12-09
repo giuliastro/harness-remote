@@ -216,6 +216,7 @@ export function announceMachinePairing(config, grant, {
     }
     write("QR unavailable. Use Machines → Add machine with this machine's address and credentials.\n")
   }
+  write("Connections are not encrypted: pair only on a trusted network or over a VPN such as Tailscale.\n")
   return links
 }
 

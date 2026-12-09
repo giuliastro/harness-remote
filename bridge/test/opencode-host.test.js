@@ -96,7 +96,8 @@ test("uses cmd.exe for the Windows OpenCode command shim", async () => {
   await host.start()
 
   assert.equal(invocation.command, "C:\\Windows\\System32\\cmd.exe")
-  assert.deepEqual(invocation.args, ["/d", "/s", "/c", "opencode", "serve", "--hostname", "127.0.0.1", "--port", "4096"])
+  assert.deepEqual(invocation.args, ["/d", "/s", "/c", "\"\"opencode\" \"serve\" \"--hostname\" \"127.0.0.1\" \"--port\" \"4096\"\""])
+  assert.equal(invocation.options.windowsVerbatimArguments, true)
   assert.equal(invocation.options.windowsHide, true)
   assert.equal(invocation.options.env.OPENCODE_SERVER_PASSWORD, "secret")
 })

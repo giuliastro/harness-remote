@@ -67,7 +67,8 @@ test("version probes are bounded, ignore failures, and handle Windows npm shims"
     return { status: 0, stdout: "opencode v2.0.28\n" }
   } })
   assert.equal(version, "opencode v2.0.28")
-  assert.deepEqual(call.slice(0, 2), ["cmd.exe", ["/d", "/s", "/c", "C:\\Tools\\opencode.cmd", "--version"]])
+  assert.deepEqual(call.slice(0, 2), ["cmd.exe", ["/d", "/s", "/c", "\"\"C:\\Tools\\opencode.cmd\" \"--version\"\""]])
+  assert.equal(call[2].windowsVerbatimArguments, true)
   assert.equal(call[2].timeout, 3000)
   assert.equal(readOpenCodeVersion("opencode", { run: () => ({ status: 1, stdout: "2.0.28" }) }), "")
   assert.equal(readOpenCodeVersion("opencode", { run: () => ({ error: new Error("timeout"), stdout: "2.0.28" }) }), "")

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { assertLegacyOpenCode } from "./opencode-discovery.js"
+import { windowsShimInvocation } from "./windows-command.js"
 
 const DEFAULT_START_TIMEOUT_MS = 15_000
 
@@ -12,10 +13,7 @@ const DEFAULT_START_TIMEOUT_MS = 15_000
 // command shims (and bare commands resolved through PATHEXT); native executables remain direct.
 function openCodeSpawnInvocation(command, args, platform, environment) {
   if (platform !== "win32" || /\.(?:exe|com)$/i.test(command)) return { command, args }
-  return {
-    command: environment.ComSpec ?? "cmd.exe",
-    args: ["/d", "/s", "/c", command, ...args]
-  }
+  return windowsShimInvocation(command, args, environment)
 }
 
 function stopWindowsProcessTree(processID) {
@@ -250,6 +248,7 @@ export class ManagedOpenCodeHost extends EventEmitter {
       this.environment
     )
     const child = this.spawnProcess(invocation.command, invocation.args, {
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       // Keep OpenCode stdout quiet so the daemon owns the startup summary. Pipe stderr instead of
       // inheriting it so every upstream warning can be identified as OpenCode by the parent CLI.
       // POSIX production isolates only this managed tree; shutdown snapshots and kills those exact

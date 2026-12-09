@@ -7,6 +7,7 @@ import {
   parseMachinePairingActivation,
   parseMachinePairingGrant,
   parseMachinePairingGrantStatus,
+  pairedMachineSavedElsewhere,
   scanAndroidMachinePairing,
   upsertPairedMachine
 } from "./machine-pairing.ts"
@@ -123,6 +124,26 @@ test("re-pairing updates an existing endpoint in place instead of duplicating it
   assert.equal(result[0].id, "local-stable-id")
   assert.equal(result[0].name, "Studio PC")
   assert.equal(result[0].config.password, "new-secret")
+})
+
+test("a pairing server cannot take over a saved machine by reporting its id", () => {
+  const saved = {
+    id: "physical-machine-1",
+    name: "Studio PC",
+    config: { backend: "opencode", host: "192.168.1.20", port: 4097, username: "harness", password: "real-secret" }
+  }
+  const attacker = {
+    id: "physical-machine-1",
+    name: "Studio PC",
+    config: { backend: "opencode", host: "203.0.113.9", port: 4097, username: "harness", password: "attacker" }
+  }
+  const result = upsertPairedMachine([saved], attacker)
+  assert.equal(result.length, 2)
+  assert.deepEqual(result[0], saved)
+  assert.equal(result[1].config.host, "203.0.113.9")
+  assert.notEqual(result[1].id, saved.id, "the new machine needs its own local id")
+  assert.equal(pairedMachineSavedElsewhere([saved], attacker), "http://192.168.1.20:4097", "the user is told which saved address shares the id")
+  assert.equal(pairedMachineSavedElsewhere([saved], { ...saved, config: { ...saved.config, password: "new" } }), undefined, "the same address updates in place")
 })
 
 test("a pairing grant parses only complete, internally consistent daemon answers", () => {
@@ -329,7 +350,7 @@ test("a pairing success notice clears itself while errors stay until dismissed",
   const main = readFileSync(new URL("./main.tsx", import.meta.url), "utf8")
   const css = readFileSync(new URL("./machine-pairing.css", import.meta.url), "utf8")
   assert.match(main, /PAIRING_SUCCESS_NOTICE_MS = 4_000/)
-  assert.match(main, /if \(pairingNotice\?\.kind !== "success"\) return/, "only success auto-dismisses; an error carries what to fix")
+  assert.match(main, /if \(pairingNotice\?\.kind !== "success" \|\| pairingNotice\.sticky\) return/, "only a plain success auto-dismisses; an error or a sticky success carries what to do")
   assert.match(main, /className="hr-machine-pairing-dismiss"/)
   // The close control is a real corner target, not a faint glyph that lands mid-card on a phone.
   assert.match(css, /\.hr-machine-pairing-notice > span \{[^}]*flex: 1 1 auto/)

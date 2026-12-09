@@ -8,6 +8,7 @@ import { acpHarnessCapabilityContract } from "./harness-capability-contract.js"
 import { resolveAcpLaunch } from "./harness-profiles.js"
 import { ProjectScopedAcpClient, acquireProjectProcessSlot } from "./project-scoped-acp-client.js"
 import { ownChildProcess, closeOwnedChildProcess } from "./managed-child-process.js"
+import { windowsShimInvocation } from "./windows-command.js"
 
 async function cleanupCatalogSession(policy, { sessionID, directory }, scoped, environment = {}) {
   if (!/^[A-Za-z0-9._:-]+$/.test(sessionID)) throw new Error("Invalid technical catalog Session id")
@@ -16,9 +17,8 @@ async function cleanupCatalogSession(policy, { sessionID, directory }, scoped, e
   try {
     return await new Promise((resolve, reject) => {
       const shim = process.platform === "win32" && !/\.(?:exe|com)$/i.test(policy.command)
-      const command = shim ? process.env.ComSpec ?? "cmd.exe" : policy.command
-      const args = shim ? ["/d", "/s", "/c", policy.command, ...policy.args, sessionID] : [...policy.args, sessionID]
-      child = ownChildProcess(spawn(command, args, { cwd: directory, env: withoutGatewayCredentials({ ...process.env, ...environment }), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] }))
+      const launch = shim ? windowsShimInvocation(policy.command, [...policy.args, sessionID]) : { command: policy.command, args: [...policy.args, sessionID] }
+      child = ownChildProcess(spawn(launch.command, launch.args, { cwd: directory, env: withoutGatewayCredentials({ ...process.env, ...environment }), windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments, stdio: ["ignore", "ignore", "pipe"] }))
       let stderr = ""
       const timer = setTimeout(() => { child.kill(); reject(new Error("Catalog Session cleanup timed out")) }, 15_000)
       child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-1000) })

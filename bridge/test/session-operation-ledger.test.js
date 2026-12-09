@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -26,6 +26,34 @@ test("accepted native Session prompt survives daemon restart and deduplicates re
     const replay = await restarted.begin(input())
     assert.equal(replay.duplicate, true)
     assert.equal(replay.state, "accepted")
+  } finally {
+    await rm(stateDirectory, { recursive: true, force: true })
+  }
+})
+
+test("a failed first read is retried instead of letting the next write erase the ledger", async () => {
+  const stateDirectory = await mkdtemp(path.join(tmpdir(), "harness-session-ledger-retry-"))
+  try {
+    const first = new SessionOperationLedger({ machineID: "machine-1", stateDirectory })
+    await first.begin(input())
+    await first.accept(input())
+
+    const ledgerPath = path.join(stateDirectory, "session-operations.json")
+    const saved = path.join(stateDirectory, "saved.json")
+    await rename(ledgerPath, saved)
+    await mkdir(ledgerPath) // readFile on a directory fails like a locked file would
+    const restarted = new SessionOperationLedger({ machineID: "machine-1", stateDirectory })
+    await assert.rejects(restarted.begin(input({ clientRequestId: "request-2" })), (error) =>
+      error.code === "operation_ledger_unreadable" && error.message.includes(ledgerPath))
+    await rm(ledgerPath, { recursive: true })
+    await rename(saved, ledgerPath)
+
+    const [lookup, replay] = await Promise.all([restarted.get(input()), restarted.begin(input())])
+    assert.equal(lookup.state, "accepted", "a concurrent reader waits for the same load")
+    assert.equal(replay.duplicate, true, "the retried prompt must not run a second time")
+    await restarted.begin(input({ clientRequestId: "request-2" }))
+    const reopened = new SessionOperationLedger({ machineID: "machine-1", stateDirectory })
+    assert.equal((await reopened.begin(input())).duplicate, true, "the later write kept the earlier entry")
   } finally {
     await rm(stateDirectory, { recursive: true, force: true })
   }

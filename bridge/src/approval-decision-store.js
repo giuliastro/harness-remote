@@ -85,7 +85,7 @@ export class ApprovalDecisionStore {
   #stateDirectory
   #path
   #store
-  #loaded = false
+  #loading
   #records = new Map()
   #limit
 
@@ -96,9 +96,18 @@ export class ApprovalDecisionStore {
     this.#limit = Number.isInteger(limit) && limit > 0 ? limit : APPROVAL_DECISION_LIMIT
     this.#store = new JsonFileStore({ filePath: this.#path, stateDirectory })
   }
-  async #load() {
-    if (this.#loaded) return
-    this.#loaded = true
+
+  // One shared read: concurrent callers wait for it, and a failed read is retried instead of
+  // leaving an empty store that the next write would save over the real file.
+  #load() {
+    this.#loading ??= this.#read().catch((error) => {
+      this.#loading = undefined
+      throw error
+    })
+    return this.#loading
+  }
+
+  async #read() {
     const parsed = await this.#store.read()
     if (!parsed) return
     if (parsed.version !== VERSION || parsed.machineID !== this.#machineID || !Array.isArray(parsed.records)) return

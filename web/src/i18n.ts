@@ -731,7 +731,11 @@ export type TranslationKey =
   | 'sf.viewSessions'
   | 'sf.machinePairing'
   | 'sf.pairingConnecting'
+  | 'sf.pairingConfirm'
+  | 'sf.pairingConfirmAction'
+  | 'sf.pairingCancel'
   | 'sf.pairingConnected'
+  | 'sf.pairingSavedElsewhere'
   | 'sf.pairingFailed'
   | 'sf.pairingUnreachable'
   | 'sf.qrPairingFailed'
@@ -751,6 +755,7 @@ export type TranslationKey =
   | 'pair.expiredBody'
   | 'pair.regenerate'
   | 'pair.replaceHint'
+  | 'pair.trustedNetworkHint'
   | 'pair.claimedTitle'
   | 'pair.claimedBody'
   | 'pair.pairAnother'
@@ -1569,7 +1574,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': 'View sessions',
     'sf.machinePairing': 'Machine pairing',
     'sf.pairingConnecting': 'Connecting to this machine…',
+    'sf.pairingConfirm': 'Pair with {endpoint}? Continue only if this link came from your own computer.',
+    'sf.pairingConfirmAction': 'Pair',
+    'sf.pairingCancel': 'Cancel',
     'sf.pairingConnected': '{name} is connected.',
+    'sf.pairingSavedElsewhere': '{name} is connected. It is also saved at {endpoint}. If that address is out of date, remove it in Machines.',
     'sf.pairingFailed': 'Machine pairing failed.',
     'sf.pairingUnreachable': 'This phone cannot reach {endpoint}. Make sure it is on the same Wi-Fi as the computer (not mobile data or a VPN) and that the firewall on the computer allows incoming connections.',
     'sf.qrPairingFailed': 'QR pairing failed.',
@@ -1589,6 +1598,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': 'A pairing code stays valid for 5 minutes. Regenerate one to connect a phone.',
     'pair.regenerate': 'Regenerate code',
     'pair.replaceHint': 'Regenerating replaces the previous code immediately.',
+    'pair.trustedNetworkHint': 'Connections are not encrypted: pair only on a trusted network or over a VPN such as Tailscale.',
     'pair.claimedTitle': 'Phone paired',
     'pair.claimedBody': '{name} is now available in Harness Remote on your phone.',
     'pair.pairAnother': 'Pair another phone',
@@ -2407,7 +2417,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': 'Vai alle sessioni',
     'sf.machinePairing': 'Collegamento macchina',
     'sf.pairingConnecting': 'Connessione a questa macchina…',
+    'sf.pairingConfirm': 'Collegare {endpoint}? Continua solo se questo link proviene dal tuo computer.',
+    'sf.pairingConfirmAction': 'Collega',
+    'sf.pairingCancel': 'Annulla',
     'sf.pairingConnected': '{name} è connessa.',
+    'sf.pairingSavedElsewhere': '{name} è connessa. È salvata anche all\'indirizzo {endpoint}. Se quell\'indirizzo non è più valido, rimuovila in Macchine.',
     'sf.pairingFailed': 'Collegamento della macchina non riuscito.',
     'sf.pairingUnreachable': 'Il telefono non riesce a raggiungere {endpoint}. Verifica che sia sulla stessa rete Wi-Fi del computer (non su dati mobili o VPN) e che il firewall del computer consenta le connessioni in ingresso.',
     'sf.qrPairingFailed': 'Collegamento tramite QR non riuscito.',
@@ -2427,6 +2441,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': 'Un codice di abbinamento resta valido per 5 minuti. Rigenerane uno per collegare un telefono.',
     'pair.regenerate': 'Rigenera codice',
     'pair.replaceHint': 'La rigenerazione sostituisce subito il codice precedente.',
+    'pair.trustedNetworkHint': 'Le connessioni non sono cifrate: abbina solo su una rete fidata o tramite una VPN come Tailscale.',
     'pair.claimedTitle': 'Telefono abbinato',
     'pair.claimedBody': '{name} è ora disponibile in Harness Remote sul tuo telefono.',
     'pair.pairAnother': 'Abbina un altro telefono',
@@ -3245,7 +3260,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': '查看工作階段',
     'sf.machinePairing': '機器配對',
     'sf.pairingConnecting': '正在連線到這台機器…',
+    'sf.pairingConfirm': '要與 {endpoint} 配對嗎？只有在此連結來自你自己的電腦時才繼續。',
+    'sf.pairingConfirmAction': '配對',
+    'sf.pairingCancel': '取消',
     'sf.pairingConnected': '{name} 已連線。',
+    'sf.pairingSavedElsewhere': '{name} 已連線。它也以 {endpoint} 儲存。如果該位址已過時，請在「機器」中移除。',
     'sf.pairingFailed': '機器配對失敗。',
     'sf.pairingUnreachable': '這支手機無法連到 {endpoint}。請確認手機與電腦在同一個 Wi-Fi（不是行動數據或 VPN），且電腦的防火牆允許傳入連線。',
     'sf.qrPairingFailed': 'QR 配對失敗。',
@@ -3265,6 +3284,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': '配對碼有效期為 5 分鐘。請重新產生以連接手機。',
     'pair.regenerate': '重新產生配對碼',
     'pair.replaceHint': '重新產生會立即取代先前的配對碼。',
+    'pair.trustedNetworkHint': '連線未加密：只在信任的網路或透過 Tailscale 等 VPN 配對。',
     'pair.claimedTitle': '手機已配對',
     'pair.claimedBody': '{name} 現在已可在手機上的 Harness Remote 中使用。',
     'pair.pairAnother': '配對另一支手機',
@@ -4083,7 +4103,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': '查看会话',
     'sf.machinePairing': '机器配对',
     'sf.pairingConnecting': '正在连接到这台机器…',
+    'sf.pairingConfirm': '要与 {endpoint} 配对吗？仅当此链接来自你自己的电脑时才继续。',
+    'sf.pairingConfirmAction': '配对',
+    'sf.pairingCancel': '取消',
     'sf.pairingConnected': '{name} 已连接。',
+    'sf.pairingSavedElsewhere': '{name} 已连接。它也以 {endpoint} 保存。如果该地址已过时，请在“机器”中移除。',
     'sf.pairingFailed': '机器配对失败。',
     'sf.pairingUnreachable': '这部手机无法连接到 {endpoint}。请确认手机与电脑在同一个 Wi-Fi（不是移动数据或 VPN），并且电脑的防火墙允许传入连接。',
     'sf.qrPairingFailed': '二维码配对失败。',
@@ -4103,6 +4127,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': '配对码有效期为 5 分钟。请重新生成以连接手机。',
     'pair.regenerate': '重新生成配对码',
     'pair.replaceHint': '重新生成会立即替换之前的配对码。',
+    'pair.trustedNetworkHint': '连接未加密：只在可信网络或通过 Tailscale 等 VPN 配对。',
     'pair.claimedTitle': '手机已配对',
     'pair.claimedBody': '{name} 现在可在手机上的 Harness Remote 中使用。',
     'pair.pairAnother': '配对另一部手机',
@@ -4921,7 +4946,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': 'Ver sessões',
     'sf.machinePairing': 'Pareamento de máquina',
     'sf.pairingConnecting': 'Conectando a esta máquina…',
+    'sf.pairingConfirm': 'Parear com {endpoint}? Continue apenas se este link veio do seu próprio computador.',
+    'sf.pairingConfirmAction': 'Parear',
+    'sf.pairingCancel': 'Cancelar',
     'sf.pairingConnected': '{name} está conectada.',
+    'sf.pairingSavedElsewhere': '{name} está conectada. Ela também está salva em {endpoint}. Se esse endereço estiver desatualizado, remova-a em Máquinas.',
     'sf.pairingFailed': 'Falha no pareamento da máquina.',
     'sf.pairingUnreachable': 'Este telefone não consegue alcançar {endpoint}. Verifique se está na mesma rede Wi-Fi que o computador (não em dados móveis ou VPN) e se o firewall do computador permite conexões de entrada.',
     'sf.qrPairingFailed': 'Falha no pareamento por QR code.',
@@ -4941,6 +4970,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': 'Um código de pareamento fica válido por 5 minutos. Gere um novo para conectar um celular.',
     'pair.regenerate': 'Gerar novo código',
     'pair.replaceHint': 'Gerar um novo código substitui o anterior imediatamente.',
+    'pair.trustedNetworkHint': 'As conexões não são criptografadas: pareie apenas em uma rede confiável ou por uma VPN como o Tailscale.',
     'pair.claimedTitle': 'Celular pareado',
     'pair.claimedBody': '{name} agora está disponível no Harness Remote do seu celular.',
     'pair.pairAnother': 'Parear outro celular',

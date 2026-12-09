@@ -16,6 +16,7 @@ import {
 import { ErrorBoundary } from "./ErrorBoundary"
 import {
   claimMachinePairing,
+  pairedMachineSavedElsewhere,
   PairingUnreachableError,
   scanAndroidMachinePairing,
   subscribeAndroidMachinePairing,
@@ -66,6 +67,8 @@ installCompletionAudioGuard()
 type PairingNotice = {
   kind: "working" | "success" | "error"
   text: string
+  /** A success that still asks the user to do something stays until dismissed. */
+  sticky?: boolean
 }
 
 const PAIRING_SUCCESS_NOTICE_MS = 4_000
@@ -111,6 +114,7 @@ function HarnessRemoteBoundary() {
   const [pairingScanBusy, setPairingScanBusy] = useState(false)
   const [pairingSuccessRevision, setPairingSuccessRevision] = useState(0)
   const [pairingSuccessMachineName, setPairingSuccessMachineName] = useState<string | null>(null)
+  const [pendingPairing, setPendingPairing] = useState<MachinePairingActivation | null>(null)
 
   // The native foreground service is the only component that keeps paired-machine streams alive
   // after Android backgrounds the WebView. A launch with paired machines asks for the notification
@@ -123,10 +127,10 @@ function HarnessRemoteBoundary() {
     void syncBackgroundAttention(persistedMachines, { prompt: true, preferences: notificationPreferences }).catch(() => undefined)
   }, [machinesReady, revision, notificationPreferences])
 
-  // Success needs no action, so it clears itself. Errors carry what to fix and stay until dismissed;
-  // "connecting" is replaced by the outcome.
+  // Success needs no action, so it clears itself. Errors carry what to fix and stay until dismissed,
+  // as does a sticky success; "connecting" is replaced by the outcome.
   useEffect(() => {
-    if (pairingNotice?.kind !== "success") return
+    if (pairingNotice?.kind !== "success" || pairingNotice.sticky) return
     const timer = window.setTimeout(() => {
       setPairingNotice((current) => current === pairingNotice ? null : current)
     }, PAIRING_SUCCESS_NOTICE_MS)
@@ -214,13 +218,16 @@ function HarnessRemoteBoundary() {
     try {
       const paired = await claimMachinePairing(activation)
       pairedGrantRef.current.add(grantKey)
+      const savedElsewhere = pairedMachineSavedElsewhere(machinesRef.current, paired)
       const nextMachines = upsertPairedMachine(machinesRef.current, paired)
       machinesRef.current = nextMachines
       persistMachines(nextMachines)
       void syncBackgroundAttention(nextMachines, { prompt: true }).catch(() => undefined)
       setPairingSuccessMachineName(paired.name)
       setPairingSuccessRevision((value) => value + 1)
-      setPairingNotice({ kind: "success", text: t("sf.pairingConnected", { name: paired.name }) })
+      setPairingNotice(savedElsewhere
+        ? { kind: "success", sticky: true, text: t("sf.pairingSavedElsewhere", { name: paired.name, endpoint: savedElsewhere }) }
+        : { kind: "success", text: t("sf.pairingConnected", { name: paired.name }) })
     } catch (error) {
       // A transport failure does not imply the daemon consumed the grant. A re-scan therefore gets
       // another chance until the server itself reports used/expired.
@@ -235,9 +242,9 @@ function HarnessRemoteBoundary() {
     }
   }
 
-  useEffect(() => subscribeAndroidMachinePairing((activation) => {
-    void claimPairingActivation(activation)
-  }), [])
+  // Any web page can open a pairing link, so a link only proposes the endpoint; nothing is claimed or
+  // saved until the user confirms it. An in-app scan is already an explicit user action.
+  useEffect(() => subscribeAndroidMachinePairing(setPendingPairing), [])
 
   async function scanPairingQR(): Promise<void> {
     if (pairingScanBusy) return
@@ -283,7 +290,16 @@ function HarnessRemoteBoundary() {
           <button type="button" onClick={() => void retryLocalRuntime()}>Retry</button>
         </div>
       ) : null}
-      {pairingNotice ? (
+      {pendingPairing ? (
+        <div className="hr-machine-pairing-notice" role="alertdialog" aria-label={t("sf.machinePairing")}>
+          <span><strong>{t("sf.machinePairing")}</strong>{t("sf.pairingConfirm", { endpoint: pendingPairing.endpoint })}</span>
+          <button type="button" onClick={() => setPendingPairing(null)}>{t("sf.pairingCancel")}</button>
+          <button type="button" onClick={() => {
+            setPendingPairing(null)
+            void claimPairingActivation(pendingPairing)
+          }}>{t("sf.pairingConfirmAction")}</button>
+        </div>
+      ) : pairingNotice ? (
         <div
           className={`hr-machine-pairing-notice ${pairingNotice.kind}`}
           role={pairingNotice.kind === "error" ? "alert" : "status"}
