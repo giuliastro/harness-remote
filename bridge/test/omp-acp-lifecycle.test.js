@@ -571,6 +571,42 @@ test("renaming during a running turn keeps that turn's output and hands the name
   }
 })
 
+test("a rename right after a Stop waits for OMP to close the stopped turn", { timeout: 10_000 }, async () => {
+  const { acp, service, cleanup } = await harness()
+  try {
+    const sessionID = (await service.createSession({ directory: "/repo" })).id
+    // OMP answers the stopped prompt only later, so the bridge already reads the Session as idle.
+    let turnSent
+    const turnStarted = new Promise((resolve) => { turnSent = resolve })
+    let releaseTurn
+    const turnHeld = new Promise((resolve) => { releaseTurn = resolve })
+    const request = acp.request.bind(acp)
+    acp.request = async (method, params) => {
+      if (method === "session/prompt" && params.prompt?.[0]?.text === "Prompt 1") {
+        turnSent()
+        await turnHeld
+      }
+      return request(method, params)
+    }
+
+    acp.queueTurn({ text: ["Stopped answer"] })
+    const running = service.promptAndWait(sessionID, "Prompt 1").catch(() => undefined)
+    await turnStarted
+    service.abort(sessionID)
+    const renaming = service.renameSession(sessionID, "Renamed after stop")
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const renameCalls = () => acp.calls("session/prompt").filter(([, params]) => params.prompt?.[0]?.text?.startsWith("/rename "))
+    assert.equal(renameCalls().length, 0, "nothing is sent while OMP still holds the stopped prompt")
+
+    releaseTurn()
+    assert.equal((await renaming).title, "Renamed after stop")
+    assert.equal(renameCalls().length, 1)
+    await running
+  } finally {
+    await cleanup()
+  }
+})
+
 test("a Session named in OMP itself keeps that name here", async () => {
   const { acp, service, cleanup } = await harness()
   try {

@@ -1458,6 +1458,10 @@ export class AcpService {
         return false
       }
       this.#pendingNativeNames.delete(sessionID)
+      // A stopped or timed-out turn stays open in the agent until it answers; wait for that as a new
+      // turn does, so the command neither lands in that turn nor discards its last output.
+      const previous = this.#promptsInFlight.get(sessionID)
+      if (previous) await settleWithin(previous, PREVIOUS_TURN_WAIT_MS)
       const messagesBefore = structuredClone(this.#messages.get(sessionID) ?? [])
       const todosBefore = structuredClone(this.#todos.get(sessionID) ?? [])
       this.#active.add(sessionID)
@@ -2030,6 +2034,9 @@ export class AcpService {
       actionID
     )
     if (!resolved) throw new Error(`Harness action is not available: ${actionID}`)
+    // Same as a rename: an agent still closing a stopped turn would receive the command inside it.
+    const previous = this.#promptsInFlight.get(sessionID)
+    if (previous) await settleWithin(previous, PREVIOUS_TURN_WAIT_MS)
 
     const beforeState = this.#authoritativeActionStates.get(sessionID)
     this.#ownedSessions.add(sessionID)
