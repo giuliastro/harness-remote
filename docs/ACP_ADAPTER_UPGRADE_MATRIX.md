@@ -26,6 +26,6 @@ Legacy OpenCode HTTP is not an ACP adapter and is excluded from this matrix.
 
 ## Permission and mode policy
 
-PI has no native ACP mode selector. The bridge exposes **Ask** and **Auto approve** per Session; its default remains Auto approve for compatibility. Auto approves only an explicit ACP allow option, preferring `allow_always`; if the adapter advertises no allow option, the request stays pending. The selected mode is saved across Session reopen and daemon restart, and reading it does not call `session/load`.
+PI has no native ACP mode selector. The bridge exposes **Ask** and **Auto approve** per Session; its default remains Auto approve for compatibility. Auto approves only a valid advertised `allow_once` option. If the adapter advertises only `allow_always` (or no `allow_once` option), the request stays pending for a user decision. The selected mode is saved across Session reopen and daemon restart, and reading it does not call `session/load`.
 
 For every ACP adapter that supports permission requests but advertises no native session modes, the bridge provides the same per-Session Ask/Auto approve control, defaulting to Ask. When an adapter advertises native modes, those modes remain the selector options. Ask leaves permission requests pending for a user decision; Auto approve governs ACP `session/request_permission` only and does not change the harness's tool policy outside ACP.

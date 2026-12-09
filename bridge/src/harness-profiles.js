@@ -115,7 +115,7 @@ export const HARNESS_PROFILES = {
     args: ["--yes", "--package=@automatalabs/pi-acp@0.9.4", "pi-acp"],
     adapterCommand: "pi-acp",
     // PI has no native ACP mode selector. The bridge offers per-Session Ask/Auto approve;
-    // Auto approves only explicit ACP allow options.
+    // Auto approves only a valid advertised allow_once option; allow_always stays manual.
     permissionMode: "allow",
     historyLoader: createPiHistoryLoader(),
     preserveListedTimestamps: true,
