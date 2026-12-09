@@ -778,6 +778,7 @@ export class AcpService {
   #deletedSessionIndexWrite = Promise.resolve()
   #queues = new Map()
   #active = new Set()
+  #piNativeActivity = new Set()
   // The agent's session/prompt request per session, kept past Stop and timeouts: agents such as
   // opencode accept one prompt per session, so the next turn waits for the previous one to settle.
   #promptsInFlight = new Map()
@@ -997,6 +998,13 @@ export class AcpService {
 
   #forgetOpenSessions(sessionIDs) {
     for (const sessionID of sessionIDs) {
+      if (this.#piNativeActivity.delete(sessionID)) {
+        const adopted = this.#adoptedTurns.get(sessionID)
+        if (adopted) {
+          this.#discardAdoptedTurn(sessionID)
+          void this.#settleTurn(sessionID, adopted.generation)
+        }
+      }
       this.#loaded.delete(sessionID)
       this.#acpOpenSessions.delete(sessionID)
       this.#configOptions.delete(sessionID)
@@ -1618,6 +1626,7 @@ export class AcpService {
     this.#promptedSessions.delete(sessionID)
     this.#queues.delete(sessionID)
     this.#active.delete(sessionID)
+    this.#piNativeActivity.delete(sessionID)
     this.#pendingNativeNames.delete(sessionID)
     this.#acpOpenSessions.delete(sessionID)
     this.#lastActivity.delete(sessionID)
@@ -2517,6 +2526,11 @@ export class AcpService {
       await new Promise((resolve) => setTimeout(resolve, this.#promptSettleMs))
     }
     if (this.#turnGenerations.get(sessionID) !== generation) return
+    if (this.#piNativeActivity.has(sessionID)) {
+      this.#active.delete(sessionID)
+      this.#adoptAgentTurn(sessionID)
+      return
+    }
     this.#active.delete(sessionID)
     this.#turnSettledAt.set(sessionID, Date.now())
     this.#turnResponseObserved.delete(sessionID)
@@ -2702,6 +2716,7 @@ export class AcpService {
     this.#adoptedTurnSweep = setInterval(() => {
       const now = Date.now()
       for (const [sessionID, adoption] of this.#adoptedTurns) {
+        if (this.#piNativeActivity.has(sessionID)) continue
         const idle = now - adoption.lastStreamAt
         if (idle < adoption.idleMs) continue
         if (adoption.holdForRunningTools && idle < AGENT_TURN_RUNNING_TOOL_CAP_MS
@@ -2900,6 +2915,7 @@ export class AcpService {
     const wasActive = this.#active.has(sessionID)
     this.#turnGenerations.set(sessionID, (this.#turnGenerations.get(sessionID) ?? 0) + 1)
     this.#cancelledSessions.add(sessionID)
+    this.#piNativeActivity.delete(sessionID)
     this.#turnResponseObserved.delete(sessionID)
     this.#active.delete(sessionID)
     this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
@@ -3631,6 +3647,21 @@ export class AcpService {
   }
 
   #handleNotification({ method, params }) {
+    if (method === "_harness_remote/pi_activity" && this.#historyLoader?.turnSettledSince) {
+      const { sessionId, active } = params ?? {}
+      if (!this.#acpOpenSessions.has(sessionId) || typeof active !== "boolean") return
+      if (active && !this.#cancelledSessions.has(sessionId)) {
+        this.#piNativeActivity.add(sessionId)
+        if (!this.#active.has(sessionId)) this.#adoptAgentTurn(sessionId)
+      } else if (this.#piNativeActivity.delete(sessionId)) {
+        const adopted = this.#adoptedTurns.get(sessionId)
+        if (adopted) {
+          this.#discardAdoptedTurn(sessionId)
+          void this.#settleTurn(sessionId, adopted.generation)
+        }
+      }
+      return
+    }
     if (method !== "session/update" || !params?.sessionId || !params.update) return
     const { sessionId, update } = params
     const modelReply = this.#modelCommandReplies.get(sessionId)

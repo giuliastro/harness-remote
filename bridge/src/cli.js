@@ -36,7 +36,7 @@ if (config) {
     capabilities: profile.capabilities
   })
 
-  const providerRuntime = profile.createModelCatalog || profile.sessionListScope === "project"
+  const providerRuntime = profile.createModelCatalog || profile.sessionListScope === "project" || profile.id === "pi"
     ? await createAcpProviderRuntime({ provider: profile, launch: { command: config.acpCommand, args: config.acpArgs }, config })
     : undefined
   const acp = trackAgentHostLifecycle(

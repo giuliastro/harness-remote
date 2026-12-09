@@ -27,6 +27,32 @@ function visible(messages) {
   return messages.map((message) => ({ role: message.info.role, text: message.parts.map((part) => part.text ?? "").join("") }))
 }
 
+test("native PI activity keeps a detached compaction busy without any message chunks", async () => {
+  const { root, sessionID, project } = await fixture()
+  class NativePi extends EventEmitter {
+    async listSessions() { return [{ sessionId: sessionID, cwd: project }] }
+    async request(method) {
+      if (method === "session/load") return {}
+      if (method === "session/prompt") return { stopReason: "end_turn" }
+      throw new Error(`Unexpected request ${method}`)
+    }
+    activity(active) {
+      this.emit("notification", { method: "_harness_remote/pi_activity", params: { sessionId: sessionID, active } })
+    }
+  }
+  const acp = new NativePi()
+  const loader = createPiHistoryLoader(root)
+  // Even if the journal still ends in an apparently finished reply, native compaction wins.
+  loader.turnSettledSince = async () => true
+  const service = new AcpService(acp, { historyLoader: loader, agentTurnSettleIdleMs: 10 })
+  await service.promptAndWait(sessionID, "/goal-resume")
+  acp.activity(true)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(service.status(sessionID).type, "busy")
+  acp.activity(false)
+  assert.equal(service.status(sessionID).type, "idle")
+})
+
 test("PI keeps an extension turn and its slash command during a quiet journal gap", { timeout: 5000 }, async () => {
   const { root, sessionID, file, project } = await fixture()
   class CommandPi extends EventEmitter {
