@@ -1476,7 +1476,6 @@ export class AcpService {
         this.#todos.set(sessionID, todosBefore)
         this.#chunkMessageIDs.delete(`${sessionID}:user`)
         this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
-        void this.#runNextQueued(sessionID)
       }
       return true
     })
@@ -2067,7 +2066,6 @@ export class AcpService {
     } finally {
       this.#active.delete(sessionID)
       this.#emit("session.updated", sessionID)
-      void this.#runNextQueued(sessionID)
     }
     return {
       action: actionID,
