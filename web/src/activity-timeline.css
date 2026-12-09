@@ -293,6 +293,13 @@
   line-height: 1.55;
 }
 
+@media (min-width: 781px) and (pointer: fine) {
+  .hr-activity .hr-act-note .uw-markdown {
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+}
+
 /* `styles.css` mutes every bare <p> app-wide; inside Activity the paragraph takes the block's colour. */
 .hr-activity .uw-markdown :is(p, li) {
   color: inherit;

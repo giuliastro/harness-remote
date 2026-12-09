@@ -183,8 +183,8 @@
   min-width: 0;
   max-width: 100%;
   color: var(--td3-text-2);
-  font-size: 15.5px;
-  line-height: 1.58;
+  font-size: 14px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
