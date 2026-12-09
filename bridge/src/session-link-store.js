@@ -48,7 +48,7 @@ export class SessionLinkStore {
   #stateDirectory
   #path
   #store
-  #loaded = false
+  #loading
   #links = new Map()
 
   constructor({ machineID, stateDirectory }) {
@@ -62,9 +62,17 @@ export class SessionLinkStore {
     return source.machineID === this.#machineID || target.machineID === this.#machineID
   }
 
-  async #load() {
-    if (this.#loaded) return
-    this.#loaded = true
+  // One shared read: concurrent callers wait for it, and a failed read is retried instead of
+  // leaving an empty store that the next write would save over the real file.
+  #load() {
+    this.#loading ??= this.#read().catch((error) => {
+      this.#loading = undefined
+      throw error
+    })
+    return this.#loading
+  }
+
+  async #read() {
     const parsed = await this.#store.read()
     if (parsed?.version !== VERSION || parsed?.machineID !== this.#machineID || !Array.isArray(parsed.links)) return
     for (const link of parsed.links) {

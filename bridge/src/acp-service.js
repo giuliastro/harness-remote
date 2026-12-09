@@ -752,7 +752,7 @@ export class AcpService {
   #titleIndexLoading
   #titleIndexWrite = Promise.resolve()
   #deletedSessions = new Set()
-  #deletedSessionIndexLoaded = false
+  #deletedSessionIndexLoading
   #deletedSessionIndexWrite = Promise.resolve()
   #queues = new Map()
   #active = new Set()
@@ -2909,9 +2909,18 @@ export class AcpService {
     return path.join(this.#snapshotDirectory, "deleted-sessions.json")
   }
 
-  async #restoreDeletedSessionIndex() {
-    if (!this.#snapshotDirectory || this.#deletedSessionIndexLoaded) return
-    this.#deletedSessionIndexLoaded = true
+  // One shared read: concurrent callers wait for it instead of seeing an empty set, and a failed
+  // read is retried instead of leaving deleted Sessions visible.
+  #restoreDeletedSessionIndex() {
+    if (!this.#snapshotDirectory) return Promise.resolve()
+    this.#deletedSessionIndexLoading ??= this.#readDeletedSessionIndex().catch((error) => {
+      this.#deletedSessionIndexLoading = undefined
+      throw error
+    })
+    return this.#deletedSessionIndexLoading
+  }
+
+  async #readDeletedSessionIndex() {
     try {
       const state = JSON.parse(await readFile(this.#deletedSessionIndexPath(), "utf8"))
       if (state?.version !== 1 || !Array.isArray(state.sessionIDs)) return
@@ -2919,10 +2928,7 @@ export class AcpService {
         if (typeof sessionID === "string" && sessionID) this.#deletedSessions.add(sessionID)
       }
     } catch (error) {
-      if (error?.code !== "ENOENT") {
-        this.#deletedSessionIndexLoaded = false
-        throw error
-      }
+      if (error?.code !== "ENOENT") throw error
     }
   }
 
