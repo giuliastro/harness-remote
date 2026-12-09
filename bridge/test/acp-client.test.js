@@ -76,6 +76,34 @@ class FakeChild extends EventEmitter {
   }
 }
 
+test("a quiet PI prompt stays pending while its adapter confirms the turn is running", async () => {
+  let promptID
+  let queries = 0
+  const child = new FakeChild((current, request) => {
+    if (request.method === "initialize") {
+      current.respond({ jsonrpc: "2.0", id: request.id, result: {
+        agentInfo: { name: "@automatalabs/pi-acp" }, _meta: { loadedTurn: { supported: true } }
+      } })
+    } else if (request.method === "session/prompt") {
+      promptID = request.id
+    } else if (request.method === "_session/loaded_turn/query") {
+      assert.equal(request.params.sessionId, "pi-compacting")
+      queries += 1
+      current.respond({ jsonrpc: "2.0", id: request.id, result: { status: "running" } })
+      if (queries === 2) {
+        current.respond({ jsonrpc: "2.0", id: promptID, result: { stopReason: "end_turn" } })
+      }
+    }
+  })
+  const client = new AcpClient({ spawnProcess: () => child })
+  try {
+    await client.start()
+    assert.deepEqual(await client.request("session/prompt", { sessionId: "pi-compacting" }, 20), { stopReason: "end_turn" })
+    assert.equal(queries, 2)
+    assert.deepEqual(client.diagnostics().pendingRequests, [])
+  } finally { await client.close() }
+})
+
 function fakeSpawn(handler, calls = []) {
   return (command, args) => {
     calls.push({ command, args })

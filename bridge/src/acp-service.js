@@ -76,6 +76,7 @@ const STEER_ADOPT_SWEEP_INTERVAL_MS = 10_000
  */
 const AGENT_TURN_SETTLE_IDLE_MS = 30_000
 const AGENT_TURN_RUNNING_TOOL_CAP_MS = 10 * 60_000
+const PI_DETACHED_TURN_QUIET_CAP_MS = 5 * 60_000
 /**
  * Zero-drain adapters deliver the tail of a turn just after its session/prompt response. Output
  * that close to the end still belongs to the turn that ended, not to one the agent started.
@@ -396,6 +397,22 @@ function transientFailureTurnMessages(cached, failureIDs) {
     for (let index = start; index <= failureIndex; index += 1) indexes.add(index)
   }
   return cached.filter((_message, index) => indexes.has(index))
+}
+
+// PI executes slash commands before it writes a user message. The journal may never contain
+// the command itself, even when its extension starts another turn a little later.
+function withPiCommandAnchor(persisted, cached) {
+  const command = cached.findLast((message) => message.info?.role === "user" && !message.info.queued)
+  const text = command?.parts?.find((part) => part.type === "text")?.text
+  if (!text || !SLASH_PROMPT.test(text)) return persisted
+  const time = command.info.time?.created
+  const lastUser = persisted.findLast((message) => message.info?.role === "user")
+  if (!Number.isFinite(time) || (lastUser?.info.time?.created ?? 0) >= time) return persisted
+  if (lastUser?.parts?.some((part) => part.text === text) && time - lastUser.info.time.created < 2_000) return persisted
+  const index = persisted.findIndex((message) => (message.info?.time?.created ?? 0) > time)
+  return index < 0
+    ? [...persisted, command]
+    : [...persisted.slice(0, index), command, ...persisted.slice(index)]
 }
 
 /** Exported for testing only. */
@@ -1653,7 +1670,7 @@ export class AcpService {
           // journal has not flushed yet; keep that exact failed turn until the persisted copy exists.
           : pendingFailureTurn.length
             ? mergeFragmentedPiSnapshot(mergeExternalHistory(persistedMessages, pendingFailureTurn))
-            : persistedMessages
+            : withPiCommandAnchor(persistedMessages, cachedMessages)
         if (semanticHistorySignature(messages) !== semanticHistorySignature(cachedMessages)) {
           this.#resetActionsForSessionChange(sessionID)
         }
@@ -1687,8 +1704,12 @@ export class AcpService {
           else pageOptions = { ...pageOptions, activeSessionLeaf: authoritativeState.activeSessionLeaf }
         }
         if (pageOptions) {
-          const page = await this.#historyLoader.page(sessionID, pageOptions)
+          let page = await this.#historyLoader.page(sessionID, pageOptions)
           if (page && Array.isArray(page.messages)) {
+            if (!before && this.#historyLoader.authoritativeHistory) {
+              const messages = withPiCommandAnchor(page.messages, this.#messages.get(sessionID) ?? [])
+              if (messages !== page.messages) page = { ...page, messages }
+            }
             // Native exports can carry the same default-effort sentinel as ACP config options.
             // Normalize both read paths before the UI restores a model for the next prompt.
             if (this.#modelVariantDefaultValues.includes(page.model?.variant)) {
@@ -2655,6 +2676,22 @@ export class AcpService {
     }
   }
 
+  async #settleQuietPiTurn(sessionID, adoption) {
+    if (adoption.checkingJournal) return
+    const lastStreamAt = adoption.lastStreamAt
+    adoption.checkingJournal = true
+    try {
+      const settled = await this.#historyLoader.turnSettledSince(sessionID, adoption.startedAt)
+      if (!settled || this.#adoptedTurns.get(sessionID) !== adoption || adoption.lastStreamAt !== lastStreamAt) return
+      this.#discardAdoptedTurn(sessionID)
+      await this.#settleTurn(sessionID, adoption.generation)
+    } catch {
+      // The next sweep can retry a journal read that raced a native write.
+    } finally {
+      adoption.checkingJournal = false
+    }
+  }
+
   /**
    * Settles adopted turns that went silent. A codex turn can outlive the steering response by
    * minutes, so the last stream time - refreshed by every live session/update for that session - is
@@ -2669,6 +2706,11 @@ export class AcpService {
         if (idle < adoption.idleMs) continue
         if (adoption.holdForRunningTools && idle < AGENT_TURN_RUNNING_TOOL_CAP_MS
           && this.#adoptedTurnHasRunningTool(sessionID, adoption)) continue
+        if (adoption.holdForRunningTools && idle < PI_DETACHED_TURN_QUIET_CAP_MS
+          && this.#historyLoader?.turnSettledSince) {
+          void this.#settleQuietPiTurn(sessionID, adoption)
+          continue
+        }
         this.#adoptedTurns.delete(sessionID)
         void this.#settleTurn(sessionID, adoption.generation)
       }

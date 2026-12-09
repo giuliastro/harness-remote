@@ -303,6 +303,33 @@ export function createPiHistoryLoader(sessionRoot = defaultSessionRoot()) {
     }
   }
 
+  // Detached extension turns have no prompt RPC to report their end. The most recent
+  // message on the active branch distinguishes a completed answer from a tool or compaction gap.
+  loadPiHistory.turnSettledSince = async (sessionID, startedAt) => {
+    const file = await locateSession(sessionID)
+    if (!file) return false
+    const handle = await open(file, "r")
+    try {
+      const { size } = await handle.stat()
+      let target
+      for await (const { line } of scanLinesBackward(handle, { from: size })) {
+        const record = parseRecordBuffer(line)
+        if (typeof record?.id !== "string" || (target && record.id !== target)) continue
+        target = record.parentId
+        const timestamp = Date.parse(record.timestamp ?? "")
+        if (Number.isFinite(timestamp) && timestamp < startedAt) return false
+        const role = record.message?.role
+        if (record.type === "message" && ["assistant", "user", "toolResult"].includes(role)) {
+          return role === "assistant" && ["stop", "length", "aborted"].includes(record.message.stopReason)
+        }
+        if (!target) return false
+      }
+      return false
+    } finally {
+      await handle.close()
+    }
+  }
+
   // PI's JSONL journal remains the source of truth for transcript reads even after ACP takes
   // ownership for models/prompts. A live ACP session is lifecycle state, not history authority.
   loadPiHistory.authoritativeHistory = true

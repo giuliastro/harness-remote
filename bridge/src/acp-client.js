@@ -68,6 +68,7 @@ export class AcpClient extends EventEmitter {
   #agentInfo
   #promptCapabilities = {}
   #sessionCapabilities = {}
+  #loadedTurnQuery = false
   #stderr = ""
   #stderrPartial = ""
   #sessionPages = new Map()
@@ -250,6 +251,8 @@ export class AcpClient extends EventEmitter {
       this.#agentInfo = initialized.agentInfo
       this.#promptCapabilities = initialized.agentCapabilities?.promptCapabilities ?? {}
       this.#sessionCapabilities = initialized.agentCapabilities?.sessionCapabilities ?? {}
+      this.#loadedTurnQuery = initialized.agentInfo?.name === "@automatalabs/pi-acp"
+        && initialized._meta?.loadedTurn?.supported === true
       // The bridge always runs beside a harness the user already configured, so prefer a method
       // that uses those credentials. PI's adapter offers `anthropic-api-key` first and
       // `pi-stored-credentials` last: picking the first would claim an API key from an
@@ -314,12 +317,29 @@ export class AcpClient extends EventEmitter {
         })
         reject(error)
       }
+      const onInactivity = async () => {
+        // PI does not emit ACP progress while compacting or retrying inference. Ask the adapter
+        // whether it still owns the turn before sending a cancellation for a quiet prompt.
+        if (method === "session/prompt" && this.#loadedTurnQuery && pending.sessionID
+          && Date.now() - pending.startedAt < 30 * 60_000) {
+          const timer = pending.timer
+          const status = await this.request("_session/loaded_turn/query", { sessionId: pending.sessionID }, 5_000)
+            .catch(() => undefined)
+          if (this.#pending.get(id) !== pending || pending.timer !== timer) return
+          if (status?.status === "running") {
+            pending.timer = setTimeout(onInactivity, pending.watchdogMs)
+            return
+          }
+        }
+        expire()
+      }
       pending.resetTimeout = () => {
         pending.lastActivityAt = Date.now()
         clearTimeout(pending.timer)
+        pending.timer = undefined
         if (pending.permissionRequests.size) return
         pending.watchdogMs = pending.toolCalls.size ? Math.max(timeoutMs, ACTIVE_TOOL_TIMEOUT_MS) : timeoutMs
-        pending.timer = setTimeout(expire, pending.watchdogMs)
+        pending.timer = setTimeout(onInactivity, pending.watchdogMs)
       }
       pending.resetTimeout()
       this.#pending.set(id, pending)
