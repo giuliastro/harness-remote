@@ -281,6 +281,15 @@ export function upsertPairedMachine(machines: WorkspaceMachine[], paired: Worksp
   return next
 }
 
+/** The saved address a pairing left alone because only the server-reported id matched it: the same
+ * computer at an older address, or another server claiming its id. Only the user can tell which. */
+export function pairedMachineSavedElsewhere(machines: WorkspaceMachine[], paired: WorkspaceMachine): string | undefined {
+  const endpoint = endpointIdentity(paired)
+  if (machines.some((machine) => endpointIdentity(machine) === endpoint)) return undefined
+  const saved = machines.find((machine) => machine.id === paired.id)
+  return saved ? machineBaseUrl(saved.config) : undefined
+}
+
 /** Capacitor receives both warm appUrlOpen activations and cold launch URLs. Duplicate delivery is
  * intentionally left to the claim coordinator: a failed network attempt must remain retryable with
  * the same still-valid one-time token. */

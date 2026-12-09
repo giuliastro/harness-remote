@@ -735,6 +735,7 @@ export type TranslationKey =
   | 'sf.pairingConfirmAction'
   | 'sf.pairingCancel'
   | 'sf.pairingConnected'
+  | 'sf.pairingSavedElsewhere'
   | 'sf.pairingFailed'
   | 'sf.pairingUnreachable'
   | 'sf.qrPairingFailed'
@@ -1577,6 +1578,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.pairingConfirmAction': 'Pair',
     'sf.pairingCancel': 'Cancel',
     'sf.pairingConnected': '{name} is connected.',
+    'sf.pairingSavedElsewhere': '{name} is connected. It is also saved at {endpoint}. If that address is out of date, remove it in Machines.',
     'sf.pairingFailed': 'Machine pairing failed.',
     'sf.pairingUnreachable': 'This phone cannot reach {endpoint}. Make sure it is on the same Wi-Fi as the computer (not mobile data or a VPN) and that the firewall on the computer allows incoming connections.',
     'sf.qrPairingFailed': 'QR pairing failed.',
@@ -2419,6 +2421,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.pairingConfirmAction': 'Collega',
     'sf.pairingCancel': 'Annulla',
     'sf.pairingConnected': '{name} è connessa.',
+    'sf.pairingSavedElsewhere': '{name} è connessa. È salvata anche all\'indirizzo {endpoint}. Se quell\'indirizzo non è più valido, rimuovila in Macchine.',
     'sf.pairingFailed': 'Collegamento della macchina non riuscito.',
     'sf.pairingUnreachable': 'Il telefono non riesce a raggiungere {endpoint}. Verifica che sia sulla stessa rete Wi-Fi del computer (non su dati mobili o VPN) e che il firewall del computer consenta le connessioni in ingresso.',
     'sf.qrPairingFailed': 'Collegamento tramite QR non riuscito.',
@@ -3261,6 +3264,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.pairingConfirmAction': '配對',
     'sf.pairingCancel': '取消',
     'sf.pairingConnected': '{name} 已連線。',
+    'sf.pairingSavedElsewhere': '{name} 已連線。它也以 {endpoint} 儲存。如果該位址已過時，請在「機器」中移除。',
     'sf.pairingFailed': '機器配對失敗。',
     'sf.pairingUnreachable': '這支手機無法連到 {endpoint}。請確認手機與電腦在同一個 Wi-Fi（不是行動數據或 VPN），且電腦的防火牆允許傳入連線。',
     'sf.qrPairingFailed': 'QR 配對失敗。',
@@ -4103,6 +4107,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.pairingConfirmAction': '配对',
     'sf.pairingCancel': '取消',
     'sf.pairingConnected': '{name} 已连接。',
+    'sf.pairingSavedElsewhere': '{name} 已连接。它也以 {endpoint} 保存。如果该地址已过时，请在“机器”中移除。',
     'sf.pairingFailed': '机器配对失败。',
     'sf.pairingUnreachable': '这部手机无法连接到 {endpoint}。请确认手机与电脑在同一个 Wi-Fi（不是移动数据或 VPN），并且电脑的防火墙允许传入连接。',
     'sf.qrPairingFailed': '二维码配对失败。',
@@ -4945,6 +4950,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.pairingConfirmAction': 'Parear',
     'sf.pairingCancel': 'Cancelar',
     'sf.pairingConnected': '{name} está conectada.',
+    'sf.pairingSavedElsewhere': '{name} está conectada. Ela também está salva em {endpoint}. Se esse endereço estiver desatualizado, remova-a em Máquinas.',
     'sf.pairingFailed': 'Falha no pareamento da máquina.',
     'sf.pairingUnreachable': 'Este telefone não consegue alcançar {endpoint}. Verifique se está na mesma rede Wi-Fi que o computador (não em dados móveis ou VPN) e se o firewall do computador permite conexões de entrada.',
     'sf.qrPairingFailed': 'Falha no pareamento por QR code.',

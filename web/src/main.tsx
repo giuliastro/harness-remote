@@ -16,6 +16,7 @@ import {
 import { ErrorBoundary } from "./ErrorBoundary"
 import {
   claimMachinePairing,
+  pairedMachineSavedElsewhere,
   PairingUnreachableError,
   scanAndroidMachinePairing,
   subscribeAndroidMachinePairing,
@@ -66,6 +67,8 @@ installCompletionAudioGuard()
 type PairingNotice = {
   kind: "working" | "success" | "error"
   text: string
+  /** A success that still asks the user to do something stays until dismissed. */
+  sticky?: boolean
 }
 
 const PAIRING_SUCCESS_NOTICE_MS = 4_000
@@ -124,10 +127,10 @@ function HarnessRemoteBoundary() {
     void syncBackgroundAttention(persistedMachines, { prompt: true, preferences: notificationPreferences }).catch(() => undefined)
   }, [machinesReady, revision, notificationPreferences])
 
-  // Success needs no action, so it clears itself. Errors carry what to fix and stay until dismissed;
-  // "connecting" is replaced by the outcome.
+  // Success needs no action, so it clears itself. Errors carry what to fix and stay until dismissed,
+  // as does a sticky success; "connecting" is replaced by the outcome.
   useEffect(() => {
-    if (pairingNotice?.kind !== "success") return
+    if (pairingNotice?.kind !== "success" || pairingNotice.sticky) return
     const timer = window.setTimeout(() => {
       setPairingNotice((current) => current === pairingNotice ? null : current)
     }, PAIRING_SUCCESS_NOTICE_MS)
@@ -215,13 +218,16 @@ function HarnessRemoteBoundary() {
     try {
       const paired = await claimMachinePairing(activation)
       pairedGrantRef.current.add(grantKey)
+      const savedElsewhere = pairedMachineSavedElsewhere(machinesRef.current, paired)
       const nextMachines = upsertPairedMachine(machinesRef.current, paired)
       machinesRef.current = nextMachines
       persistMachines(nextMachines)
       void syncBackgroundAttention(nextMachines, { prompt: true }).catch(() => undefined)
       setPairingSuccessMachineName(paired.name)
       setPairingSuccessRevision((value) => value + 1)
-      setPairingNotice({ kind: "success", text: t("sf.pairingConnected", { name: paired.name }) })
+      setPairingNotice(savedElsewhere
+        ? { kind: "success", sticky: true, text: t("sf.pairingSavedElsewhere", { name: paired.name, endpoint: savedElsewhere }) }
+        : { kind: "success", text: t("sf.pairingConnected", { name: paired.name }) })
     } catch (error) {
       // A transport failure does not imply the daemon consumed the grant. A re-scan therefore gets
       // another chance until the server itself reports used/expired.
