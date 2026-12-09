@@ -43,7 +43,8 @@ test("a failed first read is retried instead of letting the next write erase the
     await rename(ledgerPath, saved)
     await mkdir(ledgerPath) // readFile on a directory fails like a locked file would
     const restarted = new SessionOperationLedger({ machineID: "machine-1", stateDirectory })
-    await assert.rejects(restarted.begin(input({ clientRequestId: "request-2" })), { code: "operation_ledger_unreadable" })
+    await assert.rejects(restarted.begin(input({ clientRequestId: "request-2" })), (error) =>
+      error.code === "operation_ledger_unreadable" && error.message.includes(ledgerPath))
     await rm(ledgerPath, { recursive: true })
     await rename(saved, ledgerPath)
 

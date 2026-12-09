@@ -53,8 +53,9 @@ export class SessionOperationLedger {
   async #read() {
     const parsed = await this.#store.read({
       onCorrupt: "error",
-      onError: () => {
-        throw ledgerError("operation_ledger_unreadable", "Native Session operation ledger is unreadable")
+      // Fail closed (a lost entry could replay a mutation), but say which file blocks every change.
+      onError: (error) => {
+        throw ledgerError("operation_ledger_unreadable", `Native Session operation ledger is unreadable: ${this.#path} (${error.message})`)
       }
     })
     if (parsed && parsed.version === VERSION && parsed.machineID === this.#machineID && Array.isArray(parsed.operations)) {
