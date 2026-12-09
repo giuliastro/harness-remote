@@ -39,7 +39,8 @@ test("Session-first contract separates discovery, transcript reads and writer ac
 
   assert.equal(pi.sessions.transcript, "native-journal-authoritative")
   assert.equal(pi.sessions.externalWriterObservation, "supported-via-journal")
-  assert.equal(pi.sessions.writerOwnership, "claim-on-session-load")
+  assert.equal(pi.sessions.continuation, "session-resume-when-supported")
+  assert.equal(pi.sessions.writerOwnership, "claim-on-session-open")
 
   assert.equal(omp.sessions.transcript, "native-journal")
   assert.equal(omp.sessions.externalWriterObservation, "unverified-via-journal")

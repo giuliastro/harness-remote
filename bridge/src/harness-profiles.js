@@ -123,7 +123,7 @@ export const HARNESS_PROFILES = {
     // operation and cannot be used as a refresh primitive because PI rejects a second open.
     reloadOnHistoryRefresh: false,
     preferListedTitles: true,
-    // Keep the replay tail for the one real session/load used when the bridge takes ownership to prompt.
+    // Keep the replay tail for older adapters that cannot resume without session/load.
     replaySettleMs: 250,
     // PI can acknowledge session/prompt before its final session/update notifications arrive. Keep
     // that same short drain window around a completed prompt so late reasoning closes as Done.
@@ -137,8 +137,8 @@ export const HARNESS_PROFILES = {
       discovery: "native-list",
       transcript: "native-journal-authoritative",
       externalWriterObservation: "supported-via-journal",
-      continuation: "session-load",
-      writerOwnership: "claim-on-session-load",
+      continuation: "session-resume-when-supported",
+      writerOwnership: "claim-on-session-open",
       stop: "owned-session-native-cancel"
     },
     capabilities: {

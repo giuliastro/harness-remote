@@ -3376,14 +3376,18 @@ export class AcpService {
    * it flattens into `user_message_chunk`s. For a Session whose transcript already came from the
    * journal that replay is pure cost - minutes of notifications on a long conversation - and pure
    * harm, because the ids it invents do not match the ones the app was just given, and the
-   * pseudo-user messages in it are not turns anyone typed.
+   * pseudo-user messages in it are not turns anyone typed. PI also has an authoritative journal,
+   * and its adapter can fail while replaying a session created by a newer native PI release.
    *
    * ACP's own answer to this is `session/resume`, which opens the same stored Session and returns
    * the same `configOptions` with no replay at all. It is used only when the running adapter
    * advertised it, so an older build of the same harness still opens through `session/load`.
    */
   async #openWithoutReplay(sessionID, session) {
-    if (!this.#journalSeedsOwnedTranscript()) return false
+    if (!this.#historyLoader || (
+      !this.#journalSeedsOwnedTranscript()
+      && !(this.#historyLoader.authoritativeHistory && this.#historyLoader.claimOnLoad)
+    )) return false
     if (!this.#acp.sessionCapabilities?.resume) return false
     const result = await this.#acp.request(
       "session/resume",
@@ -3391,6 +3395,7 @@ export class AcpService {
       300_000
     )
     this.#acpOpenSessions.add(sessionID)
+    if (this.#historyLoader.claimOnLoad) this.#ownedSessions.add(sessionID)
     this.#rememberSessionConfiguration(sessionID, result)
     await this.#restoreModeChoice(sessionID)
     this.#loaded.add(sessionID)
