@@ -731,6 +731,9 @@ export type TranslationKey =
   | 'sf.viewSessions'
   | 'sf.machinePairing'
   | 'sf.pairingConnecting'
+  | 'sf.pairingConfirm'
+  | 'sf.pairingConfirmAction'
+  | 'sf.pairingCancel'
   | 'sf.pairingConnected'
   | 'sf.pairingFailed'
   | 'sf.pairingUnreachable'
@@ -1569,6 +1572,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': 'View sessions',
     'sf.machinePairing': 'Machine pairing',
     'sf.pairingConnecting': 'Connecting to this machine…',
+    'sf.pairingConfirm': 'Pair with {endpoint}? Continue only if this link came from your own computer.',
+    'sf.pairingConfirmAction': 'Pair',
+    'sf.pairingCancel': 'Cancel',
     'sf.pairingConnected': '{name} is connected.',
     'sf.pairingFailed': 'Machine pairing failed.',
     'sf.pairingUnreachable': 'This phone cannot reach {endpoint}. Make sure it is on the same Wi-Fi as the computer (not mobile data or a VPN) and that the firewall on the computer allows incoming connections.',
@@ -2407,6 +2413,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': 'Vai alle sessioni',
     'sf.machinePairing': 'Collegamento macchina',
     'sf.pairingConnecting': 'Connessione a questa macchina…',
+    'sf.pairingConfirm': 'Collegare {endpoint}? Continua solo se questo link proviene dal tuo computer.',
+    'sf.pairingConfirmAction': 'Collega',
+    'sf.pairingCancel': 'Annulla',
     'sf.pairingConnected': '{name} è connessa.',
     'sf.pairingFailed': 'Collegamento della macchina non riuscito.',
     'sf.pairingUnreachable': 'Il telefono non riesce a raggiungere {endpoint}. Verifica che sia sulla stessa rete Wi-Fi del computer (non su dati mobili o VPN) e che il firewall del computer consenta le connessioni in ingresso.',
@@ -3245,6 +3254,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': '查看工作階段',
     'sf.machinePairing': '機器配對',
     'sf.pairingConnecting': '正在連線到這台機器…',
+    'sf.pairingConfirm': '要與 {endpoint} 配對嗎？只有在此連結來自你自己的電腦時才繼續。',
+    'sf.pairingConfirmAction': '配對',
+    'sf.pairingCancel': '取消',
     'sf.pairingConnected': '{name} 已連線。',
     'sf.pairingFailed': '機器配對失敗。',
     'sf.pairingUnreachable': '這支手機無法連到 {endpoint}。請確認手機與電腦在同一個 Wi-Fi（不是行動數據或 VPN），且電腦的防火牆允許傳入連線。',
@@ -4083,6 +4095,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': '查看会话',
     'sf.machinePairing': '机器配对',
     'sf.pairingConnecting': '正在连接到这台机器…',
+    'sf.pairingConfirm': '要与 {endpoint} 配对吗？仅当此链接来自你自己的电脑时才继续。',
+    'sf.pairingConfirmAction': '配对',
+    'sf.pairingCancel': '取消',
     'sf.pairingConnected': '{name} 已连接。',
     'sf.pairingFailed': '机器配对失败。',
     'sf.pairingUnreachable': '这部手机无法连接到 {endpoint}。请确认手机与电脑在同一个 Wi-Fi（不是移动数据或 VPN），并且电脑的防火墙允许传入连接。',
@@ -4921,6 +4936,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.viewSessions': 'Ver sessões',
     'sf.machinePairing': 'Pareamento de máquina',
     'sf.pairingConnecting': 'Conectando a esta máquina…',
+    'sf.pairingConfirm': 'Parear com {endpoint}? Continue apenas se este link veio do seu próprio computador.',
+    'sf.pairingConfirmAction': 'Parear',
+    'sf.pairingCancel': 'Cancelar',
     'sf.pairingConnected': '{name} está conectada.',
     'sf.pairingFailed': 'Falha no pareamento da máquina.',
     'sf.pairingUnreachable': 'Este telefone não consegue alcançar {endpoint}. Verifique se está na mesma rede Wi-Fi que o computador (não em dados móveis ou VPN) e se o firewall do computador permite conexões de entrada.',

@@ -125,6 +125,24 @@ test("re-pairing updates an existing endpoint in place instead of duplicating it
   assert.equal(result[0].config.password, "new-secret")
 })
 
+test("a pairing server cannot take over a saved machine by reporting its id", () => {
+  const saved = {
+    id: "physical-machine-1",
+    name: "Studio PC",
+    config: { backend: "opencode", host: "192.168.1.20", port: 4097, username: "harness", password: "real-secret" }
+  }
+  const attacker = {
+    id: "physical-machine-1",
+    name: "Studio PC",
+    config: { backend: "opencode", host: "203.0.113.9", port: 4097, username: "harness", password: "attacker" }
+  }
+  const result = upsertPairedMachine([saved], attacker)
+  assert.equal(result.length, 2)
+  assert.deepEqual(result[0], saved)
+  assert.equal(result[1].config.host, "203.0.113.9")
+  assert.notEqual(result[1].id, saved.id, "the new machine needs its own local id")
+})
+
 test("a pairing grant parses only complete, internally consistent daemon answers", () => {
   const valid = grantBody()
   assert.deepEqual(parseMachinePairingGrant(valid), {

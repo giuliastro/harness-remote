@@ -111,6 +111,7 @@ function HarnessRemoteBoundary() {
   const [pairingScanBusy, setPairingScanBusy] = useState(false)
   const [pairingSuccessRevision, setPairingSuccessRevision] = useState(0)
   const [pairingSuccessMachineName, setPairingSuccessMachineName] = useState<string | null>(null)
+  const [pendingPairing, setPendingPairing] = useState<MachinePairingActivation | null>(null)
 
   // The native foreground service is the only component that keeps paired-machine streams alive
   // after Android backgrounds the WebView. A launch with paired machines asks for the notification
@@ -235,9 +236,9 @@ function HarnessRemoteBoundary() {
     }
   }
 
-  useEffect(() => subscribeAndroidMachinePairing((activation) => {
-    void claimPairingActivation(activation)
-  }), [])
+  // Any web page can open a pairing link, so a link only proposes the endpoint; nothing is claimed or
+  // saved until the user confirms it. An in-app scan is already an explicit user action.
+  useEffect(() => subscribeAndroidMachinePairing(setPendingPairing), [])
 
   async function scanPairingQR(): Promise<void> {
     if (pairingScanBusy) return
@@ -283,7 +284,16 @@ function HarnessRemoteBoundary() {
           <button type="button" onClick={() => void retryLocalRuntime()}>Retry</button>
         </div>
       ) : null}
-      {pairingNotice ? (
+      {pendingPairing ? (
+        <div className="hr-machine-pairing-notice" role="alertdialog" aria-label={t("sf.machinePairing")}>
+          <span><strong>{t("sf.machinePairing")}</strong>{t("sf.pairingConfirm", { endpoint: pendingPairing.endpoint })}</span>
+          <button type="button" onClick={() => setPendingPairing(null)}>{t("sf.pairingCancel")}</button>
+          <button type="button" onClick={() => {
+            setPendingPairing(null)
+            void claimPairingActivation(pendingPairing)
+          }}>{t("sf.pairingConfirmAction")}</button>
+        </div>
+      ) : pairingNotice ? (
         <div
           className={`hr-machine-pairing-notice ${pairingNotice.kind}`}
           role={pairingNotice.kind === "error" ? "alert" : "status"}
