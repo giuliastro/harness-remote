@@ -713,6 +713,16 @@ test("rejects an in-flight request when ACP exits", async () => {
   await assert.rejects(client.request("session/hang", {}), /ACP adapter exited \(1\)/)
 })
 
+test("reports the missing module rather than the tail of a Node stack trace", async () => {
+  const child = new FakeChild((current, request) => {
+    if (request.method !== "initialize") return
+    current.stderr.emit("data", "Error: Cannot find module 'npx-cli.js'\n  at internal\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\nNode.js v24.13.1\n")
+    current.emit("exit", 1, null)
+  })
+  const client = new AcpClient({ spawnProcess: () => child })
+  await assert.rejects(client.start(), /Cannot find module 'npx-cli\.js'/)
+})
+
 test("waits for a closing child before restart and ignores its late error", async () => {
   const children = []
   const client = new AcpClient({

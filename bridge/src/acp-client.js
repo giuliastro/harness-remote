@@ -183,14 +183,15 @@ export class AcpClient extends EventEmitter {
       return value
     }
     const throughShell = process.platform === "win32" && this.#spawn === spawn && /\.(cmd|bat)$/i.test(this.#command)
+    const environment = withoutGatewayCredentials({ ...process.env, ...this.#environment })
     const launch = throughShell
-      ? windowsShimInvocation(this.#command, this.#args)
+      ? windowsShimInvocation(this.#command, this.#args, environment)
       : { command: this.#command, args: this.#args }
     const child = this.#spawn(launch.command, launch.args, {
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-      env: withoutGatewayCredentials({ ...process.env, ...this.#environment }),
+      env: environment,
       ...(this.#cwd ? { cwd: this.#cwd } : {})
     })
     ownChildProcess(child)
@@ -588,7 +589,8 @@ export class AcpClient extends EventEmitter {
    */
   #stderrSummary() {
     const lines = this.#stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-    return lines.slice(-3).join(" ")
+    const missingModule = lines.findLast((line) => /^Error(?: \[ERR_MODULE_NOT_FOUND\])?: Cannot find (?:module|package) /i.test(line))
+    return missingModule ?? lines.slice(-3).join(" ")
   }
 
   #handleOversizedMessage(child) {
