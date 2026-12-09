@@ -231,7 +231,7 @@ npx --yes github:giuliastro/harness-remote --verbose
 
 ## Security
 
-Use Harness Remote over a trusted LAN or VPN.
+Use Harness Remote over a trusted LAN or VPN. The gateway uses plain HTTP without encryption, so anyone who can read traffic on the same network (for example a shared café or office Wi-Fi) can capture its credentials and control the coding agents. On networks you do not control, use a VPN such as Tailscale.
 
 Do **not** expose the gateway directly to the public internet.
 

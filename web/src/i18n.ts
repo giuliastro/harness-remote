@@ -754,6 +754,7 @@ export type TranslationKey =
   | 'pair.expiredBody'
   | 'pair.regenerate'
   | 'pair.replaceHint'
+  | 'pair.trustedNetworkHint'
   | 'pair.claimedTitle'
   | 'pair.claimedBody'
   | 'pair.pairAnother'
@@ -1595,6 +1596,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': 'A pairing code stays valid for 5 minutes. Regenerate one to connect a phone.',
     'pair.regenerate': 'Regenerate code',
     'pair.replaceHint': 'Regenerating replaces the previous code immediately.',
+    'pair.trustedNetworkHint': 'Connections are not encrypted: pair only on a trusted network or over a VPN such as Tailscale.',
     'pair.claimedTitle': 'Phone paired',
     'pair.claimedBody': '{name} is now available in Harness Remote on your phone.',
     'pair.pairAnother': 'Pair another phone',
@@ -2436,6 +2438,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': 'Un codice di abbinamento resta valido per 5 minuti. Rigenerane uno per collegare un telefono.',
     'pair.regenerate': 'Rigenera codice',
     'pair.replaceHint': 'La rigenerazione sostituisce subito il codice precedente.',
+    'pair.trustedNetworkHint': 'Le connessioni non sono cifrate: abbina solo su una rete fidata o tramite una VPN come Tailscale.',
     'pair.claimedTitle': 'Telefono abbinato',
     'pair.claimedBody': '{name} è ora disponibile in Harness Remote sul tuo telefono.',
     'pair.pairAnother': 'Abbina un altro telefono',
@@ -3277,6 +3280,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': '配對碼有效期為 5 分鐘。請重新產生以連接手機。',
     'pair.regenerate': '重新產生配對碼',
     'pair.replaceHint': '重新產生會立即取代先前的配對碼。',
+    'pair.trustedNetworkHint': '連線未加密：只在信任的網路或透過 Tailscale 等 VPN 配對。',
     'pair.claimedTitle': '手機已配對',
     'pair.claimedBody': '{name} 現在已可在手機上的 Harness Remote 中使用。',
     'pair.pairAnother': '配對另一支手機',
@@ -4118,6 +4122,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': '配对码有效期为 5 分钟。请重新生成以连接手机。',
     'pair.regenerate': '重新生成配对码',
     'pair.replaceHint': '重新生成会立即替换之前的配对码。',
+    'pair.trustedNetworkHint': '连接未加密：只在可信网络或通过 Tailscale 等 VPN 配对。',
     'pair.claimedTitle': '手机已配对',
     'pair.claimedBody': '{name} 现在可在手机上的 Harness Remote 中使用。',
     'pair.pairAnother': '配对另一部手机',
@@ -4959,6 +4964,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'pair.expiredBody': 'Um código de pareamento fica válido por 5 minutos. Gere um novo para conectar um celular.',
     'pair.regenerate': 'Gerar novo código',
     'pair.replaceHint': 'Gerar um novo código substitui o anterior imediatamente.',
+    'pair.trustedNetworkHint': 'As conexões não são criptografadas: pareie apenas em uma rede confiável ou por uma VPN como o Tailscale.',
     'pair.claimedTitle': 'Celular pareado',
     'pair.claimedBody': '{name} agora está disponível no Harness Remote do seu celular.',
     'pair.pairAnother': 'Parear outro celular',

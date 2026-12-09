@@ -67,11 +67,13 @@ The QR uses a short-lived one-time pairing token. Manual address/credential entr
 
 When the phone connects, the gateway prints **Phone connected**.
 
+> **Only pair on a network you trust.** The gateway speaks plain `http://` with no encryption: the password travels with every request, and pairing sends it to the phone in clear text. Anyone recording traffic on a shared café, hotel or office Wi-Fi can capture it and then run commands on this computer through your agents. On any network you do not control, put both devices on a VPN such as [Tailscale](https://tailscale.com/) and add the machine with its VPN address in **Machines → Add machine** instead of scanning the QR.
+
 #### If the phone cannot connect
 
 The gateway cannot test this by itself, so it reports what the phone shows: the QR expires without **Phone connected**, or the app says the phone cannot reach the computer.
 
-1. Put the phone on the same Wi-Fi as the computer, not on mobile data or a VPN.
+1. Put the phone on the same Wi-Fi as the computer, not on mobile data or a VPN (a VPN works only when you add the machine with its VPN address, see above).
 2. Let the computer's firewall accept incoming connections:
 
 | Computer | What to do |

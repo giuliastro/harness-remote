@@ -198,6 +198,7 @@ export function MachinePairingDialog({ machine, onClose, onOpenSettings }: { mac
                 {t("pair.expiresIn", { time: pairingCountdown(state.grant.expiresAt - now) })}
               </small>
               <small className="uw-machine-pairing-hint">{t("pair.replaceHint")}</small>
+              <small className="uw-machine-pairing-hint">{t("pair.trustedNetworkHint")}</small>
             </div>
           ) : null}
           {state.phase === "claimed" ? (
