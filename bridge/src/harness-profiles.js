@@ -276,7 +276,7 @@ export const HARNESS_PROFILES = {
     replaySettleMs: 250,
     promptSettleMs: 250,
     // Both official command names are version-probed before launch. A v1 `opencode` stays on
-    // the legacy HTTP path; explicit v2 selection can fetch this verified release independently.
+    // the legacy HTTP path. When no native OpenCode is found, the launcher can use this release.
     command: process.platform === "win32" ? "npx.cmd" : "npx",
     detectCommands: ["opencode2", "opencode"],
     launchPriority: 60,
