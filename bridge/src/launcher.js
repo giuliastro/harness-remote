@@ -51,16 +51,11 @@ export function detectBackends(options = {}) {
   const openCode = discoverOpenCodeExecutables(options)
   const providers = [...acpProviderProfiles(), OPENCODE_BACKEND]
   return providers
-    .filter((provider) => {
-      if (provider.id === "opencode") return openCode.some((candidate) => candidate.generation === 1)
-      if (provider.id === "codex") return Boolean(findCodexExecutable(options))
-      if (provider.executableGeneration) {
-        if (openCode.length > 0) return openCode.some((candidate) => candidate.generation === provider.executableGeneration)
-      } else if (provider.detectExecutable?.(options) ?? provider.detectCommands.some((command) => findExecutable(command, options))) {
-        return true
-      }
-      return provider.allowPackageFallback && Boolean(findExecutable("npx", options))
-    })
+    .filter((provider) => provider.id === "opencode" || provider.executableGeneration
+      ? openCode.some((candidate) => candidate.generation === (provider.executableGeneration ?? 1))
+      : provider.id === "codex" ? Boolean(findCodexExecutable(options))
+      : (provider.detectExecutable?.(options) ?? provider.detectCommands.some((command) => findExecutable(command, options)))
+        || (provider.allowPackageFallback && Boolean(findExecutable("npx", options))))
     .map((provider) => provider.id)
 }
 

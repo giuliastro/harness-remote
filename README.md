@@ -202,7 +202,7 @@ That means you can start in a normal CLI, open Harness Remote later, find the sa
 | **Oh My Pi (OMP)** | `omp` | Native ACP (`omp acp`) |
 | **PI** | `pi` | PI ACP adapter |
 
-Install and sign in to the coding-agent CLIs you want to use; the gateway detects them on start. OpenCode 2 and OpenCode Legacy share the `opencode` command, and Harness Remote picks the integration that matches the installed version. If no native OpenCode is detected and `npx` is available, the gateway offers OpenCode 2 through its pinned npm package.
+Install and sign in to the coding-agent CLIs you want to use; the gateway detects them on start. OpenCode 2 and OpenCode Legacy share the `opencode` command, and Harness Remote picks the integration that matches the installed version. On Windows the gateway also checks for the CLI bundled with OpenCode Desktop in the default per-user installation.
 
 For Antigravity, install `agy`, check `agy acp --help`, and sign in with `agy` or `agy acp --login` before starting the gateway. The integration uses the [official ACP server](https://antigravity.google/docs/ide/extensions/acp/) and the models advertised by the installed CLI. Live Antigravity validation is pending; see [the validation checklist](docs/ANTIGRAVITY_VALIDATION.md).
 

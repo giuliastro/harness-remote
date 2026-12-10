@@ -9,14 +9,13 @@ test("detects executable agent files on PATH without running them", () => {
   assert.deepEqual(detectBackends({ pathValue, platform: "linux", exists: (candidate) => existing.has(candidate), access: () => {} }), ["codex"])
 })
 
-test("registers OpenCode 2 and DeepSeek through their npx fallbacks without native CLIs", () => {
+test("detects DeepSeek through its npx adapter fallback when no DSH executable is installed", () => {
   const pathValue = ["/bin", "/tools"].join(path.delimiter)
   const npx = path.join("/tools", process.platform === "win32" ? "npx.cmd" : "npx")
   const options = { pathValue, platform: process.platform, exists: (candidate) => candidate === npx, access: () => {} }
-  const detected = detectBackends(options)
-  assert.deepEqual(detected, ["opencode2", "deepseek"])
-  assert.deepEqual(resolveLaunchPlan([], detected), {
-    mode: "daemon", backend: "opencode2", detected, openCode: false
+  assert.deepEqual(detectBackends(options), ["deepseek"])
+  assert.deepEqual(resolveLaunchPlan([], detectBackends(options)), {
+    mode: "single", backend: "deepseek", detected: ["deepseek"]
   })
   assert.deepEqual(detectBackends({ ...options, exists: () => false }), [])
 })
@@ -27,7 +26,7 @@ test("DeepSeek fallback keeps every other installed ACP harness in machine disco
   const existing = new Set(["omp", "pi", "copilot", "mimo", "npx"]
     .map((name) => path.join("/tools", `${name}${extension}`)))
   const detected = detectBackends({ pathValue, platform: process.platform, exists: (candidate) => existing.has(candidate), access: () => {} })
-  assert.deepEqual(detected, ["omp", "pi", "copilot", "opencode2", "mimo", "deepseek"])
+  assert.deepEqual(detected, ["omp", "pi", "copilot", "mimo", "deepseek"])
   assert.deepEqual(resolveLaunchPlan([], detected), {
     mode: "daemon", backend: "omp", detected, openCode: false
   })
@@ -83,7 +82,6 @@ test("detects OpenCode as a managed direct-HTTP backend", () => {
   const candidate = path.join("/tools", "opencode")
   assert.deepEqual(detectBackends({ pathValue: "/tools", platform: "linux", exists: (value) => value === candidate, access: () => {}, readVersion: () => "1.19.0" }), ["opencode"])
   assert.equal(resolveBackend([], ["opencode"]), "opencode")
-  assert.deepEqual(detectBackends({ pathValue: "/tools", platform: "linux", exists: (value) => [candidate, path.join("/tools", "npx")].includes(value), access: () => {}, readVersion: () => "1.19.0" }), ["deepseek", "opencode"])
 })
 
 test("delegates OpenCode startup to the managed host", async () => {

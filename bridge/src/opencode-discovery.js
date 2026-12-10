@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import path from "node:path"
 import { findExecutable } from "./executable-discovery.js"
 import { windowsShimInvocation } from "./windows-command.js"
 
@@ -24,9 +26,16 @@ export function openCodeGeneration(version) {
 export function discoverOpenCodeExecutables(options = {}) {
   const find = options.find ?? ((name) => findExecutable(name, options))
   const readVersion = options.readVersion ?? ((command) => readOpenCodeVersion(command, options))
+  const { platform = process.platform, environment = process.env, exists = existsSync } = options
+  const desktopCommand = platform === "win32" && environment.LOCALAPPDATA
+    ? path.join(environment.LOCALAPPDATA, "Programs", "OpenCode", "resources", "opencode-cli.exe")
+    : null
+  const candidates = COMMANDS.map((name) => ({ name, command: find(name) }))
+  if (desktopCommand && exists(desktopCommand)) {
+    candidates.push({ name: "opencode-cli", command: desktopCommand })
+  }
   const seen = new Set()
-  return COMMANDS.flatMap((name) => {
-    const command = find(name)
+  return candidates.flatMap(({ name, command }) => {
     if (!command || seen.has(command)) return []
     seen.add(command)
     const version = readVersion(command)

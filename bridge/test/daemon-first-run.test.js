@@ -64,7 +64,7 @@ test("an ACP adapter already on PATH is preferred over fetching one", async () =
   }
 
   const openCode2 = harnessProfile("opencode2")
-  assert.deepEqual(resolveAcpLaunch(openCode2, { find: () => null }), {
+  assert.deepEqual(resolveAcpLaunch(openCode2, { find: () => null, environment: {} }), {
     command: process.platform === "win32" ? "npx.cmd" : "npx",
     args: ["--yes", "--package=@opencode/cli@2.4.6", "opencode2", "acp"],
     source: "npx"

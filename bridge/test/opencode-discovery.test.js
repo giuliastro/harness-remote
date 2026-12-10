@@ -93,6 +93,24 @@ test("Windows discovery and ACP launch prefer the npm cmd shim over the adjacent
   assert.deepEqual(launch, { command: shim, args: ["acp"], source: "path" })
 })
 
+test("registers and launches the CLI bundled with OpenCode Desktop on Windows without a PATH entry", () => {
+  const localAppData = path.join("/users", "example", "AppData", "Local")
+  const desktopCommand = path.join(localAppData, "Programs", "OpenCode", "resources", "opencode-cli.exe")
+  const options = {
+    platform: "win32", pathValue: "/tools", environment: { LOCALAPPDATA: localAppData },
+    exists: (command) => command === desktopCommand,
+    readVersion: (command) => {
+      assert.equal(command, desktopCommand)
+      return "opencode v2.4.1"
+    }
+  }
+  assert.deepEqual(detectBackends(options), ["opencode2"])
+  assert.deepEqual(resolveAcpLaunch(harnessProfile("opencode2"), options), {
+    command: desktopCommand, args: ["acp"], source: "path"
+  })
+  assert.deepEqual(detectBackends({ ...options, exists: () => false }), [])
+})
+
 test("a daemon with v2 only does not register a legacy HTTP host", () => {
   const parsed = { openCode: true, openCodeCommand: "opencode" }
   assert.equal(resolveManagedOpenCodeOptions(parsed, { detected: ["codex", "opencode2"] }).openCode, false)

@@ -276,7 +276,7 @@ export const HARNESS_PROFILES = {
     replaySettleMs: 250,
     promptSettleMs: 250,
     // Both official command names are version-probed before launch. A v1 `opencode` stays on
-    // the legacy HTTP path. When no native OpenCode is found, the launcher can use this release.
+    // the legacy HTTP path; explicit v2 selection can fetch this verified release independently.
     command: process.platform === "win32" ? "npx.cmd" : "npx",
     detectCommands: ["opencode2", "opencode"],
     launchPriority: 60,
@@ -563,7 +563,8 @@ export function listAcpProviderProfiles() {
  * starts without a network round trip, and it sidesteps environments where `npx` cannot link a
  * binary - which is exactly what happens under proot on Android.
  */
-export function resolveAcpLaunch(profile, { find = findExecutable, readVersion, platform = process.platform } = {}) {
+export function resolveAcpLaunch(profile, options = {}) {
+  const { find = findExecutable, platform = process.platform } = options
   if (!profile.adapterCommand) {
     // Detection finds a harness through PATHEXT, so on Windows it can be only an npm `.cmd` shim
     // (MiMo in %APPDATA%\npm). spawn() without a shell cannot run a bare name that resolves to a
@@ -573,7 +574,7 @@ export function resolveAcpLaunch(profile, { find = findExecutable, readVersion, 
     return { command, args: [...profile.args], source: "harness" }
   }
   const installed = profile.executableGeneration
-    ? resolveOpenCodeCommand(profile.executableGeneration, { find, ...(readVersion ? { readVersion } : {}) })
+    ? resolveOpenCodeCommand(profile.executableGeneration, options)
     : find(profile.adapterCommand)
   if (installed) return { command: installed, args: [...(profile.adapterArgs ?? [])], source: "path" }
   return { command: profile.command, args: [...profile.args], source: "npx" }
