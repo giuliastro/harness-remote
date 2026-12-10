@@ -68,6 +68,7 @@ export class AcpClient extends EventEmitter {
   #agentInfo
   #promptCapabilities = {}
   #sessionCapabilities = {}
+  #loadedTurnQuery = false
   #stderr = ""
   #stderrPartial = ""
   #sessionPages = new Map()
@@ -182,14 +183,15 @@ export class AcpClient extends EventEmitter {
       return value
     }
     const throughShell = process.platform === "win32" && this.#spawn === spawn && /\.(cmd|bat)$/i.test(this.#command)
+    const environment = withoutGatewayCredentials({ ...process.env, ...this.#environment })
     const launch = throughShell
-      ? windowsShimInvocation(this.#command, this.#args)
+      ? windowsShimInvocation(this.#command, this.#args, environment)
       : { command: this.#command, args: this.#args }
     const child = this.#spawn(launch.command, launch.args, {
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-      env: withoutGatewayCredentials({ ...process.env, ...this.#environment }),
+      env: environment,
       ...(this.#cwd ? { cwd: this.#cwd } : {})
     })
     ownChildProcess(child)
@@ -250,6 +252,8 @@ export class AcpClient extends EventEmitter {
       this.#agentInfo = initialized.agentInfo
       this.#promptCapabilities = initialized.agentCapabilities?.promptCapabilities ?? {}
       this.#sessionCapabilities = initialized.agentCapabilities?.sessionCapabilities ?? {}
+      this.#loadedTurnQuery = initialized.agentInfo?.name === "@automatalabs/pi-acp"
+        && initialized._meta?.loadedTurn?.supported === true
       // The bridge always runs beside a harness the user already configured, so prefer a method
       // that uses those credentials. PI's adapter offers `anthropic-api-key` first and
       // `pi-stored-credentials` last: picking the first would claim an API key from an
@@ -314,12 +318,29 @@ export class AcpClient extends EventEmitter {
         })
         reject(error)
       }
+      const onInactivity = async () => {
+        // PI does not emit ACP progress while compacting or retrying inference. Ask the adapter
+        // whether it still owns the turn before sending a cancellation for a quiet prompt.
+        if (method === "session/prompt" && this.#loadedTurnQuery && pending.sessionID
+          && Date.now() - pending.startedAt < 30 * 60_000) {
+          const timer = pending.timer
+          const status = await this.request("_session/loaded_turn/query", { sessionId: pending.sessionID }, 5_000)
+            .catch(() => undefined)
+          if (this.#pending.get(id) !== pending || pending.timer !== timer) return
+          if (status?.status === "running") {
+            pending.timer = setTimeout(onInactivity, pending.watchdogMs)
+            return
+          }
+        }
+        expire()
+      }
       pending.resetTimeout = () => {
         pending.lastActivityAt = Date.now()
         clearTimeout(pending.timer)
+        pending.timer = undefined
         if (pending.permissionRequests.size) return
         pending.watchdogMs = pending.toolCalls.size ? Math.max(timeoutMs, ACTIVE_TOOL_TIMEOUT_MS) : timeoutMs
-        pending.timer = setTimeout(expire, pending.watchdogMs)
+        pending.timer = setTimeout(onInactivity, pending.watchdogMs)
       }
       pending.resetTimeout()
       this.#pending.set(id, pending)
@@ -568,7 +589,8 @@ export class AcpClient extends EventEmitter {
    */
   #stderrSummary() {
     const lines = this.#stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-    return lines.slice(-3).join(" ")
+    const missingModule = lines.findLast((line) => /^Error(?: \[ERR_MODULE_NOT_FOUND\])?: Cannot find (?:module|package) /i.test(line))
+    return missingModule ?? lines.slice(-3).join(" ")
   }
 
   #handleOversizedMessage(child) {

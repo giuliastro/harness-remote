@@ -76,6 +76,7 @@ const STEER_ADOPT_SWEEP_INTERVAL_MS = 10_000
  */
 const AGENT_TURN_SETTLE_IDLE_MS = 30_000
 const AGENT_TURN_RUNNING_TOOL_CAP_MS = 10 * 60_000
+const PI_DETACHED_TURN_QUIET_CAP_MS = 5 * 60_000
 /**
  * Zero-drain adapters deliver the tail of a turn just after its session/prompt response. Output
  * that close to the end still belongs to the turn that ended, not to one the agent started.
@@ -396,6 +397,22 @@ function transientFailureTurnMessages(cached, failureIDs) {
     for (let index = start; index <= failureIndex; index += 1) indexes.add(index)
   }
   return cached.filter((_message, index) => indexes.has(index))
+}
+
+// PI executes slash commands before it writes a user message. The journal may never contain
+// the command itself, even when its extension starts another turn a little later.
+function withPiCommandAnchor(persisted, cached) {
+  const command = cached.findLast((message) => message.info?.role === "user" && !message.info.queued)
+  const text = command?.parts?.find((part) => part.type === "text")?.text
+  if (!text || !SLASH_PROMPT.test(text)) return persisted
+  const time = command.info.time?.created
+  const lastUser = persisted.findLast((message) => message.info?.role === "user")
+  if (!Number.isFinite(time) || (lastUser?.info.time?.created ?? 0) >= time) return persisted
+  if (lastUser?.parts?.some((part) => part.text === text) && time - lastUser.info.time.created < 2_000) return persisted
+  const index = persisted.findIndex((message) => (message.info?.time?.created ?? 0) > time)
+  return index < 0
+    ? [...persisted, command]
+    : [...persisted.slice(0, index), command, ...persisted.slice(index)]
 }
 
 /** Exported for testing only. */
@@ -761,6 +778,7 @@ export class AcpService {
   #deletedSessionIndexWrite = Promise.resolve()
   #queues = new Map()
   #active = new Set()
+  #piNativeActivity = new Set()
   // The agent's session/prompt request per session, kept past Stop and timeouts: agents such as
   // opencode accept one prompt per session, so the next turn waits for the previous one to settle.
   #promptsInFlight = new Map()
@@ -980,6 +998,13 @@ export class AcpService {
 
   #forgetOpenSessions(sessionIDs) {
     for (const sessionID of sessionIDs) {
+      if (this.#piNativeActivity.delete(sessionID)) {
+        const adopted = this.#adoptedTurns.get(sessionID)
+        if (adopted) {
+          this.#discardAdoptedTurn(sessionID)
+          void this.#settleTurn(sessionID, adopted.generation)
+        }
+      }
       this.#loaded.delete(sessionID)
       this.#acpOpenSessions.delete(sessionID)
       this.#configOptions.delete(sessionID)
@@ -1601,6 +1626,7 @@ export class AcpService {
     this.#promptedSessions.delete(sessionID)
     this.#queues.delete(sessionID)
     this.#active.delete(sessionID)
+    this.#piNativeActivity.delete(sessionID)
     this.#pendingNativeNames.delete(sessionID)
     this.#acpOpenSessions.delete(sessionID)
     this.#lastActivity.delete(sessionID)
@@ -1653,7 +1679,9 @@ export class AcpService {
           // journal has not flushed yet; keep that exact failed turn until the persisted copy exists.
           : pendingFailureTurn.length
             ? mergeFragmentedPiSnapshot(mergeExternalHistory(persistedMessages, pendingFailureTurn))
-            : persistedMessages
+            : this.#historyLoader.preserveSlashCommandAnchor
+              ? withPiCommandAnchor(persistedMessages, cachedMessages)
+              : persistedMessages
         if (semanticHistorySignature(messages) !== semanticHistorySignature(cachedMessages)) {
           this.#resetActionsForSessionChange(sessionID)
         }
@@ -1687,8 +1715,12 @@ export class AcpService {
           else pageOptions = { ...pageOptions, activeSessionLeaf: authoritativeState.activeSessionLeaf }
         }
         if (pageOptions) {
-          const page = await this.#historyLoader.page(sessionID, pageOptions)
+          let page = await this.#historyLoader.page(sessionID, pageOptions)
           if (page && Array.isArray(page.messages)) {
+            if (!before && this.#historyLoader.preserveSlashCommandAnchor) {
+              const messages = withPiCommandAnchor(page.messages, this.#messages.get(sessionID) ?? [])
+              if (messages !== page.messages) page = { ...page, messages }
+            }
             // Native exports can carry the same default-effort sentinel as ACP config options.
             // Normalize both read paths before the UI restores a model for the next prompt.
             if (this.#modelVariantDefaultValues.includes(page.model?.variant)) {
@@ -2450,6 +2482,7 @@ export class AcpService {
     if (recorded) this.#promptAcknowledgements.set(sessionID, { text, received: "" })
     this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
     this.#emit("session.updated", sessionID)
+    let completed = false
     void this.#requestPromptAfterPrevious(sessionID, generation, {
       sessionId: sessionID,
       prompt: this.#promptBlocks(text, attachments)
@@ -2461,6 +2494,7 @@ export class AcpService {
         && result?.stopReason === "end_turn" && !this.#turnResponseObserved.has(sessionID)) {
         throw new Error("The harness completed the turn without an assistant response. Check that the selected model and provider are available.")
       }
+      completed = result?.stopReason === "end_turn"
     }).catch((error) => {
       if (this.#turnGenerations.get(sessionID) === generation) {
         const message = turnFailureMessage(error)
@@ -2468,7 +2502,7 @@ export class AcpService {
         this.#emit("session.error", sessionID, { message })
       }
     }).finally(() => {
-      void this.#settleTurn(sessionID, generation)
+      void this.#settleTurn(sessionID, generation, { completed })
       // A stopped turn never settles; its request ending is when the harness is free for a pending name.
       if (this.#turnGenerations.get(sessionID) !== generation) void this.#applyPendingNativeName(sessionID)
     })
@@ -2487,7 +2521,7 @@ export class AcpService {
    * state of the turn that replaced it. Runs after every session/prompt response and after an
    * adopted steering turn settles.
    */
-  async #settleTurn(sessionID, generation) {
+  async #settleTurn(sessionID, generation, { completed = false } = {}) {
     if (this.#turnGenerations.get(sessionID) !== generation) return
     // PI can write the JSON-RPC response before its final session/update notification. Do not
     // clear #active until that tiny transport tail has drained: #handleNotification deliberately
@@ -2496,9 +2530,27 @@ export class AcpService {
       await new Promise((resolve) => setTimeout(resolve, this.#promptSettleMs))
     }
     if (this.#turnGenerations.get(sessionID) !== generation) return
+    if (this.#piNativeActivity.has(sessionID)) {
+      this.#active.delete(sessionID)
+      this.#adoptAgentTurn(sessionID)
+      return
+    }
     this.#active.delete(sessionID)
     this.#turnSettledAt.set(sessionID, Date.now())
     this.#turnResponseObserved.delete(sessionID)
+    if (completed && this.#modelProviderID === "codex") {
+      const replyID = this.#chunkMessageIDs.get(`${sessionID}:assistant`)
+      const reply = (this.#messages.get(sessionID) ?? []).find((message) => message.info.id === replyID)
+      if (reply && !reply.info.error && !reply.info.interrupted) {
+        // A later background turn can share the same user prompt in the UI timeline. Mark
+        // the text already delivered as dialogue before new activity can be appended there.
+        for (let index = reply.parts.length - 1; index >= 0; index--) {
+          const part = reply.parts[index]
+          if (part.type === "reasoning" || part.type === "tool") break
+          if (part.type === "text") part.final = true
+        }
+      }
+    }
     // Older adapters intentionally deliver assistant chunks after their RPC response, so their
     // historical zero-drain behavior must stay permissive. PI opts into a real drain window above;
     // once it closes, an even later chunk belongs to a subsequent native lifecycle, not this turn.
@@ -2655,6 +2707,22 @@ export class AcpService {
     }
   }
 
+  async #settleQuietPiTurn(sessionID, adoption) {
+    if (adoption.checkingJournal) return
+    const lastStreamAt = adoption.lastStreamAt
+    adoption.checkingJournal = true
+    try {
+      const settled = await this.#historyLoader.turnSettledSince(sessionID, adoption.startedAt)
+      if (!settled || this.#adoptedTurns.get(sessionID) !== adoption || adoption.lastStreamAt !== lastStreamAt) return
+      this.#discardAdoptedTurn(sessionID)
+      await this.#settleTurn(sessionID, adoption.generation)
+    } catch {
+      // The next sweep can retry a journal read that raced a native write.
+    } finally {
+      adoption.checkingJournal = false
+    }
+  }
+
   /**
    * Settles adopted turns that went silent. A codex turn can outlive the steering response by
    * minutes, so the last stream time - refreshed by every live session/update for that session - is
@@ -2665,10 +2733,16 @@ export class AcpService {
     this.#adoptedTurnSweep = setInterval(() => {
       const now = Date.now()
       for (const [sessionID, adoption] of this.#adoptedTurns) {
+        if (this.#piNativeActivity.has(sessionID)) continue
         const idle = now - adoption.lastStreamAt
         if (idle < adoption.idleMs) continue
         if (adoption.holdForRunningTools && idle < AGENT_TURN_RUNNING_TOOL_CAP_MS
           && this.#adoptedTurnHasRunningTool(sessionID, adoption)) continue
+        if (adoption.holdForRunningTools && idle < PI_DETACHED_TURN_QUIET_CAP_MS
+          && this.#historyLoader?.turnSettledSince) {
+          void this.#settleQuietPiTurn(sessionID, adoption)
+          continue
+        }
         this.#adoptedTurns.delete(sessionID)
         void this.#settleTurn(sessionID, adoption.generation)
       }
@@ -2858,6 +2932,7 @@ export class AcpService {
     const wasActive = this.#active.has(sessionID)
     this.#turnGenerations.set(sessionID, (this.#turnGenerations.get(sessionID) ?? 0) + 1)
     this.#cancelledSessions.add(sessionID)
+    this.#piNativeActivity.delete(sessionID)
     this.#turnResponseObserved.delete(sessionID)
     this.#active.delete(sessionID)
     this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
@@ -3589,6 +3664,21 @@ export class AcpService {
   }
 
   #handleNotification({ method, params }) {
+    if (method === "_harness_remote/pi_activity" && this.#historyLoader?.turnSettledSince) {
+      const { sessionId, active } = params ?? {}
+      if (!this.#acpOpenSessions.has(sessionId) || typeof active !== "boolean") return
+      if (active && !this.#cancelledSessions.has(sessionId)) {
+        this.#piNativeActivity.add(sessionId)
+        if (!this.#active.has(sessionId)) this.#adoptAgentTurn(sessionId)
+      } else if (this.#piNativeActivity.delete(sessionId)) {
+        const adopted = this.#adoptedTurns.get(sessionId)
+        if (adopted) {
+          this.#discardAdoptedTurn(sessionId)
+          void this.#settleTurn(sessionId, adopted.generation)
+        }
+      }
+      return
+    }
     if (method !== "session/update" || !params?.sessionId || !params.update) return
     const { sessionId, update } = params
     const modelReply = this.#modelCommandReplies.get(sessionId)
@@ -3757,11 +3847,17 @@ export class AcpService {
     // PI sends a new message id for every streaming fragment. During a live turn the bridge's
     // id is authoritative, so all adjacent fragments remain one Markdown message. Replay keeps
     // adapter ids because it reconstructs historical conversation boundaries.
-    const messageID = !replaying && role === "assistant"
+    let messageID = !replaying && role === "assistant"
       ? this.#chunkMessageIDs.get(chunkKey) ?? update.messageId ?? randomUUID()
       : update.messageId ?? this.#chunkMessageIDs.get(chunkKey) ?? randomUUID()
-    this.#chunkMessageIDs.set(chunkKey, messageID)
     const messages = this.#messages.get(sessionId) ?? []
+    // Codex can send more activity after settling a turn and reuse a prior wire id. The
+    // adopted turn must have its own envelope so the existing reply stays visible in the chat.
+    if (!replaying && role === "assistant" && this.#modelProviderID === "codex"
+      && !this.#chunkMessageIDs.has(chunkKey) && messages.some((item) => item.info.id === messageID)) {
+      messageID = randomUUID()
+    }
+    this.#chunkMessageIDs.set(chunkKey, messageID)
     this.#messages.set(sessionId, messages)
     let message = messages.find((item) => item.info.id === messageID)
     if (!message) {

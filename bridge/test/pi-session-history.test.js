@@ -27,6 +27,90 @@ function visible(messages) {
   return messages.map((message) => ({ role: message.info.role, text: message.parts.map((part) => part.text ?? "").join("") }))
 }
 
+test("native PI activity keeps a detached compaction busy without any message chunks", async () => {
+  const { root, sessionID, project } = await fixture()
+  class NativePi extends EventEmitter {
+    async listSessions() { return [{ sessionId: sessionID, cwd: project }] }
+    async request(method) {
+      if (method === "session/load") return {}
+      if (method === "session/prompt") return { stopReason: "end_turn" }
+      throw new Error(`Unexpected request ${method}`)
+    }
+    activity(active) {
+      this.emit("notification", { method: "_harness_remote/pi_activity", params: { sessionId: sessionID, active } })
+    }
+  }
+  const acp = new NativePi()
+  const loader = createPiHistoryLoader(root)
+  // Even if the journal still ends in an apparently finished reply, native compaction wins.
+  loader.turnSettledSince = async () => true
+  const service = new AcpService(acp, { historyLoader: loader, agentTurnSettleIdleMs: 10 })
+  await service.promptAndWait(sessionID, "/goal-resume")
+  acp.activity(true)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(service.status(sessionID).type, "busy")
+  acp.activity(false)
+  assert.equal(service.status(sessionID).type, "idle")
+})
+
+test("PI keeps an extension turn and its slash command during a quiet journal gap", { timeout: 5000 }, async () => {
+  const { root, sessionID, file, project } = await fixture()
+  class CommandPi extends EventEmitter {
+    async listSessions() { return [{ sessionId: sessionID, cwd: project }] }
+    notify() {}
+    async request(method) {
+      if (method === "session/load") return {}
+      if (method === "session/prompt") return { stopReason: "end_turn" }
+      throw new Error(`Unexpected request ${method}`)
+    }
+  }
+  const acp = new CommandPi()
+  const historyLoader = createPiHistoryLoader(root)
+  let observedQuietGap = false
+  const readTerminal = historyLoader.turnSettledSince
+  historyLoader.turnSettledSince = async (...args) => {
+    const settled = await readTerminal(...args)
+    if (!settled) observedQuietGap = true
+    return settled
+  }
+  const service = new AcpService(acp, {
+    historyLoader, agentTurnGraceMs: 0, agentTurnSettleIdleMs: 20
+  })
+  await service.promptAndWait(sessionID, "/goal-resume")
+  const idle = await service.messagePage(sessionID)
+  assert.deepEqual(visible(idle.messages).map((message) => message.text), ["First prompt", "Complete PI answer", "/goal-resume"])
+  await service.messages(sessionID, true)
+  acp.emit("notification", { method: "session/update", params: {
+    sessionId: sessionID,
+    update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Resuming the goal" } }
+  } })
+  for (let attempt = 0; attempt < 100 && !observedQuietGap; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(observedQuietGap, true)
+  assert.equal(service.status(sessionID).type, "busy")
+  assert.deepEqual(visible((await service.messagePage(sessionID)).messages).map((message) => message.text),
+    ["First prompt", "Complete PI answer", "/goal-resume", "Resuming the goal"])
+
+  const records = (await readFile(file, "utf8")).trim().split("\n").map(JSON.parse)
+  records.push({
+    type: "compaction", id: "compact", parentId: "n1", timestamp: new Date().toISOString()
+  })
+  await writeFile(file, records.map((record) => JSON.stringify(record)).join("\n") + "\n")
+  assert.equal(await readTerminal(sessionID, Date.now() - 1_000), false, "compaction does not end the turn")
+  records.push({
+    type: "message", id: "resumed", parentId: "compact", timestamp: new Date(Date.now() + 1_000).toISOString(),
+    message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Goal resumed" }] }
+  })
+  await writeFile(file, records.map((record) => JSON.stringify(record)).join("\n") + "\n")
+  for (let attempt = 0; attempt < 100 && service.status(sessionID).type === "busy"; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(service.status(sessionID).type, "idle")
+  assert.deepEqual(visible((await service.messagePage(sessionID)).messages).map((message) => message.text),
+    ["First prompt", "Complete PI answer", "/goal-resume", "Goal resumed"])
+})
+
 test("PI journal loader reads the authoritative current branch without opening ACP", async () => {
   const { root, sessionID } = await fixture()
   const loader = createPiHistoryLoader(root)

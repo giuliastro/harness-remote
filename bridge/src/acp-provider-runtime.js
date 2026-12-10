@@ -9,6 +9,7 @@ import { resolveAcpLaunch } from "./harness-profiles.js"
 import { ProjectScopedAcpClient, acquireProjectProcessSlot } from "./project-scoped-acp-client.js"
 import { ownChildProcess, closeOwnedChildProcess } from "./managed-child-process.js"
 import { windowsShimInvocation } from "./windows-command.js"
+import { fileURLToPath } from "node:url"
 
 async function cleanupCatalogSession(policy, { sessionID, directory }, scoped, environment = {}) {
   if (!/^[A-Za-z0-9._:-]+$/.test(sessionID)) throw new Error("Invalid technical catalog Session id")
@@ -148,13 +149,18 @@ export async function createAcpProviderRuntime({
 }) {
   const environment = acpProviderEnvironment(provider, launch, config)
   const ownedCache = path.join(config.stateDirectory, "npm-cache", provider.id)
+  const piEntry = provider.id === "pi" && NPX_COMMAND.test(launch.command)
+    && launch.args.at(-1) === "pi-acp" && launch.args.some((arg) => arg.startsWith("--package=@automatalabs/pi-acp@"))
+  const args = piEntry
+    ? [...launch.args.slice(0, -1), "--", "node", fileURLToPath(new URL("./pi-acp-entry.js", import.meta.url))]
+    : [...launch.args]
   const serialized = NPX_COMMAND.test(launch.command)
     ? (client) => serializeNpxStart(client, environment.npm_config_cache,
       path.resolve(environment.npm_config_cache) === path.resolve(ownedCache), provider.packageStartupTimeoutMs)
     : (client) => client
   const clientOptions = {
     command: launch.command,
-    args: [...launch.args],
+    args,
     permissionMode: provider.permissionMode,
     preferredAuthMethod: provider.authMethod,
     authenticate: provider.authenticate,

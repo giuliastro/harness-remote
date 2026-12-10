@@ -13,10 +13,14 @@ test("runs an npm-style command shim from a path with a space", { skip: process.
     const shim = path.join(root, "agent.cmd")
     await writeFile(shim, `@echo off\r\n"${process.execPath}" "%~dp0print-args.js" %*\r\n`)
     const args = ["plain", "with space", "C:\\dir with space\\", "a&b|c<d>", ""]
-    const launch = windowsShimInvocation(shim, args)
-    const result = spawnSync(launch.command, launch.args, { encoding: "utf8", windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments })
-    assert.equal(result.status, 0, result.stderr)
-    assert.deepEqual(JSON.parse(result.stdout), args)
+    const env = { ...process.env, PATH: `${root};${process.env.PATH ?? ""}` }
+    // The bare name must keep the shim's own directory when invoked from another cwd.
+    for (const command of [shim, "agent.cmd"]) {
+      const launch = windowsShimInvocation(command, args, env)
+      const result = spawnSync(launch.command, launch.args, { env, encoding: "utf8", windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments })
+      assert.equal(result.status, 0, result.stderr)
+      assert.deepEqual(JSON.parse(result.stdout), args)
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

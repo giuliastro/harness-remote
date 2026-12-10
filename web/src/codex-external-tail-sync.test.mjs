@@ -4,6 +4,7 @@ import test from 'node:test'
 const { api } = await import('./api.ts')
 const { registerNativeSessionV3Adapter } = await import('./native-session-v3-adapter.ts')
 const { buildConversationTimeline } = await import('./work-thread-timeline.ts')
+const { groupConversationParts } = await import('./conversation-parts.ts')
 
 const originalLoadMessagePage = api.loadMessagePage
 const originalListStatuses = api.listStatuses
@@ -57,6 +58,38 @@ test('an open Codex Session shows later desktop turns and their final replies', 
     assert.equal(conversation.status, 'completed')
     assert.equal(buildConversationTimeline(conversation, { [sessionID]: messages }, {}).at(-1).parts[0].text, 'final result')
     assert.ok(updates.some((update) => update.turns.length === 3))
+  } finally {
+    registration.dispose()
+    api.loadMessagePage = originalLoadMessagePage
+    api.listStatuses = originalListStatuses
+  }
+})
+
+test('a later Codex status refresh cannot fold an already displayed reply into Worked', async () => {
+  const prompt = message('user', 'user', 'read the file', 1000)
+  const answer = message('answer', 'assistant', 'the file is empty', 1001)
+  answer.parts[0].final = true
+  const followup = message('followup', 'assistant', 'background reasoning', 1002)
+  followup.parts[0].type = 'reasoning'
+  let messages = [prompt, answer]
+  let status = 'idle'
+  api.loadMessagePage = async () => ({ messages, hasMore: false })
+  api.listStatuses = async () => ({ [sessionID]: { type: status } })
+  const registration = registerNativeSessionV3Adapter(target, () => {})
+  try {
+    for (const step of ['shown', 'busy', 'idle']) {
+      if (step !== 'shown') {
+        messages = [prompt, answer, followup]
+        status = step
+      }
+      await registration.controller.loadMessagePage(config, sessionID, '/repo')
+      const conversation = await registration.controller.refreshConversation(config, registration.conversation.id)
+      const assistant = buildConversationTimeline(conversation, { [sessionID]: messages }, {}).at(-1)
+      const groups = groupConversationParts(assistant.parts, {
+        forceActivity: assistant.taskdesk.active, forceRunning: assistant.taskdesk.active
+      })
+      assert.deepEqual(groups.filter(group => group.kind === 'content').flatMap(group => group.parts.map(part => part.text)), ['the file is empty'], step)
+    }
   } finally {
     registration.dispose()
     api.loadMessagePage = originalLoadMessagePage

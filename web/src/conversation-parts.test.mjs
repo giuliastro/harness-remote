@@ -72,6 +72,18 @@ test("a failed tool call stays local and does not mark successful Activity as fa
   assert.equal(groups[0].parts[0].state.status, "error")
 })
 
+test("a confirmed reply stays visible while later activity starts and finishes", () => {
+  const answer = part("answer", "text", { text: "The answer already shown.", final: true })
+  for (const active of [true, false]) {
+    const later = part("later", "reasoning", { text: "Background work", time: active ? { start: 1 } : { start: 1, end: 2 } })
+    const groups = groupConversationParts([answer, later], { forceActivity: active, forceRunning: active })
+    assert.deepEqual(groups, [
+      { kind: "content", parts: [answer] },
+      { kind: "activity", parts: [later], status: active ? "running" : "completed" }
+    ])
+  }
+})
+
 test("a live Activity remains working even when one tool has errored", () => {
   const groups = groupConversationParts([
     part("tool-1", "tool", { tool: "Shell", state: { status: "error", error: "command failed" } }),

@@ -1,3 +1,6 @@
+import path from "node:path"
+import { findExecutable } from "./executable-discovery.js"
+
 /**
  * Run a Windows command shim (npm installs agents as `.cmd` files, which only cmd.exe can run).
  *
@@ -6,7 +9,11 @@
  * with a space ("C:\Users\John Smith\AppData\Roaming\npm\x.cmd") is split and cannot start.
  */
 export function windowsShimInvocation(command, args, environment = process.env) {
-  const line = [command, ...args].map(quoteWindowsArgument).join(" ")
+  // When cmd.exe finds a bare, quoted batch name on PATH, %~dp0 can expand to the
+  // working directory. npm shims use it to locate both Node and their entry point.
+  const found = /[\\/]/.test(command) ? null
+    : findExecutable(command, { pathValue: environment.PATH ?? environment.Path ?? "", platform: "win32" })
+  const line = [found ? path.resolve(found) : command, ...args].map(quoteWindowsArgument).join(" ")
   return {
     command: environment.ComSpec ?? "cmd.exe",
     args: ["/d", "/s", "/c", `"${line}"`],

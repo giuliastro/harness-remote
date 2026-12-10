@@ -66,7 +66,11 @@ function messageFromRecord(sessionID, record, offset) {
       sessionID,
       time: { created: Number.isFinite(created) ? created : Date.now() }
     },
-    parts: [{ id: `${messageID}:${type}:0`, messageID, type, text }]
+    parts: [{
+      id: `${messageID}:${type}:0`, messageID, type, text,
+      ...(role === "assistant" && type === "text" && (completedItem?.phase ?? payload.phase) === "final_answer"
+        ? { final: true } : {})
+    }]
   }
 }
 
