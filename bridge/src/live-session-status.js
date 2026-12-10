@@ -107,8 +107,7 @@ export async function readCodexRolloutTurnState(file, {
   }
   try {
     const floor = Math.max(0, info.size - lookbackBytes)
-    for await (const { line, offset } of scanLinesBackward(handle, { from: info.size })) {
-      if (offset < floor) break
+    for await (const { line } of scanLinesBackward(handle, { from: info.size, minOffset: floor })) {
       if (!newestRecordAt) newestRecordAt = recordTimestamp(line)
       const event = codexTurnEvent(line)
       if (event) return result(event === "task_started" ? "working" : "idle", event)
@@ -255,8 +254,7 @@ export async function readClaudeTranscriptTurnState(file, {
   }
   try {
     const floor = Math.max(0, info.size - lookbackBytes)
-    for await (const { line, offset } of scanLinesBackward(handle, { from: info.size })) {
-      if (offset < floor) break
+    for await (const { line } of scanLinesBackward(handle, { from: info.size, minOffset: floor })) {
       if (!newestRecordAt) newestRecordAt = recordTimestamp(line)
       let record
       try {
@@ -487,8 +485,7 @@ export async function readClaudeBackgroundWork(file, {
   const pending = []
   try {
     const floor = Math.max(0, info.size - lookbackBytes)
-    for await (const { line, offset } of scanLinesBackward(handle, { from: info.size })) {
-      if (offset < floor) break
+    for await (const { line } of scanLinesBackward(handle, { from: info.size, minOffset: floor })) {
       const text = line.toString("utf8")
       // Cheap pre-filter: only these records can open or close background work.
       if (!text.includes("run_in_background") && !text.includes("task-notification") && !text.includes("\"is_error\":true")
