@@ -37,6 +37,11 @@ try {
   assert.equal(calls[2].url.pathname, '/session/ses-1/mode')
   assert.equal(calls[2].init.method, 'POST')
   assert.deepEqual(JSON.parse(String(calls[2].init.body)), { modeId: 'acceptEdits' })
+
+  await api.setSessionPermissionMode(config, 'ses-1', 'auto', '/repo')
+  assert.equal(calls[3].url.pathname, '/session/ses-1/permission')
+  assert.equal(calls[3].init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[3].init.body)), { modeId: 'auto' })
 } finally {
   globalThis.fetch = originalFetch
 }
@@ -49,6 +54,7 @@ const modes = (state, extra = {}) => ({
   refresh: async () => {},
   open: async () => {},
   select: async () => true,
+  selectPermission: async () => true,
   ...extra
 })
 
@@ -60,6 +66,23 @@ assert.equal((list.match(/role="radio"/g) || []).length, 3)
 assert.match(list, /aria-checked="true"[^>]*class="tdw-mode-option selected"[\s\S]*Manual/)
 assert.match(list, /class="tdw-mode-option unrestricted"[\s\S]*Bypass permissions/)
 assert.match(list, /Automatically accept all file edits/)
+
+// A harness with native modes keeps them and adds a second, independent tool-permission choice.
+const withPermissions = {
+  ...claudeModes,
+  permission: {
+    currentModeId: 'auto',
+    modes: [
+      { id: 'ask', name: 'Ask', description: 'Decide each permission request the harness sends' },
+      { id: 'auto', name: 'Auto approve', description: "Approve the harness's permission requests automatically", unrestricted: true }
+    ]
+  }
+}
+const split = renderToStaticMarkup(createElement(SessionModeList, { modes: modes(withPermissions) }))
+assert.equal((split.match(/role="radiogroup"/g) || []).length, 2)
+assert.equal((split.match(/role="radio"/g) || []).length, 5)
+assert.match(split, /Tool permissions/)
+assert.match(split, /aria-checked="true"[^>]*class="tdw-mode-option selected unrestricted"[\s\S]*Auto approve/)
 
 // A harness that advertises no modes says so instead of an empty list, and hides the toolbar control.
 const none = { loaded: true, modes: [] }

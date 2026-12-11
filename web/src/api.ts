@@ -455,6 +455,11 @@ export const api = {
     return request<SessionModeState>(config, withDirectory(`/session/${id}/mode`, directory), { method: "POST", body: { modeId } })
   },
 
+  /** Set the bridge-managed Ask/Auto policy for ACP tool permissions in one Session. */
+  setSessionPermissionMode(config: ServerConfig, id: string, modeId: string, directory?: string) {
+    return request<SessionModeState>(config, withDirectory(`/session/${id}/permission`, directory), { method: "POST", body: { modeId } })
+  },
+
   /** Withdraw one prompt the daemon still holds behind the running turn; the turn keeps running. */
   cancelQueuedPrompt(config: ServerConfig, id: string, messageID: string, directory?: string) {
     return request<{ removed: boolean }>(config, withDirectory(`/session/${id}/queue/${encodeURIComponent(messageID)}`, directory), { method: "DELETE" })

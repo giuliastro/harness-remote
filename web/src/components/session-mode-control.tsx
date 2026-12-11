@@ -24,6 +24,8 @@ export type SessionModes = {
   open: () => Promise<void>
   /** Switch mode; resolves true when the harness accepted it, false when the error is shown in the list. */
   select: (modeId: string) => Promise<boolean>
+  /** Switch the bridge-managed Ask/Auto tool-permission policy, when the harness offers both axes. */
+  selectPermission: (modeId: string) => Promise<boolean>
   /**
    * The Session's mode is not known yet. It is being read, or the Session is still opening and the
    * bridge answers once it is open. The control shows "Loading" and cannot be used meanwhile; a
@@ -152,29 +154,57 @@ export function useSessionModes(target: SessionModeTarget | undefined): SessionM
     }
   }, [])
 
+  const selectPermission = useCallback(async (modeId: string) => {
+    const current = targetRef.current
+    if (!current) return false
+    const id = generation.current
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await api.setSessionPermissionMode(current.config, current.sessionID, modeId, current.directory)
+      if (next.loaded) rememberModes(keyRef.current, next)
+      if (generation.current === id) {
+        setState((previous) => previous
+          ? {
+              ...previous,
+              ...next,
+              // A permission switch can answer before the native modes are loaded. Never replace a
+              // list already shown with an empty read just because the response omitted it.
+              ...(next.modes.length || !previous.modes.length ? {} : {
+                modes: previous.modes,
+                ...(previous.currentModeId ? { currentModeId: previous.currentModeId } : {})
+              }),
+              permission: next.permission ?? previous.permission
+            }
+          : next)
+      }
+      return true
+    } catch (reason) {
+      if (generation.current === id) setError(reason instanceof Error ? reason.message : String(reason))
+      return false
+    } finally {
+      if (generation.current === id) setBusy(false)
+    }
+  }, [])
+
   const current = state?.modes.find((mode) => mode.id === state.currentModeId)
-  return { state, busy, error, current, refresh, open, select, resolving }
+  return { state, busy, error, current, refresh, open, select, selectPermission, resolving }
 }
 
 /**
  * The modes as a list of choices. One tap switches, a mode that removes every approval included: it
  * stays tinted in the list and on the Mode control while it is on.
  */
-export function SessionModeList({ modes, disabled = false, onChosen }: {
-  modes: SessionModes
-  disabled?: boolean
+function ModeChoices({ state, busy, disabled, onSelect, onChosen }: {
+  state: { currentModeId?: string; modes: SessionMode[] }
+  busy: boolean
+  disabled: boolean
+  onSelect: (modeId: string) => Promise<boolean>
   onChosen?: () => void
 }) {
-  const t = useTranslator()
-  const { state, busy, error } = modes
-
-  // A Session not opened yet may already report the mode it will open in: list that while it opens.
-  if (!state?.loaded && busy && !state?.modes.length) return <p className="tdw-mode-note" role="status">{t("mode.loading")}</p>
-  if (state?.loaded && state.modes.length === 0) return <p className="tdw-mode-note">{t("mode.none")}</p>
-
   return (
-    <div className="tdw-mode-list" role="radiogroup" aria-label={t("mode.title")}>
-      {state?.modes.map((mode) => {
+    <div className="tdw-mode-list" role="radiogroup">
+      {state.modes.map((mode) => {
         const selected = mode.id === state.currentModeId
         return (
           <button
@@ -189,7 +219,7 @@ export function SessionModeList({ modes, disabled = false, onChosen }: {
                 onChosen?.()
                 return
               }
-              void modes.select(mode.id).then((switched) => { if (switched) onChosen?.() })
+              void onSelect(mode.id).then((switched) => { if (switched) onChosen?.() })
             }}
           >
             <span className="tdw-mode-option-radio" aria-hidden="true" />
@@ -200,6 +230,42 @@ export function SessionModeList({ modes, disabled = false, onChosen }: {
           </button>
         )
       })}
+    </div>
+  )
+}
+
+export function SessionModeList({ modes, disabled = false, onChosen }: {
+  modes: SessionModes
+  disabled?: boolean
+  onChosen?: () => void
+}) {
+  const t = useTranslator()
+  const { state, busy, error } = modes
+  const permission = state?.permission
+
+  // A Session not opened yet may already report the mode it will open in: list that while it opens.
+  if (!state?.loaded && busy && !state?.modes.length && !permission?.modes.length) return <p className="tdw-mode-note" role="status">{t("mode.loading")}</p>
+  if (state?.loaded && state.modes.length === 0 && !permission?.modes.length) return <p className="tdw-mode-note">{t("mode.none")}</p>
+
+  return (
+    <div className="tdw-mode-sections">
+      {state?.modes.length ? (
+        <section className="tdw-mode-section" aria-label={t("mode.title")}>
+          <ModeChoices state={state} busy={busy} disabled={disabled} onSelect={modes.select} onChosen={onChosen} />
+        </section>
+      ) : null}
+      {permission?.modes.length ? (
+        <section className="tdw-mode-section" aria-label={t("mode.permissions")}>
+          <strong className="tdw-mode-section-title">{t("mode.permissions")}</strong>
+          <ModeChoices
+            state={permission}
+            busy={busy}
+            disabled={disabled}
+            onSelect={modes.selectPermission}
+            onChosen={onChosen}
+          />
+        </section>
+      ) : null}
       {error ? <p className="tdw-mode-error" role="alert">{t("mode.failed", { error })}</p> : null}
     </div>
   )
@@ -210,6 +276,8 @@ export function SessionModeMenu({ modes, disabled = false }: { modes: SessionMod
   const t = useTranslator()
   const [open, setOpen] = useState(false)
   const { current, state } = modes
+  const permissionCurrent = state?.permission?.modes.find((mode) => mode.id === state.permission?.currentModeId)
+  const unrestricted = Boolean(current?.unrestricted || permissionCurrent?.unrestricted)
 
   useEffect(() => {
     if (!open) return
@@ -219,10 +287,10 @@ export function SessionModeMenu({ modes, disabled = false }: { modes: SessionMod
   }, [open])
 
   // A loaded Session whose harness advertises no modes has nothing to show here.
-  if (state?.loaded && state.modes.length === 0) return null
+  if (state?.loaded && state.modes.length === 0 && !state.permission?.modes.length) return null
 
   return (
-    <div className={`tdw-mode-control${current?.unrestricted ? " unrestricted" : ""}`}>
+    <div className={`tdw-mode-control${unrestricted ? " unrestricted" : ""}`}>
       {/* The label sits inside the button so the whole field is one target, the same size as the
           Harness and Model fields beside it. */}
       <button
@@ -230,7 +298,10 @@ export function SessionModeMenu({ modes, disabled = false }: { modes: SessionMod
         className="tdw-mode-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={current?.description || t("mode.title")}
+        title={[
+          current?.description || t("mode.title"),
+          permissionCurrent ? `${t("mode.permissions")}: ${permissionCurrent.name}` : ""
+        ].filter(Boolean).join(" · ")}
         disabled={disabled || modes.resolving}
         aria-busy={modes.resolving || undefined}
         onClick={() => {

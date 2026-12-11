@@ -191,6 +191,7 @@ export type TranslationKey =
   | 'card.model'
   | 'mode.label'
   | 'mode.title'
+  | 'mode.permissions'
   | 'mode.unknown'
   | 'mode.loading'
   | 'mode.resolving'
@@ -1054,7 +1055,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'card.harness': 'Harness',
     'card.model': 'Model',
     'mode.label': 'Mode',
-    'mode.title': 'Permission mode',
+    'mode.title': 'Session mode',
+    'mode.permissions': 'Tool permissions',
     'mode.unknown': 'Choose mode',
     'mode.loading': 'Loading the harness modes…',
     'mode.resolving': 'Loading…',
@@ -1897,7 +1899,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'card.harness': 'Harness',
     'card.model': 'Modello',
     'mode.label': 'Modalità',
-    'mode.title': 'Modalità dei permessi',
+    'mode.title': 'Modalità sessione',
+    'mode.permissions': 'Permessi degli strumenti',
     'mode.unknown': 'Scegli modalità',
     'mode.loading': 'Caricamento delle modalità dell\'harness…',
     'mode.resolving': 'Caricamento…',
@@ -2718,7 +2721,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'card.harness': 'Harness',
     'card.model': '模型',
     'mode.label': '模式',
-    'mode.title': '權限模式',
+    'mode.title': '工作階段模式',
+    'mode.permissions': '工具權限',
     'mode.unknown': '選擇模式',
     'mode.loading': '正在載入 harness 模式…',
     'mode.resolving': '載入中…',
@@ -3561,7 +3565,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'card.harness': 'Harness',
     'card.model': '模型',
     'mode.label': '模式',
-    'mode.title': '权限模式',
+    'mode.title': '会话模式',
+    'mode.permissions': '工具权限',
     'mode.unknown': '选择模式',
     'mode.loading': '正在加载 harness 模式…',
     'mode.resolving': '加载中…',
@@ -4426,7 +4431,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'card.harness': 'Harness',
     'card.model': 'Modelo',
     'mode.label': 'Modo',
-    'mode.title': 'Modo de permissões',
+    'mode.title': 'Modo da sessão',
+    'mode.permissions': 'Permissões das ferramentas',
     'mode.unknown': 'Escolher modo',
     'mode.loading': 'Carregando os modos do harness…',
     'mode.resolving': 'Carregando…',

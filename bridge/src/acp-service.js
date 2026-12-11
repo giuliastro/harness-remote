@@ -742,7 +742,13 @@ export class AcpService {
   #nativeModeReader
   #clientPermissionModes
   #clientPermissionModeOnly
+  #clientPermissionWithNativeModes
   #clientPermissionDefaultMode
+  // A second, independent choice for harnesses that already advertise native workflow modes
+  // (OpenCode 2's Build/Plan, Claude Code's Plan, Codex's approvals). It governs only how the bridge
+  // answers ACP `session/request_permission`; it never replaces the harness's own mode.
+  #permissionChoices = new Map()
+  #preferredPermission
   // The mode last picked in Harness Remote for any Session of this harness: what a new Session starts
   // in, the way a harness's own default mode setting works.
   #preferredMode
@@ -858,6 +864,7 @@ export class AcpService {
     nativeModeReader,
     clientPermissionModes = false,
     clientPermissionModeOnly = false,
+    clientPermissionWithNativeModes = false,
     clientPermissionDefaultMode = "ask",
     preserveListedTimestamps = false,
     reloadOnHistoryRefresh = true,
@@ -944,6 +951,7 @@ export class AcpService {
     this.#nativeModeReader = typeof nativeModeReader === "function" ? nativeModeReader : undefined
     this.#clientPermissionModes = clientPermissionModes === true
     this.#clientPermissionModeOnly = clientPermissionModeOnly === true
+    this.#clientPermissionWithNativeModes = clientPermissionWithNativeModes === true
     this.#clientPermissionDefaultMode = clientPermissionDefaultMode === "auto" ? "auto" : "ask"
     this.#preserveListedTimestamps = preserveListedTimestamps
     this.#reloadOnHistoryRefresh = reloadOnHistoryRefresh
@@ -1842,6 +1850,7 @@ export class AcpService {
       await this.#restoreModeIndex()
       return this.#clientPermissionModeState(sessionID)
     }
+    if (this.#clientPermissionModes) await this.#restoreModeIndex()
     // The app reads this on every reconcile tick, so the plain read only looks at what is already in
     // memory; validating the Session would re-list the harness's Sessions on some profiles.
     if (load) {
@@ -1850,25 +1859,48 @@ export class AcpService {
     }
     const loaded = this.#configOptions.has(sessionID) || this.#legacyModes.has(sessionID)
     const state = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
-    if (state) return { loaded, currentModeId: state.currentModeId, modes: state.modes }
+    if (state) return {
+      loaded,
+      currentModeId: state.currentModeId,
+      modes: state.modes,
+      ...(this.#clientPermissionWithNativeModes ? { permission: this.#clientPermissionState(sessionID) } : {})
+    }
     if ((loaded || this.#loaded.has(sessionID)) && this.#clientPermissionModes) {
-      await this.#restoreModeIndex()
       return this.#clientPermissionModeState(sessionID)
     }
     if (!loaded) {
       // Not opened yet: answer with the mode opening it would put it in, so the control shows the
       // Session's mode instead of "Choose mode" until someone clicks it.
       const predicted = await this.#predictedModes(sessionID)
-      if (predicted) return { loaded, ...predicted }
+      if (predicted) return {
+        loaded,
+        ...predicted,
+        ...(this.#clientPermissionWithNativeModes ? { permission: this.#clientPermissionState(sessionID) } : {})
+      }
     }
     return { loaded, modes: [] }
   }
 
   #clientPermissionModeState(sessionID) {
-    return { loaded: true, currentModeId: this.#modeChoices.get(sessionID) ?? this.#clientPermissionDefaultMode, modes: [
-      { id: "ask", name: "Ask", description: "Ask before each ACP tool request" },
-      { id: "auto", name: "Auto approve", description: "Approve ACP tool requests automatically", unrestricted: true }
-    ] }
+    return {
+      loaded: true,
+      currentModeId: this.#modeChoices.get(sessionID) ?? this.#clientPermissionDefaultMode,
+      modes: this.#permissionModeChoices()
+    }
+  }
+
+  #clientPermissionState(sessionID) {
+    return {
+      currentModeId: this.#permissionChoices.get(sessionID) ?? this.#clientPermissionDefaultMode,
+      modes: this.#permissionModeChoices()
+    }
+  }
+
+  #permissionModeChoices() {
+    return [
+      { id: "ask", name: "Ask", description: "Decide each permission request the harness sends" },
+      { id: "auto", name: "Auto approve", description: "Approve the harness's permission requests automatically", unrestricted: true }
+    ]
   }
 
   async #predictedModes(sessionID) {
@@ -1939,6 +1971,27 @@ export class AcpService {
     await this.#persistModeIndex()
     this.#emit("session.updated", sessionID)
     return this.modes(sessionID)
+  }
+
+  /**
+   * Answer the harness's tool-permission requests for one Session. This is independent of the
+   * native mode: Build/Plan says which workflow the agent runs, while Ask/Auto says whether the
+   * bridge forwards each `session/request_permission` to the user or grants an advertised
+   * `allow_once` option itself.
+   */
+  async setPermissionMode(sessionID, modeID) {
+    if (!this.#clientPermissionWithNativeModes) throw new Error("This harness does not offer separate tool permission modes")
+    if (modeID !== "ask" && modeID !== "auto") throw new Error(`Permission mode is not available: ${modeID}`)
+    await this.#restoreModeIndex()
+    await this.#requireSession(sessionID)
+    this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
+    this.#permissionChoices.set(sessionID, modeID)
+    this.#preferredPermission = modeID
+    await this.#persistModeIndex()
+    this.#emit("session.updated", sessionID)
+    // The Session may not have been opened for its native modes yet, so make sure the choice the
+    // caller just made is present even when the surrounding mode read is still empty.
+    return { ...(await this.modes(sessionID)), permission: this.#clientPermissionState(sessionID) }
   }
 
   async #applyMode(sessionID, modeID) {
@@ -2016,6 +2069,7 @@ export class AcpService {
       return
     }
     await this.#rememberModeCatalog(created, { created: true })
+    await this.#applyPreferredPermission(sessionID)
     const preferred = this.#preferredMode
     if (!preferred) return
     const state = created
@@ -2027,6 +2081,24 @@ export class AcpService {
     } catch {
       // The Session is usable in the harness's default mode, which the app then shows.
     }
+  }
+
+  /** A new Session follows the permission policy last picked for this harness. */
+  async #applyPreferredPermission(sessionID) {
+    if (!this.#clientPermissionWithNativeModes) return
+    const modeID = this.#preferredPermission === "auto" || this.#preferredPermission === "ask"
+      ? this.#preferredPermission
+      : this.#clientPermissionDefaultMode
+    this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
+    this.#permissionChoices.set(sessionID, modeID)
+    await this.#persistModeIndex()
+  }
+
+  /** Put back the per-Session permission policy after the adapter reopened the Session. */
+  #restorePermissionChoice(sessionID) {
+    if (!this.#clientPermissionWithNativeModes) return
+    const modeID = this.#permissionChoices.get(sessionID) ?? this.#clientPermissionDefaultMode
+    this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
   }
 
   /**
@@ -2043,6 +2115,7 @@ export class AcpService {
       return
     }
     const state = sessionModeState(this.#configOptions.get(sessionID), this.#legacyModes.get(sessionID))
+    if (state) this.#restorePermissionChoice(sessionID)
     if (!state && this.#clientPermissionModes) {
       const modeID = this.#modeChoices.get(sessionID) ?? this.#clientPermissionDefaultMode
       this.#acp.setPermissionMode(sessionID, modeID === "auto" ? "allow" : "prompt")
@@ -3056,6 +3129,7 @@ export class AcpService {
         const state = JSON.parse(await readFile(this.#modeIndexPath(), "utf8"))
         if (state?.version !== 1) return
         if (typeof state.preferred === "string" && state.preferred && this.#preferredMode === undefined) this.#preferredMode = state.preferred
+        if (typeof state.preferredPermission === "string" && state.preferredPermission && this.#preferredPermission === undefined) this.#preferredPermission = state.preferredPermission
         const catalog = state.catalog
         if (this.#modeCatalog === undefined && Array.isArray(catalog?.modes) && catalog.modes.length) {
           // A default recorded before `createdDefault` may come from a reopened Session: not trusted.
@@ -3067,6 +3141,12 @@ export class AcpService {
             if (!sessionID || typeof modeID !== "string" || !modeID || this.#modeChoices.has(sessionID)) continue
             const at = Number(state.chosenAt?.[sessionID])
             this.#chooseMode(sessionID, modeID, Number.isFinite(at) && at > 0 ? at : 0)
+          }
+        }
+        if (state.permissions && typeof state.permissions === "object" && !Array.isArray(state.permissions)) {
+          for (const [sessionID, modeID] of Object.entries(state.permissions)) {
+            if (!sessionID || (modeID !== "ask" && modeID !== "auto") || this.#permissionChoices.has(sessionID)) continue
+            this.#permissionChoices.set(sessionID, modeID)
           }
         }
       } catch {
@@ -3087,7 +3167,17 @@ export class AcpService {
       const ids = [...this.#modeChoices.keys()].sort((left, right) => left.localeCompare(right))
       const sessions = Object.fromEntries(ids.map((id) => [id, this.#modeChoices.get(id)]))
       const chosenAt = Object.fromEntries(ids.flatMap((id) => this.#modeChoiceAt.get(id) ? [[id, this.#modeChoiceAt.get(id)]] : []))
-      await writeFile(temporary, JSON.stringify({ version: 1, ...(this.#preferredMode ? { preferred: this.#preferredMode } : {}), ...(this.#modeCatalog ? { catalog: this.#modeCatalog } : {}), sessions, chosenAt }), { mode: 0o600 })
+      const permissionIDs = [...this.#permissionChoices.keys()].sort((left, right) => left.localeCompare(right))
+      const permissions = Object.fromEntries(permissionIDs.map((id) => [id, this.#permissionChoices.get(id)]))
+      await writeFile(temporary, JSON.stringify({
+        version: 1,
+        ...(this.#preferredMode ? { preferred: this.#preferredMode } : {}),
+        ...(this.#preferredPermission ? { preferredPermission: this.#preferredPermission } : {}),
+        ...(this.#modeCatalog ? { catalog: this.#modeCatalog } : {}),
+        sessions,
+        chosenAt,
+        ...(permissionIDs.length ? { permissions } : {})
+      }), { mode: 0o600 })
       await rename(temporary, target)
     })
     this.#modeIndexWrite = writing

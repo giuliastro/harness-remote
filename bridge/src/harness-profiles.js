@@ -289,6 +289,9 @@ export const HARNESS_PROFILES = {
     replayAuthoritative: true,
     allowPackageFallback: true,
     permissionMode: "prompt",
+    // Build/Plan are workflow modes, not approval presets. Keep them in the selector and expose the
+    // bridge-managed Ask/Auto tool-permission policy as a second, independent choice.
+    separatePermissionModes: true,
     lifecycleContract: COMMON_ACP_LIFECYCLE_CONTRACT,
     modelVariantConfigIDs: ["effort"],
     modelVariantDefaultValues: ["default"],

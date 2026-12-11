@@ -80,6 +80,26 @@
   gap: 2px;
 }
 
+.tdw-mode-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tdw-mode-section + .tdw-mode-section {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--td3-border);
+}
+
+.tdw-mode-section-title {
+  display: block;
+  padding: 4px 10px 2px;
+  color: var(--td3-muted);
+  font-size: 11px;
+  font-weight: 750;
+}
+
 .tdw-mode-list .tdw-mode-option {
   display: flex;
   align-items: flex-start;

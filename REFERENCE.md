@@ -673,7 +673,8 @@ For OMP, PI, Claude Code, and Codex CLI the bridge implements a deliberate subse
 plus its own `/v1/health` and `/v1/capabilities`. OMP also exposes generic session action discovery
 and invocation through `/session/:id/action` and `/session/:id/action/:name` when a known host
 extension is loaded. Every ACP harness also answers `GET /session/:id/mode` and
-`POST /session/:id/mode` (see [Session modes](#session-modes)). Capabilities tell the app which APIs are supported so it hides the rest rather
+`POST /session/:id/mode` (see [Session modes](#session-modes)); OpenCode 2 also answers
+`POST /session/:id/permission` for its independent Ask/Auto tool-permission choice. Capabilities tell the app which APIs are supported so it hides the rest rather
 than calling something that 404s. [CONTRIBUTING.md](CONTRIBUTING.md) lists exactly what the bridge
 does and does not answer.
 
@@ -685,7 +686,10 @@ changes, is in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 A tool permission request offers what the harness offers: Allow once, Always allow, or Deny.
 "Always allow" is scoped by the harness, usually to that kind of tool or command, so it does
 not stop the next, different request. To ask less often, switch the Session's **mode**: the
-harness's own setting for how much it does without asking.
+harness's own setting for how much it does without asking. When a harness separates workflow
+modes from approvals, the bridge exposes the second axis as **Tool permissions**: Ask leaves
+ACP permission requests pending, Auto approve answers them with an advertised `allow_once`
+option.
 
 The modes are never invented by Harness Remote. The bridge reads them from the harness over
 ACP (the `configOptions` entry with `category: "mode"`, or the older `modes` field) and shows
@@ -695,25 +699,30 @@ their own names and descriptions. As advertised today:
 | --- | --- |
 | Claude Code | Manual (default), Accept edits, Plan, Auto, Bypass permissions |
 | Codex | Ask for approval, Approve for me (default), Full access |
-| OpenCode 2 | build (default), plan |
+| OpenCode 2 | build (default), plan, plus a separate Tool permissions choice: Ask (default), Auto approve |
 | Oh My Pi | Default, Plan |
-| PI | none (the Mode control is hidden) |
+| PI | Ask, Auto approve (bridge-managed; the adapter advertises no native modes) |
 
 - `GET /session/:id/mode` answers `{ loaded, currentModeId, modes: [{ id, name, description, unrestricted }] }`
   without opening the Session; `loaded: false` means the bridge has not opened it yet.
-  `?load=1` opens it, which is what the app does when you open the picker.
-- A harness whose profile sets `sessionModes: false` (PI) answers `{ loaded: true, modes: [] }` and
+  `?load=1` opens it, which is what the app does when you open the picker. For harnesses that
+  declare separate permission modes, the same answer carries
+  `permission: { currentModeId, modes }`.
+- A harness whose profile sets `sessionModes: false` answers `{ loaded: true, modes: [] }` and
   refuses a switch without reopening the Session; the app hides the Mode control for it.
 - `POST /session/:id/mode` with `{ "modeId": "…" }` switches through `session/set_config_option`
   (or `session/set_mode` for an adapter with only the older field). A mode the Session does not
   offer is refused.
+- `POST /session/:id/permission` with `{ "modeId": "ask" | "auto" }` changes the independent
+  ACP tool-permission policy for OpenCode 2. It never replaces the native Build/Plan mode.
 - `unrestricted` marks a mode that removes approvals altogether (Claude Code's Bypass
-  permissions, Codex's Full access). One selection switches into it, like any other mode; the
-  app tints the list entry and the Mode control while it is on.
+  permissions, Codex's Full access, the bridge's Auto approve). One selection switches into it,
+  like any other mode; the app tints the list entry and the Mode control while it is on.
 - A harness reopens an unloaded Session in its default mode. The bridge remembers the mode chosen
   through Harness Remote and applies it again after the reopen, and after a daemon or machine
-  restart too: the choices are kept in `session-modes.json` in the harness's state directory. When
-  the harness changes mode by itself (Claude Code leaving Plan), that new mode is the one remembered.
+  restart too: the choices are kept in `session-modes.json` in the harness's state directory. Tool
+  permission choices are stored in the same file. When the harness changes mode by itself (Claude
+  Code leaving Plan), that new mode is the one remembered.
 - The mode last chosen through Harness Remote for a harness is that harness's default: a new
   Session starts in it, as with a harness's own default-mode setting. A mode the harness no longer
   offers is ignored and the harness default stays. Nothing is applied before a first choice.
