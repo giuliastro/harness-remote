@@ -111,7 +111,12 @@ function serializeNpxStart(client, cache, repairCache, startupTimeoutMs) {
     } catch (error) {
       // Only the daemon-owned cache can be repaired automatically. An explicit npm cache may
       // belong to another program, and an unrelated adapter error must remain untouched.
-      if (!repairCache || !/\benoent\b|Could not read package\.json/i.test(error?.message ?? "")) throw error
+      if (!repairCache) throw error
+      // An interrupted install leaves an entry without its manifest and bin links. npm reuses that
+      // entry and the symptom depends on which step was cut short: "Could not read package.json",
+      // or exit 127 with "sh: 1: <adapter>: not found" because the `.bin` links never appeared.
+      // Inspect the cache instead of matching npm's wording; a complete cache stays untouched and
+      // the original error is reported when nothing was actually incomplete.
       let repaired = false
       try { repaired = await removeIncompleteNpxEntries(cache) } catch { /* report original error */ }
       if (!repaired) throw error

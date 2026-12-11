@@ -263,18 +263,59 @@ test("npx cold starts and model discovery honor the provider startup budget", as
 })
 
 test("npx startup repairs an incomplete entry in its daemon-owned cache and retries once", async () => {
-  const stateDirectory = await mkdtemp(path.join(os.tmpdir(), "acp-npx-repair-"))
+  const failures = [
+    "npm error enoent Could not read package.json",
+    // npm skipped the failed install's bin links and its shell then cannot find the adapter.
+    "ACP adapter exited (127): sh: 1: example-acp: not found"
+  ]
+  for (const failure of failures) {
+    const stateDirectory = await mkdtemp(path.join(os.tmpdir(), "acp-npx-repair-"))
+    const cache = path.join(stateDirectory, "npm-cache", "example")
+    const broken = path.join(cache, "_npx", "broken")
+    const healthy = path.join(cache, "_npx", "healthy")
+    await mkdir(path.join(broken, "node_modules", ".bin"), { recursive: true })
+    await mkdir(healthy, { recursive: true })
+    await writeFile(path.join(healthy, "package.json"), "{}")
+    let starts = 0
+    class FakeClient {
+      async start() {
+        starts += 1
+        if (starts === 1) throw new Error(failure)
+      }
+    }
+    class FakeCatalog {
+      constructor(options) { this.options = options; this.hiddenSessionIDs = new Set() }
+      async preloadState() {}
+    }
+    try {
+      const runtime = await createAcpProviderRuntime({
+        provider: provider(),
+        launch: { command: "npx", args: [] },
+        config: { roots: [], stateDirectory },
+        Client: FakeClient,
+        ModelCatalog: FakeCatalog
+      })
+      await runtime.agent.start()
+      assert.equal(starts, 2, failure)
+      await assert.rejects(access(broken), { code: "ENOENT" }, failure)
+      await access(path.join(healthy, "package.json"))
+    } finally {
+      await rm(stateDirectory, { recursive: true, force: true })
+    }
+  }
+})
+
+test("npx startup reports an unrelated adapter failure without touching a complete cache", async () => {
+  const stateDirectory = await mkdtemp(path.join(os.tmpdir(), "acp-npx-complete-"))
   const cache = path.join(stateDirectory, "npm-cache", "example")
-  const broken = path.join(cache, "_npx", "broken")
   const healthy = path.join(cache, "_npx", "healthy")
-  await mkdir(path.join(broken, "node_modules"), { recursive: true })
   await mkdir(healthy, { recursive: true })
   await writeFile(path.join(healthy, "package.json"), "{}")
   let starts = 0
   class FakeClient {
     async start() {
       starts += 1
-      if (starts === 1) throw new Error("npm error enoent Could not read package.json")
+      throw new Error("model provider rejected the key")
     }
   }
   class FakeCatalog {
@@ -289,9 +330,8 @@ test("npx startup repairs an incomplete entry in its daemon-owned cache and retr
       Client: FakeClient,
       ModelCatalog: FakeCatalog
     })
-    await runtime.agent.start()
-    assert.equal(starts, 2)
-    await assert.rejects(access(broken), { code: "ENOENT" })
+    await assert.rejects(runtime.agent.start(), /model provider rejected the key/)
+    assert.equal(starts, 1)
     await access(path.join(healthy, "package.json"))
   } finally {
     await rm(stateDirectory, { recursive: true, force: true })
