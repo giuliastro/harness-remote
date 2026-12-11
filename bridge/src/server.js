@@ -242,6 +242,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     ...serviceOptions,
     clientPermissionModes: profile.capabilities?.permissions === true,
     clientPermissionModeOnly: backend === "pi",
+    clientPermissionWithNativeModes: profile.separatePermissionModes === true,
     clientPermissionDefaultMode: profile.permissionMode === "allow" ? "auto" : "ask",
     // Claude Code's transcript records the permission mode of each turn; its ACP adapter reopens
     // every Session in the default mode, so the transcript says which mode to put back.
@@ -569,7 +570,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
         return
       }
 
-      const sessionMatch = /^\/session\/([^/]+)(?:\/(message|prompt_async|abort|todo|diff|action|command|queue|mode)(?:\/([^/]+))?)?$/.exec(url.pathname)
+      const sessionMatch = /^\/session\/([^/]+)(?:\/(message|prompt_async|abort|todo|diff|action|command|queue|mode|permission)(?:\/([^/]+))?)?$/.exec(url.pathname)
       if (sessionMatch) {
         const [, sessionID, operation, actionID] = sessionMatch
         if (request.method === "PATCH" && !operation) {
@@ -622,6 +623,13 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
           const body = await readBody(request)
           if (typeof body.modeId !== "string" || !body.modeId) throw new Error("A mode id is required")
           writeJSON(response, 200, await service.setMode(sessionID, body.modeId))
+          return
+        }
+        if (request.method === "POST" && operation === "permission" && !actionID) {
+          if (profile.separatePermissionModes !== true) throw new Error("This harness does not offer separate tool permission modes")
+          const body = await readBody(request)
+          if (typeof body.modeId !== "string" || !body.modeId) throw new Error("A permission mode id is required")
+          writeJSON(response, 200, await service.setPermissionMode(sessionID, body.modeId))
           return
         }
         if (request.method === "GET" && operation === "todo") {

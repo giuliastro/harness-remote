@@ -53,6 +53,12 @@ export type SessionModeState = {
   loaded: boolean
   currentModeId?: string
   modes: SessionMode[]
+  /** The bridge-managed Ask/Auto policy that answers ACP tool permission requests. It is present
+   * only for harnesses with native modes; otherwise Ask/Auto is itself the `modes` list. */
+  permission?: {
+    currentModeId?: string
+    modes: SessionMode[]
+  }
 }
 
 export type HarnessCapabilityContract = {
