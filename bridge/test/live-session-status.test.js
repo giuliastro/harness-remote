@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -17,6 +17,7 @@ import {
   readClaudeSessionRegistry,
   overlayLiveStatus,
   probeLiveStatuses,
+  readClaudeBackgroundWork,
   readClaudeTranscriptTurnState,
   readCodexRolloutTurnState
 } from "../src/live-session-status.js"
@@ -181,6 +182,34 @@ test("Claude transcript tail: the newest decisive record decides", async () => {
     }
     const empty = await writeTranscript(root, [claude.attachment()], { id: "only-attachments" })
     assert.equal((await readClaudeTranscriptTurnState(empty)).state, "idle")
+  })
+})
+
+test("journal readers stop at their lookback window when the newest record is one huge line", async (t) => {
+  await withTemp("hr-tail-window-", async (root) => {
+    // A pasted image or a large tool result: one record far longer than the window, at the very end.
+    const huge = JSON.stringify({ type: "user", message: { role: "user", content: "x".repeat(4 * 1024 * 1024) } })
+    const codex = await writeRollout(root, [eventLine("task_started"), huge])
+    const transcript = await writeTranscript(root, [claude.prompt(), huge])
+    const probe = await open(codex, "r")
+    const fileHandle = Object.getPrototypeOf(probe)
+    await probe.close()
+    const read = fileHandle.read
+    let bytesRead = 0
+    t.mock.method(fileHandle, "read", function (buffer, offset, length, position) {
+      bytesRead += length
+      return read.call(this, buffer, offset, length, position)
+    })
+    const lookbackBytes = 256 * 1024
+    for (const [name, reader] of [
+      ["Codex rollout", () => readCodexRolloutTurnState(codex, { lookbackBytes })],
+      ["Claude transcript", () => readClaudeTranscriptTurnState(transcript, { lookbackBytes })],
+      ["Claude background work", () => readClaudeBackgroundWork(transcript, { lookbackBytes })]
+    ]) {
+      bytesRead = 0
+      await reader()
+      assert.ok(bytesRead <= lookbackBytes + 1, `${name} read ${bytesRead} bytes`)
+    }
   })
 })
 
