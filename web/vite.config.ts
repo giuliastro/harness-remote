@@ -16,14 +16,16 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'"
 ].join("; ")
 
+// Right after <meta charset>: ahead of every script it governs, without pushing the charset past the
+// first 1024 bytes where browsers look for it.
 const contentSecurityPolicy = (): Plugin => ({
   name: "harness-content-security-policy",
   apply: "build",
-  transformIndexHtml: () => [{
-    tag: "meta",
-    attrs: { "http-equiv": "Content-Security-Policy", content: CONTENT_SECURITY_POLICY },
-    injectTo: "head-prepend"
-  }]
+  transformIndexHtml: (html) => {
+    const charset = /<meta charset="[^"]*"\s*\/?>/i
+    if (!charset.test(html)) throw new Error("index.html needs <meta charset> for the Content-Security-Policy to follow")
+    return html.replace(charset, (tag) => `${tag}\n    <meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}" />`)
+  }
 })
 
 export default defineConfig({
