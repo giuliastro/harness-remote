@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { execFile } from "node:child_process"
-import { copyFile, lstat, mkdir, readlink, symlink } from "node:fs/promises"
+import { copyFile, lstat, mkdir, readlink, rm, symlink } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import { withoutGatewayCredentials } from "./child-environment.js"
@@ -26,6 +26,21 @@ function parseZeroList(value) {
   return String(value ?? "").split("\0").filter(Boolean)
 }
 
+// Windows without Developer Mode reads links but cannot create them, and restore recreates links only
+// after `git clean -fd` has deleted them, so a link this machine cannot recreate must not count as saved.
+async function canCreateSymlinks(directory) {
+  if (process.platform !== "win32") return true
+  const probe = path.join(directory, "symlink-probe")
+  try {
+    await mkdir(directory, { recursive: true })
+    await symlink("symlink-probe-target", probe)
+    await rm(probe, { force: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export class WorkThreadCheckpointManager {
   constructor({ stateDirectory, runGit = defaultRunGit, idFactory = randomUUID, clock = () => new Date().toISOString() }) {
     this.stateDirectory = stateDirectory
@@ -48,7 +63,9 @@ export class WorkThreadCheckpointManager {
     const commit = stash || head
     const untracked = parseZeroList((await this.runGit(["-C", workspace, "ls-files", "--others", "--exclude-standard", "-z"])).stdout)
     const copied = []
-    const symlinks = {}
+    // Keyed by workspace path: a link named `__proto__` must be an entry, not a prototype write.
+    const symlinks = Object.create(null)
+    let symlinksSupported
     let partial = false
 
     for (const relative of untracked) {
@@ -66,8 +83,10 @@ export class WorkThreadCheckpointManager {
       let stat
       try { stat = await lstat(source) } catch { partial = true; continue }
       if (stat.isSymbolicLink()) {
+        symlinksSupported ??= await canCreateSymlinks(directory)
         // Record the link itself; copyFile would follow it and store the target's content instead.
-        try { symlinks[relative] = await readlink(source) } catch { partial = true }
+        if (!symlinksSupported) partial = true
+        else try { symlinks[relative] = await readlink(source) } catch { partial = true }
         continue
       }
       // Nested git repos (listed as "dir/") and special files are never removed by `git clean -fd`,

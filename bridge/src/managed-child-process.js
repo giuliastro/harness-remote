@@ -21,7 +21,8 @@ function drop(child) {
 export function stopWindowsProcessTree(processID) {
   // `cmd /c adapter` leaves the real adapter as a grandchild that outlives cmd.exe. taskkill /T
   // targets only this managed tree, unlike a name- or port-based kill which could hit an unrelated process.
-  spawnSync("taskkill", ["/pid", String(processID), "/t", "/f"], { stdio: "ignore", windowsHide: true })
+  // Synchronous on the gateway's event loop, so a hung taskkill must not hang the gateway with it.
+  spawnSync("taskkill", ["/pid", String(processID), "/t", "/f"], { stdio: "ignore", windowsHide: true, timeout: 5_000 })
 }
 
 function terminate(child, signal) {

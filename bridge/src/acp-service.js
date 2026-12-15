@@ -1600,6 +1600,7 @@ export class AcpService {
         }
       } catch (error) {
         this.#deletedSessions.delete(sessionID)
+        this.#emit("session.updated", sessionID)
         throw error
       }
     } else {
@@ -2541,7 +2542,12 @@ export class AcpService {
       // The idle can arrive before prompt() returns its messageID, so both paths re-check here.
       const settleIfIdle = () => {
         if (!started || messageID === undefined || this.#isBusy(sessionID)) return
-        if (this.#deletedSessions.has(sessionID)) return finish(new Error("Harness session was deleted"))
+        if (this.#deletedSessions.has(sessionID)) {
+          // While session/close is pending the tombstone is provisional: session.deleted settles a
+          // delete that succeeds, and a failed delete emits session.updated to re-check here.
+          if (this.#unloading.has(sessionID)) return
+          return finish(new Error("Harness session was deleted"))
+        }
         const ran = this.#messages.get(sessionID)?.some((message) => message.info.id === messageID && !message.info.queued)
         finish(ran ? undefined : new Error("Prompt was cancelled before it ran"))
       }

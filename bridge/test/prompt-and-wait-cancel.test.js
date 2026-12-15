@@ -60,6 +60,28 @@ test("promptAndWait rejects when its queued prompt is unqueued", async () => {
   await assert.rejects(waiting, /cancelled before it ran/)
 })
 
+test("promptAndWait resolves when its turn goes idle during a delete that then fails", async () => {
+  class FailingCloseAcp extends HangingPromptAcp {
+    closing = []
+    async request(method, params) {
+      if (method === "session/close") return new Promise((_, reject) => this.closing.push(() => reject(new Error("adapter busy"))))
+      return super.request(method, params)
+    }
+  }
+  const acp = new FailingCloseAcp()
+  const service = new AcpService(acp, { closeNativeSessionOnDelete: true })
+  const { id } = await service.createSession({ directory: process.cwd(), title: "t" })
+  const waiting = service.promptAndWait(id, "run")
+  await tick()
+  const deleting = service.deleteSession(id)
+  await tick()
+  acp.finishers.shift()()
+  await tick()
+  acp.closing.shift()()
+  await assert.rejects(deleting, /adapter busy/)
+  await waiting
+})
+
 test("promptAndWait still resolves when its prompt runs to completion", async () => {
   const { acp, service, id } = await setup()
   const waiting = service.promptAndWait(id, "run")

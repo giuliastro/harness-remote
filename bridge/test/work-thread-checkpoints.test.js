@@ -25,11 +25,38 @@ test("an untracked symlink is checkpointed as a link, not partial, and recreated
 
     const checkpoint = await manager.create(task)
     assert.equal(checkpoint.partial, false)
-    assert.deepEqual(checkpoint.untrackedSymlinks, { link: "target" })
+    assert.deepEqual({ ...checkpoint.untrackedSymlinks }, { link: "target" })
 
     await rm(link, { recursive: true, force: true })
     await manager.restore(task, checkpoint)
     assert.equal(await readlink(link), "target")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("on Windows without symlink privilege an untracked link makes the checkpoint partial", async (t) => {
+  if (process.platform !== "win32") return t.skip("Windows only")
+  const root = await mkdtemp(path.join(os.tmpdir(), "checkpoint-junction-"))
+  try {
+    try {
+      await symlink("anything", path.join(root, "probe"))
+      return t.skip("this machine can create symlinks")
+    } catch {}
+    const workspace = path.join(root, "ws")
+    await mkdir(path.join(workspace, "target"), { recursive: true })
+    // Junctions need no privilege and lstat reports them as links, like a link checked out elsewhere.
+    await symlink(path.join(workspace, "target"), path.join(workspace, "link"), "junction")
+    const outputs = { "rev-parse": "head", "stash": "", "ls-files": "link\0", "status": "" }
+    const manager = new WorkThreadCheckpointManager({
+      stateDirectory: path.join(root, "state"),
+      runGit: async (args) => ({ stdout: outputs[args[2]] ?? "" })
+    })
+    const task = { id: "t", workspace: { mode: "worktree", path: workspace }, project: { kind: "git" } }
+
+    const checkpoint = await manager.create(task)
+    assert.equal(checkpoint.partial, true)
+    assert.deepEqual({ ...checkpoint.untrackedSymlinks }, {})
   } finally {
     await rm(root, { recursive: true, force: true })
   }
