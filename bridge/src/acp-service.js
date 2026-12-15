@@ -1603,8 +1603,16 @@ export class AcpService {
         throw error
       }
     } else {
-      if (this.#isBusy(sessionID)) this.abort(sessionID)
+      // Tombstoned before the Stop so the idle it emits reads as a delete to a promptAndWait waiter.
       this.#deletedSessions.add(sessionID)
+      if (this.#isBusy(sessionID)) {
+        try {
+          this.abort(sessionID)
+        } catch (error) {
+          this.#deletedSessions.delete(sessionID)
+          throw error
+        }
+      }
     }
     await this.#persistDeletedSessionIndex()
     this.#messages.delete(sessionID)
@@ -2513,11 +2521,16 @@ export class AcpService {
     return { disposition: "started", messageID: this.#startTurn(sessionID, text, false, attachments) }
   }
 
-  /** Start a prompt through the session service and resolve only when that turn becomes idle. */
+  /**
+   * Start a prompt through the session service and resolve only when that turn becomes idle.
+   * Rejects when the session is deleted, or when the prompt never ran: Stop and unqueue also go
+   * idle but drop the queued row, so a row that is gone (or still queued) is no success.
+   */
   async promptAndWait(sessionID, text, model, attachments = []) {
     return new Promise((resolve, reject) => {
       let started = false
       let settled = false
+      let messageID
       const finish = (error) => {
         if (settled) return
         settled = true
@@ -2525,17 +2538,31 @@ export class AcpService {
         if (error) reject(error)
         else resolve()
       }
+      // The idle can arrive before prompt() returns its messageID, so both paths re-check here.
+      const settleIfIdle = () => {
+        if (!started || messageID === undefined || this.#isBusy(sessionID)) return
+        if (this.#deletedSessions.has(sessionID)) return finish(new Error("Harness session was deleted"))
+        const ran = this.#messages.get(sessionID)?.some((message) => message.info.id === messageID && !message.info.queued)
+        finish(ran ? undefined : new Error("Prompt was cancelled before it ran"))
+      }
       const unsubscribe = this.subscribe((event) => {
         if (event.sessionId !== sessionID) return
+        if (event.type === "session.deleted") {
+          finish(new Error("Harness session was deleted"))
+          return
+        }
         if (event.type === "session.error") {
           finish(new Error(event.message ?? "Harness prompt failed"))
           return
         }
         if (event.type !== "session.updated") return
         if (this.#isBusy(sessionID)) started = true
-        else if (started) finish()
+        else settleIfIdle()
       })
-      void this.prompt(sessionID, text, model, attachments).catch(finish)
+      this.prompt(sessionID, text, model, attachments).then((result) => {
+        messageID = result.messageID
+        settleIfIdle()
+      }, finish)
     })
   }
 
