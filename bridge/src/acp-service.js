@@ -1611,18 +1611,27 @@ export class AcpService {
           this.abort(sessionID)
         } catch (error) {
           this.#deletedSessions.delete(sessionID)
+          this.#emit("session.updated", sessionID)
           throw error
         }
       }
     }
-    await this.#persistDeletedSessionIndex()
-    this.#messages.delete(sessionID)
-    this.#todos.delete(sessionID)
-    this.#titles.delete(sessionID)
-    await this.#persistTitleIndex()
-    this.#configOptions.delete(sessionID)
-    this.#legacyModes.delete(sessionID)
-    if (this.#forgetModeChoice(sessionID)) await this.#persistModeIndex()
+    try {
+      await this.#persistDeletedSessionIndex()
+      this.#messages.delete(sessionID)
+      this.#todos.delete(sessionID)
+      this.#titles.delete(sessionID)
+      await this.#persistTitleIndex()
+      this.#configOptions.delete(sessionID)
+      this.#legacyModes.delete(sessionID)
+      if (this.#forgetModeChoice(sessionID)) await this.#persistModeIndex()
+    } catch (error) {
+      // The tombstone stands, so reads already report the Session deleted. A promptAndWait waiter
+      // that deferred its idle while session/close was pending re-checks on this and rejects too;
+      // without an event it would wait for a session.deleted that never comes.
+      this.#emit("session.updated", sessionID)
+      throw error
+    }
     this.#commandCatalogs.delete(sessionID)
     for (const resolve of this.#commandCatalogWaiters.get(sessionID) ?? []) resolve()
     this.#commandCatalogWaiters.delete(sessionID)
@@ -1656,8 +1665,11 @@ export class AcpService {
   }
 
   // Deleted Sessions keep their native transcript on disk, so every read must check the index itself.
+  // A pre-index release marked the deletion only in the Session's snapshot, so that is read first too
+  // (once per Session: the read is shared and cached).
   async #assertNotDeleted(sessionID) {
     await this.#restoreDeletedSessionIndex()
+    await this.#restoreSnapshot(sessionID)
     if (this.#deletedSessions.has(sessionID)) throw new Error("Harness session not found")
   }
 

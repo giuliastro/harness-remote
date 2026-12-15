@@ -4,6 +4,7 @@ import path from "node:path"
 import { CachedCatalog } from "./agent-model-catalog.js"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { findExecutable } from "./executable-discovery.js"
+import { closeOwnedChildProcess, ownChildProcess } from "./managed-child-process.js"
 import { windowsShimInvocation } from "./windows-command.js"
 
 const DEFAULT_TIMEOUT_MS = 10_000
@@ -77,6 +78,8 @@ export class CopilotSdkClient extends EventEmitter {
     } catch (error) {
       throw new Error(`Could not start Copilot CLI: ${errorMessage(error)}`)
     }
+    // Through a .cmd shim the real CLI is a grandchild: owned as a tree, close and bridge exit reach it.
+    ownChildProcess(child, { processTree: windowsShell })
     this.#child = child
     this.#buffer = Buffer.alloc(0)
     this.#stderr = ""
@@ -204,7 +207,7 @@ export class CopilotSdkClient extends EventEmitter {
   #failProcess(error) {
     const child = this.#child
     this.#handleExit(error)
-    if (child && !child.killed) child.kill()
+    void closeOwnedChildProcess(child)
   }
 
   diagnostics() {
@@ -219,7 +222,7 @@ export class CopilotSdkClient extends EventEmitter {
     this.#closed = true
     const child = this.#child
     this.#child = undefined
-    if (child && !child.killed) child.kill()
+    void closeOwnedChildProcess(child)
     const error = new Error("Copilot SDK client closed")
     for (const pending of this.#pending.values()) {
       clearTimeout(pending.timer)
