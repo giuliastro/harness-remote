@@ -1010,7 +1010,7 @@ export class AcpService {
         const adopted = this.#adoptedTurns.get(sessionID)
         if (adopted) {
           this.#discardAdoptedTurn(sessionID)
-          void this.#settleTurn(sessionID, adopted.generation)
+          this.#background(sessionID, this.#settleTurn(sessionID, adopted.generation))
         }
       }
       this.#loaded.delete(sessionID)
@@ -2556,13 +2556,15 @@ export class AcpService {
     let messageID
     try {
       messageID = recorded ? undefined : this.#recordPrompt(sessionID, text, attachments)
+      if (recorded) this.#promptAcknowledgements.set(sessionID, { text, received: "" })
+      this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
+      this.#emit("session.updated", sessionID)
     } catch (error) {
+      // No request was sent, so nothing would ever settle this turn: leaving it active reads busy forever.
       this.#active.delete(sessionID)
+      if (recorded) this.#promptAcknowledgements.delete(sessionID)
       throw error
     }
-    if (recorded) this.#promptAcknowledgements.set(sessionID, { text, received: "" })
-    this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
-    this.#emit("session.updated", sessionID)
     let completed = false
     void this.#requestPromptAfterPrevious(sessionID, generation, {
       sessionId: sessionID,
@@ -2583,7 +2585,7 @@ export class AcpService {
         this.#emit("session.error", sessionID, { message })
       }
     }).finally(() => {
-      void this.#settleTurn(sessionID, generation, { completed })
+      this.#background(sessionID, this.#settleTurn(sessionID, generation, { completed }))
       // A stopped turn never settles; its request ending is when the harness is free for a pending name.
       if (this.#turnGenerations.get(sessionID) !== generation) void this.#applyPendingNativeName(sessionID)
     })
@@ -2617,32 +2619,50 @@ export class AcpService {
       return
     }
     this.#active.delete(sessionID)
-    this.#turnSettledAt.set(sessionID, Date.now())
-    this.#turnResponseObserved.delete(sessionID)
-    if (completed && this.#modelProviderID === "codex") {
-      const replyID = this.#chunkMessageIDs.get(`${sessionID}:assistant`)
-      const reply = (this.#messages.get(sessionID) ?? []).find((message) => message.info.id === replyID)
-      if (reply && !reply.info.error && !reply.info.interrupted) {
-        // A later background turn can share the same user prompt in the UI timeline. Mark
-        // the text already delivered as dialogue before new activity can be appended there.
-        for (let index = reply.parts.length - 1; index >= 0; index--) {
-          const part = reply.parts[index]
-          if (part.type === "reasoning" || part.type === "tool") break
-          if (part.type === "text") part.final = true
+    try {
+      this.#turnSettledAt.set(sessionID, Date.now())
+      this.#turnResponseObserved.delete(sessionID)
+      if (completed && this.#modelProviderID === "codex") {
+        const replyID = this.#chunkMessageIDs.get(`${sessionID}:assistant`)
+        const reply = (this.#messages.get(sessionID) ?? []).find((message) => message.info.id === replyID)
+        if (reply && !reply.info.error && !reply.info.interrupted) {
+          // A later background turn can share the same user prompt in the UI timeline. Mark
+          // the text already delivered as dialogue before new activity can be appended there.
+          for (let index = reply.parts.length - 1; index >= 0; index--) {
+            const part = reply.parts[index]
+            if (part.type === "reasoning" || part.type === "tool") break
+            if (part.type === "text") part.final = true
+          }
         }
       }
+      // Older adapters intentionally deliver assistant chunks after their RPC response, so their
+      // historical zero-drain behavior must stay permissive. PI opts into a real drain window above;
+      // once it closes, an even later chunk belongs to a subsequent native lifecycle, not this turn.
+      if (this.#promptSettleMs > 0) this.#promptedSessions.delete(sessionID)
+      this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
+      // The turn is over, so no activity it started is still running, whatever the adapter said.
+      this.#settleActivity(sessionID)
+      this.#emit("session.updated", sessionID)
+      this.#persistSnapshot(sessionID)
+    } finally {
+      // A failed teardown step must not strand the queue: a queued prompt reads busy but never runs.
+      this.#background(sessionID, this.#runNextQueued(sessionID))
+      void this.#applyPendingNativeName(sessionID)
     }
-    // Older adapters intentionally deliver assistant chunks after their RPC response, so their
-    // historical zero-drain behavior must stay permissive. PI opts into a real drain window above;
-    // once it closes, an even later chunk belongs to a subsequent native lifecycle, not this turn.
-    if (this.#promptSettleMs > 0) this.#promptedSessions.delete(sessionID)
-    this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
-    // The turn is over, so no activity it started is still running, whatever the adapter said.
-    this.#settleActivity(sessionID)
-    this.#emit("session.updated", sessionID)
-    this.#persistSnapshot(sessionID)
-    void this.#runNextQueued(sessionID)
-    void this.#applyPendingNativeName(sessionID)
+  }
+
+  /**
+   * Fire-and-forget work must never reject unhandled: Node would end the whole process, and with it
+   * every Session this bridge serves. A failure is reported on its own Session instead.
+   */
+  #background(sessionID, promise) {
+    promise.catch((error) => {
+      try {
+        this.#emit("session.error", sessionID, { message: turnFailureMessage(error) })
+      } catch {
+        // A listener that throws while hearing about a failure has nothing left to be told.
+      }
+    })
   }
 
   /**
@@ -2825,7 +2845,7 @@ export class AcpService {
           continue
         }
         this.#adoptedTurns.delete(sessionID)
-        void this.#settleTurn(sessionID, adoption.generation)
+        this.#background(sessionID, this.#settleTurn(sessionID, adoption.generation))
       }
       if (this.#adoptedTurns.size === 0) {
         clearInterval(this.#adoptedTurnSweep)
@@ -2952,18 +2972,31 @@ export class AcpService {
         this.#setPromptQueued(sessionID, next.messageID, false)
         // The queued user prompt was already recorded when it was enqueued. A model switch refusal
         // terminates that turn; never run it on the previous model after telling the client it failed.
-        this.#recordTurnFailure(sessionID, error.message)
-        this.#emit("session.error", sessionID, { message: error.message })
-        this.#emit("session.updated", sessionID)
-        this.#persistSnapshot(sessionID)
-        void this.#runNextQueued(sessionID)
+        this.#failQueuedPrompt(sessionID, error.message)
         return
       }
     }
     if (this.#queues.get(sessionID)?.[0] !== next) return this.#resumeQueue(sessionID)
-    this.#setPromptQueued(sessionID, next.messageID, false)
+    // Dequeued first: if announcing it throws, the prompt must not stay queued behind an idle session.
     dequeue()
-    this.#startTurn(sessionID, next.text, true, next.attachments ?? [])
+    try {
+      this.#setPromptQueued(sessionID, next.messageID, false)
+      this.#startTurn(sessionID, next.text, true, next.attachments ?? [])
+    } catch (error) {
+      this.#failQueuedPrompt(sessionID, error.message)
+    }
+  }
+
+  /** End a dequeued prompt that could not start as a failed turn, then let the prompts behind it run. */
+  #failQueuedPrompt(sessionID, message) {
+    try {
+      this.#recordTurnFailure(sessionID, message)
+      this.#emit("session.error", sessionID, { message })
+      this.#emit("session.updated", sessionID)
+      this.#persistSnapshot(sessionID)
+    } finally {
+      this.#background(sessionID, this.#runNextQueued(sessionID))
+    }
   }
 
   /**
@@ -2971,7 +3004,7 @@ export class AcpService {
    * and this is a no-op; after an unqueue the prompts behind it still have to run.
    */
   #resumeQueue(sessionID) {
-    if (!this.#active.has(sessionID)) void this.#runNextQueued(sessionID)
+    if (!this.#active.has(sessionID)) this.#background(sessionID, this.#runNextQueued(sessionID))
   }
 
   /**
@@ -3772,7 +3805,7 @@ export class AcpService {
         const adopted = this.#adoptedTurns.get(sessionId)
         if (adopted) {
           this.#discardAdoptedTurn(sessionId)
-          void this.#settleTurn(sessionId, adopted.generation)
+          this.#background(sessionId, this.#settleTurn(sessionId, adopted.generation))
         }
       }
       return
