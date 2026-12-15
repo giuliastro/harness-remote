@@ -138,12 +138,16 @@ export class WorkThreadController {
     }
     const checkpoint = await this.checkpoints.create(task, { label, kind, runId })
     if (!checkpoint) return null
+    await this.#recordCheckpoint(taskID, checkpoint)
+    return checkpoint
+  }
+
+  async #recordCheckpoint(taskID, checkpoint) {
     await this.#mutate(taskID, (current) => ({
       ...current,
       checkpoints: [...(Array.isArray(current.checkpoints) ? current.checkpoints : []), checkpoint],
       updatedAt: this.clock()
     }))
-    return checkpoint
   }
 
   async checkpointsFor(taskID) {
@@ -159,13 +163,17 @@ export class WorkThreadController {
     const checkpoint = (Array.isArray(task.checkpoints) ? task.checkpoints : []).find((candidate) => candidate.id === checkpointID)
     if (!checkpoint) throw new Error("Checkpoint not found")
 
+    // Refuse first: a restore that is going to be refused must not leave a safety copy behind each try.
+    await this.checkpoints.assertRestorable(task, checkpoint)
     // Make restore itself reversible before rewriting the workspace. A failed or partial safety copy
     // aborts: restore runs `git clean -fd`, which would permanently delete whatever the copy missed.
-    // (null means an unsupported workspace; restore() rejects that with its own message.)
-    const safety = await this.createCheckpoint(taskID, { label: `Before restore: ${checkpoint.label || "checkpoint"}`, kind: "before-restore" })
-    if (safety?.partial) {
+    // A partial copy is discarded, not recorded: it cannot undo anything and would pile up on retries.
+    const safety = await this.checkpoints.create(task, { label: `Before restore: ${checkpoint.label || "checkpoint"}`, kind: "before-restore" })
+    if (safety.partial) {
+      await this.checkpoints.discard(task, safety)
       throw new Error("Restore aborted: the safety checkpoint of your current changes is incomplete (some untracked files or symbolic links could not be saved; on Windows, links need Developer Mode). Nothing was changed.")
     }
+    await this.#recordCheckpoint(taskID, safety)
     const latest = await this.taskStore.get(taskID)
     const result = await this.checkpoints.restore(latest, checkpoint)
     const updated = await this.#mutate(taskID, (current) => {

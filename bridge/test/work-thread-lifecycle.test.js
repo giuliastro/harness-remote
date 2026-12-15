@@ -212,16 +212,46 @@ test("restore aborts before touching the workspace when the safety checkpoint is
   const { store, cleanup } = await storeFor(task)
   try {
     let restored = false
+    let discarded
     const controller = new WorkThreadController({
       taskStore: store,
       taskRunController: {},
       checkpointManager: {
+        async assertRestorable() {},
         async create() { return { id: "safety", kind: "before-restore", partial: true } },
+        async discard(_task, checkpoint) { discarded = checkpoint.id },
         async restore() { restored = true }
       }
     })
     await assert.rejects(controller.restoreCheckpoint("thread-1", "cp-1"), /Restore aborted.*incomplete/)
     assert.equal(restored, false)
+    assert.equal(discarded, "safety", "the partial safety copy's files are deleted")
+    assert.deepEqual((await store.get("thread-1")).checkpoints.map((checkpoint) => checkpoint.id), ["cp-1"], "and it is not recorded")
+  } finally {
+    await cleanup()
+  }
+})
+
+test("a restore that will be refused makes no safety checkpoint", async () => {
+  const task = activeTask({
+    status: "completed",
+    checkpoints: [{ id: "cp-1", label: "Earlier", commit: "abc", untrackedFiles: [], untrackedSymlinks: { link: "target" } }]
+  })
+  const { store, cleanup } = await storeFor(task)
+  try {
+    let created = false
+    const controller = new WorkThreadController({
+      taskStore: store,
+      taskRunController: {},
+      checkpointManager: {
+        async assertRestorable() { throw new Error("Restore aborted: this checkpoint holds symbolic links this machine cannot create") },
+        async create() { created = true; return { id: "safety", kind: "before-restore", partial: false } },
+        async restore() {}
+      }
+    })
+    await assert.rejects(controller.restoreCheckpoint("thread-1", "cp-1"), /symbolic links/)
+    assert.equal(created, false)
+    assert.deepEqual((await store.get("thread-1")).checkpoints.map((checkpoint) => checkpoint.id), ["cp-1"])
   } finally {
     await cleanup()
   }

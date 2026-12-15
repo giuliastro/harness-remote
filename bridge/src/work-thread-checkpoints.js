@@ -49,6 +49,10 @@ export class WorkThreadCheckpointManager {
     this.clock = clock
   }
 
+  #directory(task, checkpointID) {
+    return path.join(this.stateDirectory, "checkpoints", taskKey(task.id), checkpointID)
+  }
+
   supported(task) {
     return Boolean(task?.workspace?.mode === "worktree" && task.workspace.path && task?.project?.kind === "git")
   }
@@ -56,7 +60,7 @@ export class WorkThreadCheckpointManager {
   async create(task, { label = "Checkpoint", kind = "manual", runId = null } = {}) {
     if (!this.supported(task)) return null
     const checkpointID = this.idFactory()
-    const directory = path.join(this.stateDirectory, "checkpoints", taskKey(task.id), checkpointID)
+    const directory = this.#directory(task, checkpointID)
     const workspace = task.workspace.path
     const head = String((await this.runGit(["-C", workspace, "rev-parse", "HEAD"])).stdout ?? "").trim()
     const stash = String((await this.runGit(["-C", workspace, "stash", "create", `TaskDesk checkpoint ${checkpointID}`])).stdout ?? "").trim()
@@ -112,16 +116,27 @@ export class WorkThreadCheckpointManager {
     }
   }
 
-  async restore(task, checkpoint) {
+  /** Throws when restore would fail; nothing is written except a throwaway symlink probe. */
+  async assertRestorable(task, checkpoint) {
     if (!this.supported(task)) throw new Error("Restore is available only for TaskDesk-managed Git workspaces")
     if (!checkpoint?.id || !checkpoint?.commit) throw new Error("Checkpoint is incomplete")
-    const workspace = task.workspace.path
-    const directory = path.join(this.stateDirectory, "checkpoints", taskKey(task.id), checkpoint.id)
     // A checkpoint saved while links could be created may be restored after that changed; check before
     // `git clean` deletes anything rather than fail halfway at the first link.
+    const directory = this.#directory(task, checkpoint.id)
     if (Object.keys(checkpoint.untrackedSymlinks ?? {}).length && !(await canCreateSymlinks(directory))) {
       throw new Error("Restore aborted: this checkpoint holds symbolic links this machine cannot create (on Windows, enable Developer Mode). Nothing was changed.")
     }
+  }
+
+  /** Delete the files of a checkpoint that was never recorded on its task. */
+  async discard(task, checkpoint) {
+    await rm(this.#directory(task, checkpoint.id), { recursive: true, force: true })
+  }
+
+  async restore(task, checkpoint) {
+    await this.assertRestorable(task, checkpoint)
+    const workspace = task.workspace.path
+    const directory = this.#directory(task, checkpoint.id)
 
     // Restore the captured tree without moving the task branch itself. The real branch HEAD remains
     // where it was; only the index/worktree are rewritten to the selected checkpoint.
