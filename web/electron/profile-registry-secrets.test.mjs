@@ -119,6 +119,7 @@ test('a machine sharing another machine\'s endpoint keeps its own saved password
     await registry.replace([bareA, bareB])
     assert.equal(registry.get('m1').password, saved.password)
     assert.equal(registry.get('m2').password, twin.password)
+    assert.equal(registry.withSavedPassword(bareB).password, twin.password, 'a connection test for m2 sends m2\'s password')
   })
 })
 

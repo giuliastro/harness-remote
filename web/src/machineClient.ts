@@ -201,12 +201,12 @@ async function discoverBrowserMachine(config: ServerConfig): Promise<MachineSnap
  */
 export async function discoverMachine(
   config: ServerConfig,
-  options: { allowCachedOnTransportFailure?: boolean; configurationProbe?: boolean } = {}
+  options: { allowCachedOnTransportFailure?: boolean; configurationProbe?: boolean; machineID?: string } = {}
 ): Promise<MachineSnapshot | null> {
   const allowCachedOnTransportFailure = options.allowCachedOnTransportFailure === true
   if (isDesktopPlatform()) {
     const result = options.configurationProbe
-      ? await desktopConfigurationProbe(config, "/v1/machine")
+      ? await desktopConfigurationProbe(config, "/v1/machine", options.machineID)
       : await desktopRequestResult(config, { path: "/v1/machine" })
     if (!result.ok) {
       if (result.error.code === "http" && noMachineStatus(result.error.status)) return null
@@ -248,10 +248,10 @@ export async function discoverMachine(
 }
 
 /** Read the daemon's canonical, machine-scoped Project catalog without depending on Task storage. */
-export async function listMachineProjects(config: ServerConfig, options: { configurationProbe?: boolean } = {}): Promise<MachineProject[]> {
+export async function listMachineProjects(config: ServerConfig, options: { configurationProbe?: boolean; machineID?: string } = {}): Promise<MachineProject[]> {
   if (isDesktopPlatform()) {
     const result = options.configurationProbe
-      ? await desktopConfigurationProbe(config, "/v1/projects")
+      ? await desktopConfigurationProbe(config, "/v1/projects", options.machineID)
       : await desktopRequestResult(config, { path: "/v1/projects" })
     if (!result.ok) {
       if (result.error.code !== "http") {

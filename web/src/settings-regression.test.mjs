@@ -30,7 +30,7 @@ assert.doesNotMatch(standalone, /machines\.length === 0 \? "new" : null/, 'async
 assert.match(standalone, /onClick=\{\(\) => \{ setCompletionMachineName\(null\); setEditingID\("new"\) \}\}/, 'new-machine fields must open only after the explicit Add machine action and leave completion mode')
 assert.match(standalone, /machines\.length === 0 && editingID !== "new"[\s\S]*t\("sf\.scanMachineQR"\)[\s\S]*t\("sf\.addManually"\)/, 'first-run Machines must offer QR pairing first and manual setup separately')
 assert.match(standalone, /createWorkspaceMachine\(\)/, 'the manager must provide a new machine draft')
-assert.match(standalone, /discoverMachine\(nextMachine\(\)\.config, \{ configurationProbe: true \}\)/, 'Test connection must discover the daemon before save')
+assert.match(standalone, /discoverMachine\(target\.config, \{ configurationProbe: true, machineID: target\.id \}\)/, 'Test connection must discover the daemon before save')
 assert.match(standalone, /t\("sf\.connectedTo", \{ name: snapshot\.machine\.name, count \}\)/, 'successful discovery must identify the connected machine')
 assert.match(standalone, /onPersist\(\[\.\.\.machines, machine\]\)/, 'adding a machine must persist it in the machine collection')
 assert.match(standalone, /onPersist\(machines\.map/, 'editing a machine must replace that machine without rebuilding profiles')

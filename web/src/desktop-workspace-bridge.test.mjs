@@ -298,4 +298,11 @@ await assert.rejects(bridge.setDesktopNetworkSettings(false), /could not be upda
 networkFailure = undefined
 assert.deepEqual(await bridge.desktopNetworkSettings(), { lanPairing: true })
 
+// The duplicate-machine check must use main's routing identity: host (any case), port and username,
+// never the password, which the renderer does not hold for saved machines.
+const endpoint = { backend: "opencode", host: "build.example", port: 4097, username: "harness", password: "a" }
+assert.equal(bridge.sameDesktopEndpoint(endpoint, { ...endpoint, host: "BUILD.example", password: "b" }), true)
+assert.equal(bridge.sameDesktopEndpoint(endpoint, { ...endpoint, username: "other" }), false)
+assert.equal(bridge.sameDesktopEndpoint(endpoint, { ...endpoint, port: 4098 }), false)
+
 console.log("desktop workspace bridge regression tests passed")

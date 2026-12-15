@@ -226,7 +226,8 @@ export async function retryDesktopLocalRuntime(): Promise<DesktopLocalRuntimeSta
   return rememberLocalRuntimeState(await api.retryLocalRuntime())
 }
 
-export async function desktopConfigurationProbe(config: ServerConfig, path: "/v1/machine" | "/v1/projects"): Promise<DesktopRequestResult> {
+/** `machineID` names the saved machine being edited, so main fills that machine's own saved password. */
+export async function desktopConfigurationProbe(config: ServerConfig, path: "/v1/machine" | "/v1/projects", machineID?: string): Promise<DesktopRequestResult> {
   const api = bridge()
   if (!api) return { ok: false, error: { code: "connection", message: createTranslator(loadLanguage())("machine.connectionCheckFailed") } }
   const connection = normalizeServerConfig({ ...config, backend: "opencode", agentId: undefined })
@@ -235,7 +236,7 @@ export async function desktopConfigurationProbe(config: ServerConfig, path: "/v1
   const { password, ...endpoint } = connection
   return api.probeMachineConfiguration({
     ...endpoint,
-    id: "desktop-configuration-probe",
+    id: machineID ?? "desktop-configuration-probe",
     backend: "opencode",
     ...(password && !isSavedPasswordMarker(password) ? { password } : {})
   }, path, loadLanguage())
@@ -306,6 +307,12 @@ function localRuntimeProfileID(config: ServerConfig): string | null {
   if (!normalized) return null
   const machine = localRuntime.machine
   return normalized.host === machine.host && normalized.port === machine.port ? machine.profileId : null
+}
+
+/** Main routes by host, port and username alone, so two saved machines that share them are one profile. */
+export function sameDesktopEndpoint(left: ServerConfig, right: ServerConfig): boolean {
+  const identity = desktopMachineIdentity(left)
+  return identity !== null && identity === desktopMachineIdentity(right)
 }
 
 export function desktopProfileID(config: ServerConfig): string | null {

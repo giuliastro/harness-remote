@@ -212,7 +212,8 @@ function HarnessRemoteBoundary() {
           persistWorkspaceMachines(persistent)
           setRevision((value) => value + 1)
         },
-        (error: unknown) => setDesktopSyncError(error instanceof Error ? error : new Error("Saving machine passwords failed"))
+        // One failed save leaves the stored list as it was; it must not take the whole app down.
+        () => setPairingNotice({ kind: "error", text: t("machine.passwordSaveFailed") })
       )
       return
     }
