@@ -117,6 +117,11 @@ export class WorkThreadCheckpointManager {
     if (!checkpoint?.id || !checkpoint?.commit) throw new Error("Checkpoint is incomplete")
     const workspace = task.workspace.path
     const directory = path.join(this.stateDirectory, "checkpoints", taskKey(task.id), checkpoint.id)
+    // A checkpoint saved while links could be created may be restored after that changed; check before
+    // `git clean` deletes anything rather than fail halfway at the first link.
+    if (Object.keys(checkpoint.untrackedSymlinks ?? {}).length && !(await canCreateSymlinks(directory))) {
+      throw new Error("Restore aborted: this checkpoint holds symbolic links this machine cannot create (on Windows, enable Developer Mode). Nothing was changed.")
+    }
 
     // Restore the captured tree without moving the task branch itself. The real branch HEAD remains
     // where it was; only the index/worktree are rewritten to the selected checkpoint.

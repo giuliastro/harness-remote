@@ -62,6 +62,29 @@ test("on Windows without symlink privilege an untracked link makes the checkpoin
   }
 })
 
+test("restoring links on a machine that cannot create them stops before git touches the workspace", async (t) => {
+  if (process.platform !== "win32") return t.skip("Windows only")
+  const root = await mkdtemp(path.join(os.tmpdir(), "checkpoint-restore-links-"))
+  try {
+    try {
+      await symlink("anything", path.join(root, "probe"))
+      return t.skip("this machine can create symlinks")
+    } catch {}
+    const calls = []
+    const manager = new WorkThreadCheckpointManager({
+      stateDirectory: path.join(root, "state"),
+      runGit: async (args) => { calls.push(args[2]); return { stdout: "" } }
+    })
+    const task = { id: "t", workspace: { mode: "worktree", path: path.join(root, "ws") }, project: { kind: "git" } }
+    const checkpoint = { id: "cp", commit: "c", untrackedFiles: [], untrackedSymlinks: { link: "target" } }
+
+    await assert.rejects(manager.restore(task, checkpoint), /symbolic links.*Nothing was changed/)
+    assert.deepEqual(calls, [])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test("a nested git repo is not partial and survives restore untouched", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "checkpoint-nested-"))
   try {

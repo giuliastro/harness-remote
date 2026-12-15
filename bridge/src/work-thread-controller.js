@@ -164,7 +164,7 @@ export class WorkThreadController {
     // (null means an unsupported workspace; restore() rejects that with its own message.)
     const safety = await this.createCheckpoint(taskID, { label: `Before restore: ${checkpoint.label || "checkpoint"}`, kind: "before-restore" })
     if (safety?.partial) {
-      throw new Error("Restore aborted: the safety checkpoint of your current changes is incomplete (some untracked files could not be copied). Nothing was changed.")
+      throw new Error("Restore aborted: the safety checkpoint of your current changes is incomplete (some untracked files or symbolic links could not be saved; on Windows, links need Developer Mode). Nothing was changed.")
     }
     const latest = await this.taskStore.get(taskID)
     const result = await this.checkpoints.restore(latest, checkpoint)
