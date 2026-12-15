@@ -186,8 +186,10 @@ export class ProfileRegistry {
     }
     // The millisecond prefix keeps names in time order; the suffix keeps two copies in one ms apart.
     const copy = `${this.filePath}.unreadable-${Date.now()}-${randomUUID().slice(0, 8)}`
-    await copyFile(this.filePath, copy, constants.COPYFILE_EXCL).catch(() => undefined)
-    this.warn(`saved machine passwords could not be decrypted; kept a sealed copy at ${copy}`)
+    await copyFile(this.filePath, copy, constants.COPYFILE_EXCL).then(
+      () => this.warn(`saved machine passwords could not be decrypted; kept a sealed copy at ${copy}`),
+      (error: unknown) => this.warn(`saved machine passwords could not be decrypted, and keeping a sealed copy failed: ${error instanceof Error ? error.message : String(error)}`)
+    )
   }
 
   private decode(raw: string): DesktopProfile[] {
