@@ -14,6 +14,13 @@ import static org.junit.Assert.assertNull;
 // Instrumented: org.json is part of Android, not of the plain-JVM unit test classpath.
 @RunWith(AndroidJUnit4.class)
 public class SecureCredentialsTest {
+    // String.repeat (Java 11) is newer than the app's minimum Android API; this runs everywhere.
+    private static String repeat(char character, int count) {
+        char[] characters = new char[count];
+        java.util.Arrays.fill(characters, character);
+        return new String(characters);
+    }
+
     @Test
     public void roundTripsPasswordsById() throws Exception {
         Map<String, String> parsed = SecureCredentials.parse(new JSONObject("{\"m1\":\"a\",\"m2\":\"\"}"));
@@ -27,8 +34,8 @@ public class SecureCredentialsTest {
         assertNull(SecureCredentials.parse(null));
         assertNull(SecureCredentials.parse(new JSONObject("{\"m1\":5}")));
         assertNull(SecureCredentials.parse(new JSONObject("{\"\":\"x\"}")));
-        assertNull(SecureCredentials.parse(new JSONObject("{\"m1\":\"" + "x".repeat(SecureCredentials.MAX_PASSWORD + 1) + "\"}")));
-        assertNull(SecureCredentials.parse(new JSONObject("{\"" + "i".repeat(SecureCredentials.MAX_ID + 1) + "\":\"x\"}")));
+        assertNull(SecureCredentials.parse(new JSONObject("{\"m1\":\"" + repeat('x', SecureCredentials.MAX_PASSWORD + 1) + "\"}")));
+        assertNull(SecureCredentials.parse(new JSONObject("{\"" + repeat('i', SecureCredentials.MAX_ID + 1) + "\":\"x\"}")));
     }
 
     @Test

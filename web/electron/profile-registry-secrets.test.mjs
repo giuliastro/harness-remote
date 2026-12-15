@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 const { ProfileRegistry } = await import('../dist-electron/electron/profile-registry.js')
@@ -12,6 +12,14 @@ const codec = {
   decrypt: (text) => Buffer.from(text, 'base64').reverse().toString('utf8')
 }
 const unavailable = { encrypt: () => null, decrypt: () => { throw new Error('no keyring') } }
+// A keyring backend: opens only what it sealed, like safeStorage after a backend switch.
+const keyring = (name) => ({
+  encrypt: (text) => `${name}:${Buffer.from(text, 'utf8').toString('base64')}`,
+  decrypt: (text) => {
+    if (!text.startsWith(`${name}:`)) throw new Error('sealed by another keyring')
+    return Buffer.from(text.slice(name.length + 1), 'base64').toString('utf8')
+  }
+})
 
 const saved = { id: 'm1', backend: 'opencode', host: 'build.example', port: 4097, username: 'harness', password: 'hunter2-secret' }
 
@@ -66,6 +74,38 @@ test('an unreadable file loads as empty and its passwords come back once the key
     const again = new ProfileRegistry(file, codec)
     await again.load()
     assert.equal(again.get('m1').password, saved.password, 'the recovered password is written back')
+  })
+})
+
+test('a keyring that flips between backends loses neither session\'s passwords', async () => {
+  await withFile(async (file) => {
+    const [a, b] = [keyring('a'), keyring('b')]
+    const { password: _omitted, ...bare } = saved
+    const copies = async () => (await readdir(dirname(file))).filter((name) => name.includes('.unreadable')).length
+
+    await new ProfileRegistry(file, a).replace([saved])
+    const onB = new ProfileRegistry(file, b)
+    await onB.load()
+    await onB.load()
+    assert.equal(await copies(), 1, 'reloading the same unreadable file keeps one copy')
+    await onB.replace([{ ...bare, password: 'retyped-on-b' }])
+
+    // Back on a: b's file is unreadable, so it is kept too, and the renderer's sync blanks the password.
+    const onA = new ProfileRegistry(file, a)
+    await onA.load()
+    assert.equal(await copies(), 2, 'a distinct unreadable file gets its own copy')
+    await onA.replace([bare])
+    const reopenedOnA = new ProfileRegistry(file, a)
+    await reopenedOnA.load()
+    assert.equal(reopenedOnA.get('m1').password, saved.password, 'a reopens its own copy')
+    assert.equal(await copies(), 1, 'a\'s spent copy is removed; b\'s is kept')
+
+    const backOnB = new ProfileRegistry(file, b)
+    await backOnB.load()
+    await backOnB.replace([bare])
+    const reopenedOnB = new ProfileRegistry(file, b)
+    await reopenedOnB.load()
+    assert.equal(reopenedOnB.get('m1').password, 'retyped-on-b', 'b reopens the copy of its own session')
   })
 })
 

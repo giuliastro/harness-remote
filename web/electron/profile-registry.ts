@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { copyFile, mkdir, open, readFile, rename, rm } from "node:fs/promises"
-import { dirname } from "node:path"
+import { copyFile, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import { baseUrl } from "../src/serverConfig.js"
 import { BACKEND_KINDS, type BackendKind } from "../src/types.js"
 import type { DesktopProfile } from "./ipc-contract.js"
@@ -166,8 +167,27 @@ export class ProfileRegistry {
 
   constructor(private readonly filePath: string, private readonly codec?: SecretCodec, private readonly warn: (message: string) => void = () => {}) {}
 
-  private get unreadablePath(): string {
-    return `${this.filePath}.unreadable`
+  /** Sealed copies of files that could not be opened, newest first (`.unreadable-<ms>` sorts by time). */
+  private async unreadableCopies(): Promise<string[]> {
+    const directory = dirname(this.filePath)
+    const prefix = `${basename(this.filePath)}.unreadable`
+    const names = await readdir(directory).catch(() => [] as string[])
+    return names.filter((name) => name.startsWith(prefix)).sort().reverse().map((name) => join(directory, name))
+  }
+
+  /**
+   * The renderer holds no passwords, so its next sync overwrites an unreadable file: keep a sealed copy
+   * for a launch whose keyring can open it. Every distinct file is kept (a keyring that flips between
+   * backends seals each session's passwords with a different key); a repeat of one already kept is not.
+   */
+  private async keepUnreadable(raw: string): Promise<void> {
+    for (const copy of await this.unreadableCopies()) {
+      if ((await readFile(copy, "utf8").catch(() => "")).trim() === raw) return
+    }
+    // The millisecond prefix keeps names in time order; the suffix keeps two copies in one ms apart.
+    const copy = `${this.filePath}.unreadable-${Date.now()}-${randomUUID().slice(0, 8)}`
+    await copyFile(this.filePath, copy, constants.COPYFILE_EXCL).catch(() => undefined)
+    this.warn(`saved machine passwords could not be decrypted; kept a sealed copy at ${copy}`)
   }
 
   private decode(raw: string): DesktopProfile[] {
@@ -190,7 +210,7 @@ export class ProfileRegistry {
   }
 
   async load(): Promise<void> {
-    let raw: string
+    let raw = ""
     let profiles: DesktopProfile[]
     try {
       raw = (await readFile(this.filePath, "utf8")).trim()
@@ -198,12 +218,7 @@ export class ProfileRegistry {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return
       this.profiles.clear()
-      if (error instanceof UnreadableProfilesError) {
-        // The renderer holds no passwords, so its next sync overwrites this file: keep the sealed copy
-        // for a launch whose keyring can open it. EXCL keeps the first copy, the one with real passwords.
-        await copyFile(this.filePath, this.unreadablePath, constants.COPYFILE_EXCL).catch(() => undefined)
-        this.warn(`saved machine passwords could not be decrypted; kept a sealed copy at ${this.unreadablePath}`)
-      }
+      if (error instanceof UnreadableProfilesError) await this.keepUnreadable(raw)
       return
     }
     const recovered = await this.recoverUnreadable(profiles)
@@ -211,32 +226,38 @@ export class ProfileRegistry {
     try {
       const sealed = this.serialize(profiles)
       // Seal a plaintext file written by an earlier release now, not at the next edit.
-      if (recovered || (!raw.startsWith(ENCRYPTED_PREFIX) && sealed.startsWith(ENCRYPTED_PREFIX))) await this.writeAtomic(sealed, 0)
-      if (recovered) await rm(this.unreadablePath, { force: true })
+      if (recovered.length || (!raw.startsWith(ENCRYPTED_PREFIX) && sealed.startsWith(ENCRYPTED_PREFIX))) await this.writeAtomic(sealed, 0)
+      for (const copy of recovered) await rm(copy, { force: true })
     } catch {
       // Profiles are loaded; the copy on disk is rewritten at the next edit.
     }
   }
 
   /**
-   * Give back passwords that a launch with an unreadable file blanked, once the copy it kept opens
-   * again. Only the same profile at the same endpoint inherits. True when that copy was opened.
+   * Give back passwords that a launch with an unreadable file blanked, from every kept copy this keyring
+   * opens, newest first. Only the same profile at the same endpoint inherits; the renderer cannot clear
+   * a saved password for an unchanged endpoint (blank means keep), so a blank here is always the sync's.
+   * Returns the copies that opened, which are spent once the result is written.
    */
-  private async recoverUnreadable(profiles: DesktopProfile[]): Promise<boolean> {
-    let previous: DesktopProfile[]
-    try {
-      previous = this.decode((await readFile(this.unreadablePath, "utf8")).trim())
-    } catch {
-      return false
-    }
-    const byID = new Map(previous.map((profile) => [profile.id, profile]))
-    profiles.forEach((profile, index) => {
-      const old = byID.get(profile.id)
-      if (!profile.password && old?.password && sameEndpoint(old, profile.host.toLowerCase(), profile.port, profile.username)) {
-        profiles[index] = { ...profile, password: old.password }
+  private async recoverUnreadable(profiles: DesktopProfile[]): Promise<string[]> {
+    const opened: string[] = []
+    for (const copy of await this.unreadableCopies()) {
+      let previous: DesktopProfile[]
+      try {
+        previous = this.decode((await readFile(copy, "utf8")).trim())
+      } catch {
+        continue
       }
-    })
-    return true
+      opened.push(copy)
+      const byID = new Map(previous.map((profile) => [profile.id, profile]))
+      profiles.forEach((profile, index) => {
+        const old = byID.get(profile.id)
+        if (!profile.password && old?.password && sameEndpoint(old, profile.host.toLowerCase(), profile.port, profile.username)) {
+          profiles[index] = { ...profile, password: old.password }
+        }
+      })
+    }
+    return opened
   }
 
   private async writeAtomic(content: string, revision: number): Promise<void> {
