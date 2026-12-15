@@ -319,7 +319,7 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
         <label><span>{t("sf.fieldPort")}</span><input value={port} onChange={(event) => setPort(event.target.value.replace(/\D/g, ""))} readOnly={runtimeOwned} disabled={busy || testing} inputMode="numeric" /></label>
         {!runtimeOwned ? <>
           <label><span>{t("sf.fieldUsername")}</span><input value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy || testing} autoComplete="username" spellCheck={false} autoCapitalize="none" autoCorrect="off" /></label>
-          <label className="uw-machine-editor-wide"><span>{t("sf.fieldPassword")}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy || testing} autoComplete="current-password" placeholder={savedPassword ? t("machine.passwordSaved") : undefined} /></label>
+          <label className="uw-machine-editor-wide"><span>{t("sf.fieldPassword")}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy || testing} autoComplete="current-password" placeholder={savedPassword && !endpointChanged ? t("machine.passwordSaved") : undefined} /></label>
         </> : null}
       </div>
       {runtimeOwned ? <p className="uw-machine-project-roots-note">{t("machine.localConnectionHint")}</p> : null}

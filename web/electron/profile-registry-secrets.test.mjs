@@ -49,12 +49,36 @@ test('without secure storage the file stays readable instead of losing the passw
   })
 })
 
-test('an encrypted file that cannot be decrypted loads as empty', async () => {
+test('an unreadable file loads as empty and its passwords come back once the keyring opens it again', async () => {
   await withFile(async (file) => {
     await new ProfileRegistry(file, codec).replace([saved])
-    const reloaded = new ProfileRegistry(file, unavailable)
-    await reloaded.load()
-    assert.deepEqual(reloaded.ids(), [])
+    const locked = new ProfileRegistry(file, unavailable)
+    await locked.load()
+    assert.deepEqual(locked.ids(), [])
+    // The renderer holds no password, so its startup sync blanks it in the live file.
+    const { password: _omitted, ...bare } = saved
+    await locked.replace([bare])
+    assert.equal(locked.get('m1').password, '')
+
+    const unlocked = new ProfileRegistry(file, codec)
+    await unlocked.load()
+    assert.equal(unlocked.get('m1').password, saved.password)
+    const again = new ProfileRegistry(file, codec)
+    await again.load()
+    assert.equal(again.get('m1').password, saved.password, 'the recovered password is written back')
+  })
+})
+
+test('a machine sharing another machine\'s endpoint keeps its own saved password', async () => {
+  await withFile(async (file) => {
+    const registry = new ProfileRegistry(file, codec)
+    const twin = { ...saved, id: 'm2', password: 'twin-secret' }
+    await registry.replace([saved, twin])
+    const { password: _a, ...bareA } = saved
+    const { password: _b, ...bareB } = twin
+    await registry.replace([bareA, bareB])
+    assert.equal(registry.get('m1').password, saved.password)
+    assert.equal(registry.get('m2').password, twin.password)
   })
 })
 

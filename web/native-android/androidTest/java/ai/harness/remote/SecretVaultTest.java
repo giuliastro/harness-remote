@@ -1,6 +1,9 @@
 package ai.harness.remote;
 
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+
 import org.junit.Test;
+import org.junit.runner.RunWith;
 
 import java.security.GeneralSecurityException;
 
@@ -13,6 +16,8 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+// Instrumented: SecretVault encodes with android.util.Base64, which the plain-JVM android.jar stubs out.
+@RunWith(AndroidJUnit4.class)
 public class SecretVaultTest {
     private static SecretVault vault() throws Exception {
         KeyGenerator generator = KeyGenerator.getInstance("AES");

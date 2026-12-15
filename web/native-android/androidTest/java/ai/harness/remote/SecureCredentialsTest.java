@@ -1,13 +1,18 @@
 package ai.harness.remote;
 
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+
 import org.json.JSONObject;
 import org.junit.Test;
+import org.junit.runner.RunWith;
 
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
+// Instrumented: org.json is part of Android, not of the plain-JVM unit test classpath.
+@RunWith(AndroidJUnit4.class)
 public class SecureCredentialsTest {
     @Test
     public void roundTripsPasswordsById() throws Exception {

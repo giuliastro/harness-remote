@@ -565,7 +565,7 @@ function installIPC(): void {
 async function start(): Promise<void> {
   app.setAppUserModelId("com.harnessremote.desktop")
   app.setName("Harness Remote")
-  registry = new ProfileRegistry(profileFile(), profileCodec)
+  registry = new ProfileRegistry(profileFile(), profileCodec, log)
   if (!secureStorageAvailable()) log("secure storage unavailable: saved machine passwords stay in plaintext in desktop-profiles.json")
   await registry.load()
   projectRoots = new ProjectRootsStore(projectRootsFile())

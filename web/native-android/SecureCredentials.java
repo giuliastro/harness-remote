@@ -46,13 +46,20 @@ final class SecureCredentials {
         return object.toString();
     }
 
-    static Map<String, String> load(Context context) throws GeneralSecurityException, IOException, JSONException {
+    /** Throws only when the Keystore itself is unusable; an unreadable stored blob reads as empty. */
+    static Map<String, String> load(Context context) throws GeneralSecurityException, IOException {
         SecretVault vault = SecretVault.device();
         String stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PASSWORDS, null);
         if (stored == null) return new LinkedHashMap<>();
-        Map<String, String> passwords = parse(new JSONObject(vault.open(stored)));
-        if (passwords == null) throw new JSONException("Stored passwords are out of bounds");
-        return passwords;
+        try {
+            Map<String, String> passwords = parse(new JSONObject(vault.open(stored)));
+            if (passwords != null) return passwords;
+        } catch (GeneralSecurityException | JSONException | IllegalArgumentException unreadable) {
+            // A restored backup brings this blob but not the Keystore key that sealed it. The working
+            // key just passed its probe, so reporting the store unusable would push every password the
+            // user re-enters back into localStorage; the next save replaces the blob instead.
+        }
+        return new LinkedHashMap<>();
     }
 
     static void save(Context context, Map<String, String> passwords) throws GeneralSecurityException, IOException, JSONException {

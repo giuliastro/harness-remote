@@ -1,4 +1,5 @@
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises"
+import { constants } from "node:fs"
+import { copyFile, mkdir, open, readFile, rename, rm } from "node:fs/promises"
 import { dirname } from "node:path"
 import { baseUrl } from "../src/serverConfig.js"
 import { BACKEND_KINDS, type BackendKind } from "../src/types.js"
@@ -21,6 +22,14 @@ export type SecretCodec = {
 }
 
 const ENCRYPTED_PREFIX = "enc1:"
+
+/** The file is sealed but cannot be opened now (keyring denied, locked or switched). */
+class UnreadableProfilesError extends Error {}
+
+/** Exact host string (case-insensitive), port and username: the only match a saved password may follow. */
+function sameEndpoint(profile: DesktopProfile, host: string, port: unknown, username: unknown): boolean {
+  return profile.host.toLowerCase() === host && profile.port === port && profile.username === username
+}
 
 export class DesktopProfileError extends Error {
   constructor(message: string) {
@@ -155,7 +164,24 @@ export class ProfileRegistry {
   private nextRevision = 0
   private writeQueue: Promise<void> = Promise.resolve()
 
-  constructor(private readonly filePath: string, private readonly codec?: SecretCodec) {}
+  constructor(private readonly filePath: string, private readonly codec?: SecretCodec, private readonly warn: (message: string) => void = () => {}) {}
+
+  private get unreadablePath(): string {
+    return `${this.filePath}.unreadable`
+  }
+
+  private decode(raw: string): DesktopProfile[] {
+    let json = raw
+    if (raw.startsWith(ENCRYPTED_PREFIX)) {
+      try {
+        if (!this.codec) throw new Error("no secure storage")
+        json = this.codec.decrypt(raw.slice(ENCRYPTED_PREFIX.length))
+      } catch {
+        throw new UnreadableProfilesError()
+      }
+    }
+    return validateDesktopProfiles(JSON.parse(json))
+  }
 
   private serialize(profiles: DesktopProfile[]): string {
     const json = JSON.stringify(profiles)
@@ -164,20 +190,53 @@ export class ProfileRegistry {
   }
 
   async load(): Promise<void> {
+    let raw: string
+    let profiles: DesktopProfile[]
     try {
-      const raw = (await readFile(this.filePath, "utf8")).trim()
-      const encrypted = raw.startsWith(ENCRYPTED_PREFIX)
-      if (encrypted && !this.codec) throw new Error("Profiles are encrypted but no secure storage is available")
-      const json = encrypted ? this.codec!.decrypt(raw.slice(ENCRYPTED_PREFIX.length)) : raw
-      const profiles = validateDesktopProfiles(JSON.parse(json))
-      this.profiles = new Map(profiles.map((profile) => [profile.id, profile]))
-      // Seal a plaintext file written by an earlier release now, not at the next edit.
-      const sealed = this.serialize(profiles)
-      if (!encrypted && sealed.startsWith(ENCRYPTED_PREFIX)) await this.writeAtomic(sealed, 0).catch(() => undefined)
+      raw = (await readFile(this.filePath, "utf8")).trim()
+      profiles = this.decode(raw)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return
       this.profiles.clear()
+      if (error instanceof UnreadableProfilesError) {
+        // The renderer holds no passwords, so its next sync overwrites this file: keep the sealed copy
+        // for a launch whose keyring can open it. EXCL keeps the first copy, the one with real passwords.
+        await copyFile(this.filePath, this.unreadablePath, constants.COPYFILE_EXCL).catch(() => undefined)
+        this.warn(`saved machine passwords could not be decrypted; kept a sealed copy at ${this.unreadablePath}`)
+      }
+      return
     }
+    const recovered = await this.recoverUnreadable(profiles)
+    this.profiles = new Map(profiles.map((profile) => [profile.id, profile]))
+    try {
+      const sealed = this.serialize(profiles)
+      // Seal a plaintext file written by an earlier release now, not at the next edit.
+      if (recovered || (!raw.startsWith(ENCRYPTED_PREFIX) && sealed.startsWith(ENCRYPTED_PREFIX))) await this.writeAtomic(sealed, 0)
+      if (recovered) await rm(this.unreadablePath, { force: true })
+    } catch {
+      // Profiles are loaded; the copy on disk is rewritten at the next edit.
+    }
+  }
+
+  /**
+   * Give back passwords that a launch with an unreadable file blanked, once the copy it kept opens
+   * again. Only the same profile at the same endpoint inherits. True when that copy was opened.
+   */
+  private async recoverUnreadable(profiles: DesktopProfile[]): Promise<boolean> {
+    let previous: DesktopProfile[]
+    try {
+      previous = this.decode((await readFile(this.unreadablePath, "utf8")).trim())
+    } catch {
+      return false
+    }
+    const byID = new Map(previous.map((profile) => [profile.id, profile]))
+    profiles.forEach((profile, index) => {
+      const old = byID.get(profile.id)
+      if (!profile.password && old?.password && sameEndpoint(old, profile.host.toLowerCase(), profile.port, profile.username)) {
+        profiles[index] = { ...profile, password: old.password }
+      }
+    })
+    return true
   }
 
   private async writeAtomic(content: string, revision: number): Promise<void> {
@@ -214,9 +273,11 @@ export class ProfileRegistry {
     const candidate = value as Record<string, unknown>
     if (candidate.password !== undefined) return value
     const host = typeof candidate.host === "string" ? candidate.host.trim().toLowerCase() : undefined
-    const saved = host === undefined ? undefined : [...this.profiles.values()].find((profile) =>
-      profile.host.toLowerCase() === host && profile.port === candidate.port && profile.username === candidate.username
-    )
+    if (host === undefined) return { ...candidate, password: "" }
+    const matches = (profile: DesktopProfile) => sameEndpoint(profile, host, candidate.port, candidate.username)
+    // Its own saved profile first: two machines on one endpoint must not trade passwords.
+    const own = typeof candidate.id === "string" ? this.profiles.get(candidate.id) : undefined
+    const saved = own && matches(own) ? own : [...this.profiles.values()].find(matches)
     return { ...candidate, password: saved?.password ?? "" }
   }
 
