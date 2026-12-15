@@ -203,3 +203,26 @@ test("Stop persists cancelled when native abort succeeds", async () => {
     await cleanup()
   }
 })
+
+test("restore aborts before touching the workspace when the safety checkpoint is partial", async () => {
+  const task = activeTask({
+    status: "completed",
+    checkpoints: [{ id: "cp-1", label: "Earlier", commit: "abc", untrackedFiles: [] }]
+  })
+  const { store, cleanup } = await storeFor(task)
+  try {
+    let restored = false
+    const controller = new WorkThreadController({
+      taskStore: store,
+      taskRunController: {},
+      checkpointManager: {
+        async create() { return { id: "safety", kind: "before-restore", partial: true } },
+        async restore() { restored = true }
+      }
+    })
+    await assert.rejects(controller.restoreCheckpoint("thread-1", "cp-1"), /Restore aborted.*incomplete/)
+    assert.equal(restored, false)
+  } finally {
+    await cleanup()
+  }
+})

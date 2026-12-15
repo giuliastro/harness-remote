@@ -159,10 +159,13 @@ export class WorkThreadController {
     const checkpoint = (Array.isArray(task.checkpoints) ? task.checkpoints : []).find((candidate) => candidate.id === checkpointID)
     if (!checkpoint) throw new Error("Checkpoint not found")
 
-    // Make restore itself reversible before rewriting the workspace.
-    try {
-      await this.createCheckpoint(taskID, { label: `Before restore: ${checkpoint.label || "checkpoint"}`, kind: "before-restore" })
-    } catch {}
+    // Make restore itself reversible before rewriting the workspace. A failed or partial safety copy
+    // aborts: restore runs `git clean -fd`, which would permanently delete whatever the copy missed.
+    // (null means an unsupported workspace; restore() rejects that with its own message.)
+    const safety = await this.createCheckpoint(taskID, { label: `Before restore: ${checkpoint.label || "checkpoint"}`, kind: "before-restore" })
+    if (safety?.partial) {
+      throw new Error("Restore aborted: the safety checkpoint of your current changes is incomplete (some untracked files could not be copied). Nothing was changed.")
+    }
     const latest = await this.taskStore.get(taskID)
     const result = await this.checkpoints.restore(latest, checkpoint)
     const updated = await this.#mutate(taskID, (current) => {

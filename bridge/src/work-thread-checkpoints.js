@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { execFile } from "node:child_process"
-import { copyFile, lstat, mkdir } from "node:fs/promises"
+import { copyFile, lstat, mkdir, readlink, symlink } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import { withoutGatewayCredentials } from "./child-environment.js"
@@ -48,6 +48,7 @@ export class WorkThreadCheckpointManager {
     const commit = stash || head
     const untracked = parseZeroList((await this.runGit(["-C", workspace, "ls-files", "--others", "--exclude-standard", "-z"])).stdout)
     const copied = []
+    const symlinks = {}
     let partial = false
 
     for (const relative of untracked) {
@@ -64,10 +65,14 @@ export class WorkThreadCheckpointManager {
       }
       let stat
       try { stat = await lstat(source) } catch { partial = true; continue }
-      if (!stat.isFile()) {
-        partial = true
+      if (stat.isSymbolicLink()) {
+        // Record the link itself; copyFile would follow it and store the target's content instead.
+        try { symlinks[relative] = await readlink(source) } catch { partial = true }
         continue
       }
+      // Nested git repos (listed as "dir/") and special files are never removed by `git clean -fd`,
+      // so restore leaves them in place and there is nothing to copy.
+      if (!stat.isFile()) continue
       const destination = path.join(directory, "untracked", relative)
       await mkdir(path.dirname(destination), { recursive: true })
       await copyFile(source, destination)
@@ -83,6 +88,7 @@ export class WorkThreadCheckpointManager {
       commit,
       baseHead: head,
       untrackedFiles: copied,
+      untrackedSymlinks: symlinks,
       partial
     }
   }
@@ -106,6 +112,14 @@ export class WorkThreadCheckpointManager {
       if (!safeRelative(path.relative(root, destination))) continue
       await mkdir(path.dirname(destination), { recursive: true })
       await copyFile(source, destination)
+    }
+
+    for (const [relative, target] of Object.entries(checkpoint.untrackedSymlinks ?? {})) {
+      if (!safeRelative(relative)) continue
+      const destination = path.resolve(workspace, relative)
+      if (!safeRelative(path.relative(path.resolve(workspace), destination))) continue
+      await mkdir(path.dirname(destination), { recursive: true })
+      await symlink(target, destination)
     }
 
     const status = await this.runGit(["-C", workspace, "status", "--porcelain=v1", "--untracked-files=all"])
