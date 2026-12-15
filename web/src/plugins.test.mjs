@@ -82,6 +82,10 @@ assert.deepEqual(activePlugins(normalizePluginSnapshot({ plugins: [plugin()] }))
 assert.deepEqual(activePlugins(normalizePluginSnapshot({ plugins: [plugin({ state: "disabled", enabled: false })] })), [])
 assert.equal(normalizePluginSnapshot({ plugins: "nope" }), null)
 assert.equal(normalizePlugin({ id: 1 }), null)
+for (const bad of ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", "ftp://x.test", "not a url", 5]) {
+  assert.equal(normalizePlugin(plugin({ homepage: bad })).homepage, undefined, String(bad))
+}
+assert.equal(normalizePlugin(plugin({ homepage: "https://example.com/p" })).homepage, "https://example.com/p")
 
 assert.equal(formatPluginValue({ id: "a", label: "Saved", value: 599930, unit: "tokens", format: "number" }, "en"), "599.9K tokens")
 assert.equal(formatPluginValue({ id: "b", label: "Saved", value: 160217, unit: "characters", format: "number" }, "en"), "160.2K chars")
