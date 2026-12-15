@@ -194,7 +194,7 @@ export class AcpClient extends EventEmitter {
       env: environment,
       ...(this.#cwd ? { cwd: this.#cwd } : {})
     })
-    ownChildProcess(child)
+    ownChildProcess(child, { processTree: throughShell })
     this.#child = child
     this.#processGeneration += 1
     // Each attempt reports its own stderr. Carrying the buffer across restarts made every exit

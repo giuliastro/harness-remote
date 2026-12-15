@@ -1,4 +1,7 @@
+import { spawnSync } from "node:child_process"
+
 const ownedChildren = new Set()
+const treeOwned = new WeakSet()
 const closePromises = new WeakMap()
 const finishedChildren = new WeakSet()
 const failedSpawns = new WeakSet()
@@ -15,6 +18,20 @@ function drop(child) {
   ownedChildren.delete(child)
 }
 
+export function stopWindowsProcessTree(processID) {
+  // `cmd /c adapter` leaves the real adapter as a grandchild that outlives cmd.exe. taskkill /T
+  // targets only this managed tree, unlike a name- or port-based kill which could hit an unrelated process.
+  spawnSync("taskkill", ["/pid", String(processID), "/t", "/f"], { stdio: "ignore", windowsHide: true })
+}
+
+function terminate(child, signal) {
+  // The tree must be killed while its cmd.exe root is alive; afterwards the grandchildren cannot be found.
+  if (process.platform === "win32" && treeOwned.has(child) && Number.isInteger(child.pid)) {
+    try { stopWindowsProcessTree(child.pid) } catch { /* fall through to the direct kill */ }
+  }
+  child.kill(signal)
+}
+
 function installExitHook() {
   if (exitHookInstalled) return
   exitHookInstalled = true
@@ -22,7 +39,7 @@ function installExitHook() {
     for (const child of ownedChildren) {
       if (exited(child)) continue
       try {
-        child.kill("SIGKILL")
+        terminate(child, "SIGKILL")
       } catch {
         // Process exit is the last-resort cleanup path; there is no recovery work to do here.
       }
@@ -30,10 +47,15 @@ function installExitHook() {
   })
 }
 
-/** Track a child started by this process so shutdown can reap it even if its owner is abandoned. */
-export function ownChildProcess(child) {
+/**
+ * Track a child started by this process so shutdown can reap it even if its owner is abandoned.
+ * `processTree` marks a child launched through a Windows .cmd shim: closing it kills the whole tree.
+ * Only set it for real spawned children; their PID is handed to taskkill.
+ */
+export function ownChildProcess(child, { processTree = false } = {}) {
   if (!child || typeof child.kill !== "function") throw new TypeError("A child process is required")
   if (exited(child)) return child
+  if (processTree) treeOwned.add(child)
   installExitHook()
   ownedChildren.add(child)
   child.once("exit", () => {
@@ -91,7 +113,7 @@ export function closeOwnedChildProcess(child, { graceMs = 1_000 } = {}) {
     child.once("close", finish)
     child.once("error", onError)
     try {
-      child.kill("SIGTERM")
+      terminate(child, "SIGTERM")
     } catch {
       // A failed signal can happen in the narrow race with natural exit; the timer still forces
       // the last-resort signal if Node has not reported that exit yet.
@@ -100,7 +122,7 @@ export function closeOwnedChildProcess(child, { graceMs = 1_000 } = {}) {
       killTimer = setTimeout(() => {
         if (settled) return
         try {
-          child.kill("SIGKILL")
+          terminate(child, "SIGKILL")
         } catch {
           // Keep waiting for the exit event; callers need the observed lifecycle boundary.
         }
