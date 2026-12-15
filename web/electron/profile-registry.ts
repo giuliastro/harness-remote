@@ -11,6 +11,17 @@ const MAX_HOST_LENGTH = 2048
 const MAX_CREDENTIAL_LENGTH = 4096
 const MAX_AGENT_ID_LENGTH = 128
 
+/**
+ * Seals the profile file at rest. `encrypt` returns null when the machine has no secure storage; the
+ * file then stays plaintext (0600), which is what every release before this one did.
+ */
+export type SecretCodec = {
+  encrypt(text: string): string | null
+  decrypt(text: string): string
+}
+
+const ENCRYPTED_PREFIX = "enc1:"
+
 export class DesktopProfileError extends Error {
   constructor(message: string) {
     super(message)
@@ -144,21 +155,73 @@ export class ProfileRegistry {
   private nextRevision = 0
   private writeQueue: Promise<void> = Promise.resolve()
 
-  constructor(private readonly filePath: string) {}
+  constructor(private readonly filePath: string, private readonly codec?: SecretCodec) {}
+
+  private serialize(profiles: DesktopProfile[]): string {
+    const json = JSON.stringify(profiles)
+    const encrypted = this.codec?.encrypt(json)
+    return `${encrypted ? ENCRYPTED_PREFIX + encrypted : json}\n`
+  }
 
   async load(): Promise<void> {
     try {
-      const raw = await readFile(this.filePath, "utf8")
-      const profiles = validateDesktopProfiles(JSON.parse(raw))
+      const raw = (await readFile(this.filePath, "utf8")).trim()
+      const encrypted = raw.startsWith(ENCRYPTED_PREFIX)
+      if (encrypted && !this.codec) throw new Error("Profiles are encrypted but no secure storage is available")
+      const json = encrypted ? this.codec!.decrypt(raw.slice(ENCRYPTED_PREFIX.length)) : raw
+      const profiles = validateDesktopProfiles(JSON.parse(json))
       this.profiles = new Map(profiles.map((profile) => [profile.id, profile]))
+      // Seal a plaintext file written by an earlier release now, not at the next edit.
+      const sealed = this.serialize(profiles)
+      if (!encrypted && sealed.startsWith(ENCRYPTED_PREFIX)) await this.writeAtomic(sealed, 0).catch(() => undefined)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return
       this.profiles.clear()
     }
   }
 
+  private async writeAtomic(content: string, revision: number): Promise<void> {
+    await mkdir(dirname(this.filePath), { recursive: true })
+    const temporaryPath = `${this.filePath}.${process.pid}.${revision}.tmp`
+    const handle = await open(temporaryPath, "w", 0o600)
+    try {
+      try {
+        await handle.writeFile(content, "utf8")
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      await rm(temporaryPath, { force: true }).catch(() => undefined)
+      throw error
+    }
+    try {
+      await rename(temporaryPath, this.filePath)
+    } catch (error) {
+      await rm(temporaryPath, { force: true }).catch(() => undefined)
+      throw error
+    }
+  }
+
+  /**
+   * The renderer never holds a saved password, so it omits `password` for a machine it did not just
+   * edit. Fill that from the saved profile for the same endpoint. Only the exact host string, port and
+   * username inherit: a changed endpoint gets an empty password rather than the old secret, so a saved
+   * credential is never sent anywhere it was not saved for. Runtime profiles are never consulted.
+   */
+  withSavedPassword(value: unknown): unknown {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value
+    const candidate = value as Record<string, unknown>
+    if (candidate.password !== undefined) return value
+    const host = typeof candidate.host === "string" ? candidate.host.trim().toLowerCase() : undefined
+    const saved = host === undefined ? undefined : [...this.profiles.values()].find((profile) =>
+      profile.host.toLowerCase() === host && profile.port === candidate.port && profile.username === candidate.username
+    )
+    return { ...candidate, password: saved?.password ?? "" }
+  }
+
   replace(value: unknown, requestedRevision?: number): Promise<ProfileRegistryChange> {
-    const profiles = validateDesktopProfiles(value)
+    const profiles = validateDesktopProfiles(Array.isArray(value) ? value.map((entry) => this.withSavedPassword(entry)) : value)
     if (requestedRevision !== undefined && (!Number.isSafeInteger(requestedRevision) || requestedRevision < 1)) {
       throw new DesktopProfileError("Profile revision is invalid")
     }
@@ -170,27 +233,8 @@ export class ProfileRegistry {
     // a stale writer and left with a registry that disagrees with its saved profiles.
     const revision = ++this.nextRevision
     const operation = this.writeQueue.then(async () => {
-      await mkdir(dirname(this.filePath), { recursive: true })
       const next = new Map(profiles.map((profile) => [profile.id, profile]))
-      const temporaryPath = `${this.filePath}.${process.pid}.${revision}.tmp`
-      const handle = await open(temporaryPath, "w", 0o600)
-      try {
-        try {
-          await handle.writeFile(`${JSON.stringify(profiles)}\n`, "utf8")
-          await handle.sync()
-        } finally {
-          await handle.close()
-        }
-      } catch (error) {
-        await rm(temporaryPath, { force: true }).catch(() => undefined)
-        throw error
-      }
-      try {
-        await rename(temporaryPath, this.filePath)
-      } catch (error) {
-        await rm(temporaryPath, { force: true }).catch(() => undefined)
-        throw error
-      }
+      await this.writeAtomic(this.serialize(profiles), revision)
       const change = this.changeFor(next, revision, this.profiles)
       this.profiles = next
       return change

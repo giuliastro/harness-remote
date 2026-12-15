@@ -812,6 +812,7 @@ export type TranslationKey =
   | 'sf.fieldPort'
   | 'sf.fieldUsername'
   | 'sf.fieldPassword'
+  | 'machine.passwordSaved'
   | 'sf.machineNamePlaceholder'
   | 'sf.testConnection'
   | 'sf.testing'
@@ -1656,6 +1657,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': 'Port',
     'sf.fieldUsername': 'Username',
     'sf.fieldPassword': 'Password',
+    'machine.passwordSaved': 'Saved · leave blank to keep',
     'sf.machineNamePlaceholder': 'My workstation',
     'sf.testConnection': 'Test connection',
     'sf.testing': 'Testing…',
@@ -2500,6 +2502,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': 'Porta',
     'sf.fieldUsername': 'Nome utente',
     'sf.fieldPassword': 'Password',
+    'machine.passwordSaved': 'Salvata · lascia vuoto per mantenerla',
     'sf.machineNamePlaceholder': 'La mia postazione',
     'sf.testConnection': 'Prova connessione',
     'sf.testing': 'Prova in corso…',
@@ -3344,6 +3347,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': '連接埠',
     'sf.fieldUsername': '使用者名稱',
     'sf.fieldPassword': '密碼',
+    'machine.passwordSaved': '已儲存 · 留空以保留',
     'sf.machineNamePlaceholder': '我的工作站',
     'sf.testConnection': '測試連線',
     'sf.testing': '測試中…',
@@ -4188,6 +4192,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': '端口',
     'sf.fieldUsername': '用户名',
     'sf.fieldPassword': '密码',
+    'machine.passwordSaved': '已保存 · 留空以保留',
     'sf.machineNamePlaceholder': '我的工作站',
     'sf.testConnection': '测试连接',
     'sf.testing': '测试中…',
@@ -5032,6 +5037,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': 'Porta',
     'sf.fieldUsername': 'Usuário',
     'sf.fieldPassword': 'Senha',
+    'machine.passwordSaved': 'Salva · deixe em branco para manter',
     'sf.machineNamePlaceholder': 'Minha estação de trabalho',
     'sf.testConnection': 'Testar conexão',
     'sf.testing': 'Testando…',

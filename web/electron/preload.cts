@@ -12,7 +12,7 @@ import type {
   DesktopMenuTemplate,
   DesktopNetworkSettingsState,
   DesktopNetworkSettingsUpdate,
-  DesktopProfile,
+  DesktopProfileInput,
   DesktopProfileSyncResult,
   DesktopProjectFolderChoice,
   DesktopProjectRootsState,
@@ -74,7 +74,7 @@ const harnessDesktop = Object.freeze({
   // its own accelerators: on the platform that has a real menu, both would be duplicates, and a
   // shortcut handled twice toggles a panel back to where it started.
   platform: Object.freeze({ isDesktop: true, os: process.platform, usesNativeMenu: process.platform === "darwin" }),
-  replaceProfiles(profiles: DesktopProfile[], revision: number): Promise<DesktopProfileSyncResult> {
+  replaceProfiles(profiles: DesktopProfileInput[], revision: number): Promise<DesktopProfileSyncResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.replaceProfiles, profiles, revision)
   },
   request(profileId: string, request: DesktopRequest): Promise<DesktopRequestResult> {
@@ -86,7 +86,7 @@ const harnessDesktop = Object.freeze({
   retryLocalRuntime(): Promise<DesktopLocalRuntimeState> {
     return ipcRenderer.invoke(IPC_CHANNELS.retryLocalRuntime)
   },
-  probeMachineConfiguration(profile: DesktopProfile, path: "/v1/machine" | "/v1/projects", language?: string): Promise<DesktopRequestResult> {
+  probeMachineConfiguration(profile: DesktopProfileInput, path: "/v1/machine" | "/v1/projects", language?: string): Promise<DesktopRequestResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.probeMachineConfiguration, profile, path, language)
   },
   getProjectRoots(): Promise<DesktopProjectRootsState> {

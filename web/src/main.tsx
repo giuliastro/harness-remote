@@ -6,6 +6,7 @@ import { installAppPreferences } from "./appPreferences"
 import { syncBackgroundAttention } from "./background-attention"
 import { useNotificationPreferences } from "./notification-preferences"
 import { installCompletionAudioGuard } from "./completion-audio"
+import { initNativeCredentials, nativeCredentialsActive, storeMachinePasswords } from "./credentialVault"
 import { StandaloneUniversalWorkspace } from "./components/standalone-universal-workspace"
 import {
   desktopLocalRuntimeState,
@@ -23,6 +24,7 @@ import {
   upsertPairedMachine,
   type MachinePairingActivation
 } from "./machine-pairing"
+import { removeLegacyServerProfiles } from "./serverProfiles"
 import { SERVER_STORAGE_KEYS } from "./storageKeys"
 import { useTranslator } from "./useTranslator"
 import {
@@ -30,6 +32,7 @@ import {
   isDesktopLocalMachine,
   loadWorkspaceMachines,
   persistWorkspaceMachines,
+  sealMachinePasswords,
   type WorkspaceMachine
 } from "./workspaceMachines"
 import "./styles.css"
@@ -144,7 +147,17 @@ function HarnessRemoteBoundary() {
     if (!isDesktopPlatform()) return
     let cancelled = false
     void syncDesktopProfiles(persistedMachines).then(
-      () => { if (!cancelled) setDesktopReady(true) },
+      () => {
+        // Machines saved by an earlier release still hold plaintext passwords in localStorage. Main
+        // has them now, so replace them with markers.
+        removeLegacyServerProfiles()
+        const sealed = sealMachinePasswords(persistedMachines)
+        if (sealed.some((machine, index) => machine !== persistedMachines[index])) {
+          persistWorkspaceMachines(sealed)
+          setRevision((value) => value + 1)
+        }
+        if (!cancelled) setDesktopReady(true)
+      },
       (error: unknown) => {
         if (!cancelled) setDesktopSyncError(error instanceof Error ? error : new Error("Desktop profile synchronization failed"))
       }
@@ -187,13 +200,28 @@ function HarnessRemoteBoundary() {
     // Runtime-owned machines are projections, not settings. Even an edit/remove attempt from a stale
     // manager surface cannot serialize them or replace the main-process profile.
     const persistent = nextMachines.filter((machine) => !isDesktopLocalMachine(machine))
-    persistWorkspaceMachines(persistent)
     if (!isDesktopPlatform()) {
-      setRevision((value) => value + 1)
+      if (!nativeCredentialsActive()) {
+        persistWorkspaceMachines(persistent)
+        setRevision((value) => value + 1)
+        return
+      }
+      // Android: the native store holds the passwords before localStorage is written without them.
+      void storeMachinePasswords(persistent).then(
+        () => {
+          persistWorkspaceMachines(persistent)
+          setRevision((value) => value + 1)
+        },
+        (error: unknown) => setDesktopSyncError(error instanceof Error ? error : new Error("Saving machine passwords failed"))
+      )
       return
     }
+    // Passwords reach Electron main first; localStorage only ever receives the sealed markers.
     void syncDesktopProfiles(persistent).then(
-      () => setRevision((value) => value + 1),
+      () => {
+        persistWorkspaceMachines(sealMachinePasswords(persistent))
+        setRevision((value) => value + 1)
+      },
       (error: unknown) => setDesktopSyncError(error instanceof Error ? error : new Error("Desktop profile synchronization failed"))
     )
   }
@@ -313,13 +341,16 @@ function HarnessRemoteBoundary() {
   )
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <ErrorBoundary resetKeys={SERVER_STORAGE_KEYS}>
-      <HarnessRemoteBoundary />
-    </ErrorBoundary>
-  </React.StrictMode>
-)
+// Saved passwords come back from the native store before anything reads the machine list.
+void initNativeCredentials().then(() => {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <ErrorBoundary resetKeys={SERVER_STORAGE_KEYS}>
+        <HarnessRemoteBoundary />
+      </ErrorBoundary>
+    </React.StrictMode>
+  )
+})
 
 if (import.meta.env.DEV && !Capacitor.isNativePlatform() && !window.harnessDesktop?.platform.isDesktop) {
   if ("serviceWorker" in navigator) {

@@ -121,6 +121,10 @@ export type DesktopProfile = {
   agentId?: string
 }
 
+/** What the renderer sends. It never holds a saved password, so `password` is present only when the
+ *  user just typed one; main fills the rest from the saved profile for the same endpoint. */
+export type DesktopProfileInput = Omit<DesktopProfile, "password"> & { password?: string }
+
 export type DesktopRequestMethod = "GET" | "POST" | "PATCH" | "DELETE"
 
 export type DesktopRequestRoute = {

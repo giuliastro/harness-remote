@@ -63,8 +63,10 @@ import { clearSessionIndexLiveStatuses } from "../session-index-live-state"
 import {
   createWorkspaceMachine,
   isDesktopLocalMachine,
+  isSavedPasswordMarker,
   type WorkspaceMachine
 } from "../workspaceMachines"
+import { normalizeServerHost } from "../serverConfig"
 import { sameMachineConnection } from "../machineConnection"
 import { reuseList } from "../workspace-runtime-merge"
 import { useDialogDismiss } from "../useDialogDismiss"
@@ -204,7 +206,9 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
   const [host, setHost] = useState(machine.config.host)
   const [port, setPort] = useState(String(machine.config.port))
   const [username, setUsername] = useState(machine.config.username)
-  const [password, setPassword] = useState(machine.config.password)
+  // Desktop keeps a saved password in Electron main; the field starts empty and blank means keep it.
+  const savedPassword = isSavedPasswordMarker(machine.config.password)
+  const [password, setPassword] = useState(savedPassword ? "" : machine.config.password)
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [choosing, setChoosing] = useState(false)
@@ -217,13 +221,21 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
   const validPort = Number(port) >= 1 && Number(port) <= 65_535
   const valid = Boolean(host.trim() && validPort)
   const rootsChanged = JSON.stringify(draftRoots) !== JSON.stringify(folders.roots)
-  const remoteConnectionChanged = host !== machine.config.host || Number(port) !== machine.config.port || username !== machine.config.username || password !== machine.config.password
+  const remoteConnectionChanged = host !== machine.config.host || Number(port) !== machine.config.port || username !== machine.config.username || (savedPassword ? password !== "" : password !== machine.config.password)
   const busy = saving || choosing
+  // Main only lets a saved password follow the same host, port and username, so a moved endpoint drops it.
+  const endpointChanged = (normalizeServerHost(host) ?? host.trim()) !== machine.config.host || Number(port) !== machine.config.port || username.trim() !== machine.config.username
 
   const nextMachine = (): WorkspaceMachine => ({
     ...machine,
     name: name.trim() || host.trim() || "Machine",
-    config: { backend: "opencode", host: host.trim(), port: Number(port), username: username.trim(), password }
+    config: {
+      backend: "opencode",
+      host: host.trim(),
+      port: Number(port),
+      username: username.trim(),
+      password: savedPassword && !password && !endpointChanged ? machine.config.password : password
+    }
   })
 
   useEffect(() => { formRef.current?.focus() }, [])
@@ -307,7 +319,7 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
         <label><span>{t("sf.fieldPort")}</span><input value={port} onChange={(event) => setPort(event.target.value.replace(/\D/g, ""))} readOnly={runtimeOwned} disabled={busy || testing} inputMode="numeric" /></label>
         {!runtimeOwned ? <>
           <label><span>{t("sf.fieldUsername")}</span><input value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy || testing} autoComplete="username" spellCheck={false} autoCapitalize="none" autoCorrect="off" /></label>
-          <label className="uw-machine-editor-wide"><span>{t("sf.fieldPassword")}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy || testing} autoComplete="current-password" /></label>
+          <label className="uw-machine-editor-wide"><span>{t("sf.fieldPassword")}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy || testing} autoComplete="current-password" placeholder={savedPassword ? t("machine.passwordSaved") : undefined} /></label>
         </> : null}
       </div>
       {runtimeOwned ? <p className="uw-machine-project-roots-note">{t("machine.localConnectionHint")}</p> : null}

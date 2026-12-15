@@ -211,6 +211,25 @@ const lan = {
 await bridge.syncDesktopProfiles([lan])
 assert.equal(bridge.desktopProfileID({ ...lan.config, backend: "omp", agentId: "omp" }), "machine-lan")
 
+// Once main holds the password, localStorage keeps only a marker. The marker is never sent as a
+// password, sealing it is not a change worth a round trip, and routing ignores credentials.
+const lanSealed = { ...lan, config: { ...lan.config, password: "\u0000saved:1" } }
+const replacesBeforeSeal = calls.replace.length
+await bridge.syncDesktopProfiles([lanSealed])
+assert.equal(calls.replace.length, replacesBeforeSeal, "sealing an acknowledged password must not resync")
+assert.equal(bridge.desktopProfileID({ ...lanSealed.config, backend: "omp", agentId: "omp" }), "machine-lan")
+await bridge.syncDesktopProfiles([lanSealed, { ...lan, id: "machine-lan-2", config: { ...lan.config, host: "192.168.1.41", password: "\u0000saved:2" } }])
+assert.deepEqual(calls.replace.at(-1).profiles.map((profile) => "password" in profile), [false, false], "a saved password is never re-sent")
+await bridge.syncDesktopProfiles([lan])
+
+const { sealMachinePasswords, isSavedPasswordMarker } = await import("./workspaceMachines.ts")
+const sealedOnce = sealMachinePasswords([lan, lanSealed, { ...lan, id: "machine-open", config: { ...lan.config, password: "" } }])
+assert.equal(isSavedPasswordMarker(sealedOnce[0].config.password), true, "a plaintext password becomes a marker")
+assert.equal(sealedOnce[1], lanSealed, "an existing marker is kept as is")
+assert.equal(sealedOnce[2].config.password, "", "an unsecured machine stays unsecured")
+assert.notEqual(sealedOnce[0].config.password, sealMachinePasswords([lan])[0].config.password, "each new password is a new connection identity")
+assert.equal(JSON.stringify(sealedOnce).includes(lan.config.password), false, "no plaintext survives sealing")
+
 // The embedded runtime endpoint is public to the renderer, but its credentials are not. Once the
 // state has been read, host+port map to the volatile main-process profile and requests route there.
 const ready = await bridge.desktopLocalRuntimeState()

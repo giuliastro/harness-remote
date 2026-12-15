@@ -239,6 +239,12 @@ export function persistServerProfiles(profiles: SavedServerProfile[], activeProf
   }
 }
 
+/** The 2.x server profiles keep passwords in localStorage and nothing reads them any more. Platforms
+    that move passwords into a secure store call this once the move succeeded. */
+export function removeLegacyServerProfiles(): void {
+  for (const key of [LEGACY_STORAGE_KEY, SERVER_PROFILES_STORAGE_KEY, ...Object.values(BACKEND_STORAGE_KEYS)]) localStorage.removeItem(key)
+}
+
 export function createServerProfile(name: string, backend: BackendKind): SavedServerProfile {
   return { id: profileID(), name: name.trim() || profileName(backend, 0), config: defaultConfig(backend) }
 }

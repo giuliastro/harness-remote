@@ -116,14 +116,35 @@ final class BackgroundAttentionConfig {
 
     static List<Machine> load(Context context) {
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        List<Machine> parsed = parse(preferences.getString(KEY_MACHINES, "[]"));
-        return parsed == null ? new ArrayList<>() : parsed;
+        String stored = preferences.getString(KEY_MACHINES, "[]");
+        String raw = stored;
+        if (SecretVault.isSealed(stored)) {
+            try {
+                raw = SecretVault.device().open(stored);
+            } catch (Exception unreadable) {
+                // The key is gone (cleared Keystore, restored backup). The WebView reconfigures on launch.
+                return new ArrayList<>();
+            }
+        }
+        List<Machine> parsed = parse(raw);
+        if (parsed == null) return new ArrayList<>();
+        // Seal what an earlier release left readable.
+        if (!SecretVault.isSealed(stored) && !parsed.isEmpty()) save(context, parsed);
+        return parsed;
     }
 
     static void save(Context context, List<Machine> machines) {
+        String serialized = serialize(machines);
+        String stored;
+        try {
+            stored = SecretVault.device().seal(serialized);
+        } catch (Exception noKeystore) {
+            // shortcut: a device whose Keystore is unusable keeps the old app-private plaintext; the WebView reports the same state.
+            stored = serialized;
+        }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_MACHINES, serialize(machines))
+            .putString(KEY_MACHINES, stored)
             .apply();
     }
 
