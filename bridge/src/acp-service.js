@@ -1646,7 +1646,14 @@ export class AcpService {
     this.#persistSnapshot(sessionID)
   }
 
+  // Deleted Sessions keep their native transcript on disk, so every read must check the index itself.
+  async #assertNotDeleted(sessionID) {
+    await this.#restoreDeletedSessionIndex()
+    if (this.#deletedSessions.has(sessionID)) throw new Error("Harness session not found")
+  }
+
   async messages(sessionID, refresh = false) {
+    await this.#assertNotDeleted(sessionID)
     if (this.#refreshSessionListOnRead || !this.#sessions.has(sessionID)) await this.#refreshSessions()
     await this.#restoreSnapshot(sessionID)
     this.#touchSession(sessionID)
@@ -1707,6 +1714,7 @@ export class AcpService {
   }
 
   async messagePage(sessionID, { limit = 100, before, refresh = false } = {}) {
+    await this.#assertNotDeleted(sessionID)
     const boundedLimit = Math.max(1, Math.min(500, Number(limit) || 100))
     if (
       this.#journalPageAvailable(sessionID)
