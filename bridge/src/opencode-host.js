@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { assertLegacyOpenCode } from "./opencode-discovery.js"
+import { stopWindowsProcessTree } from "./managed-child-process.js"
 import { windowsShimInvocation } from "./windows-command.js"
 
 const DEFAULT_START_TIMEOUT_MS = 15_000
@@ -14,12 +15,6 @@ const DEFAULT_START_TIMEOUT_MS = 15_000
 function openCodeSpawnInvocation(command, args, platform, environment) {
   if (platform !== "win32" || /\.(?:exe|com)$/i.test(command)) return { command, args }
   return windowsShimInvocation(command, args, environment)
-}
-
-function stopWindowsProcessTree(processID) {
-  // `cmd /c opencode` can outlive its cmd.exe parent. taskkill /T targets only the managed
-  // process tree, unlike a port-based kill which could terminate an unrelated OpenCode instance.
-  spawnSync("taskkill", ["/pid", String(processID), "/t", "/f"], { stdio: "ignore", windowsHide: true })
 }
 
 function posixProcessTree(processID, listProcesses = spawnSync) {

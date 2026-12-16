@@ -10,7 +10,7 @@ import type {
   DesktopMenuTemplate,
   DesktopNetworkSettingsState,
   DesktopNetworkSettingsUpdate,
-  DesktopProfile,
+  DesktopProfileInput,
   DesktopProfileSyncResult,
   DesktopProjectFolderChoice,
   DesktopProjectRootsState,
@@ -25,15 +25,16 @@ import { createTranslator } from "./i18n"
 import { normalizeServerConfig } from "./serverConfig"
 import { MachineHttpError } from "./machine-request-error"
 import type { ServerConfig } from "./types"
+import { isSavedPasswordMarker } from "./workspaceMachines"
 
 export type DesktopPlatform = { isDesktop: true; os: string; usesNativeMenu?: boolean }
 export type DesktopBridgeAPI = {
   readonly platform: Readonly<{ readonly isDesktop: true; readonly os: string; readonly usesNativeMenu?: boolean }>
-  replaceProfiles(profiles: DesktopProfile[], revision: number): Promise<DesktopProfileSyncResult>
+  replaceProfiles(profiles: DesktopProfileInput[], revision: number): Promise<DesktopProfileSyncResult>
   request(profileId: string, request: DesktopRequest): Promise<DesktopRequestResult>
   getLocalRuntimeState(): Promise<DesktopLocalRuntimeState>
   retryLocalRuntime(): Promise<DesktopLocalRuntimeState>
-  probeMachineConfiguration(profile: DesktopProfile, path: "/v1/machine" | "/v1/projects", language?: string): Promise<DesktopRequestResult>
+  probeMachineConfiguration(profile: DesktopProfileInput, path: "/v1/machine" | "/v1/projects", language?: string): Promise<DesktopRequestResult>
   getProjectRoots(): Promise<DesktopProjectRootsState>
   chooseProjectFolder(language?: string): Promise<DesktopProjectFolderChoice>
   setProjectRoots(roots: string[], language?: string): Promise<DesktopProjectRootsUpdate>
@@ -60,9 +61,10 @@ declare global {
   }
 }
 
-const acknowledgedProfiles: DesktopProfile[] = []
+// Acknowledged entries never carry a password: the renderer must not keep one after main has it.
+const acknowledgedProfiles: DesktopProfileInput[] = []
 let acknowledgedRevision = 0
-let pendingProfiles: DesktopProfile[] | undefined
+let pendingProfiles: DesktopProfileInput[] | undefined
 let synchronization: Promise<DesktopProfileSyncResult> | undefined
 let synchronizationError: Error | undefined
 let nextRevision = 0
@@ -85,7 +87,7 @@ function emptySyncResult(): DesktopProfileSyncResult {
   }
 }
 
-function sameProfile(left: DesktopProfile, right: DesktopProfile): boolean {
+function sameProfile(left: DesktopProfileInput, right: DesktopProfileInput): boolean {
   return left.id === right.id
     && left.backend === right.backend
     && left.host === right.host
@@ -95,7 +97,7 @@ function sameProfile(left: DesktopProfile, right: DesktopProfile): boolean {
     && left.agentId === right.agentId
 }
 
-function sameSnapshot(left: DesktopProfile[], right: DesktopProfile[]): boolean {
+function sameSnapshot(left: DesktopProfileInput[], right: DesktopProfileInput[]): boolean {
   return left.length === right.length && left.every((profile, index) => sameProfile(profile, right[index]))
 }
 
@@ -125,8 +127,9 @@ export type DesktopProfileSource = {
  * Electron authorizes machine endpoints, not individual harness routes. Keep one stable registry
  * entry per persistent WorkspaceMachine and pass backend/agentId separately with each request.
  * The desktop-owned local runtime never enters this payload: main owns that volatile profile.
+ * A saved password is omitted (main already holds it); only one the user just typed is sent.
  */
-export function toDesktopProfiles(profiles: readonly DesktopProfileSource[]): DesktopProfile[] {
+export function toDesktopProfiles(profiles: readonly DesktopProfileSource[]): DesktopProfileInput[] {
   return profiles.flatMap((profile) => {
     if (localRuntime?.status === "ready" && profile.id === localRuntime.machine.profileId) return []
     const normalized = normalizeServerConfig({ ...profile.config, backend: "opencode", agentId: undefined })
@@ -137,7 +140,7 @@ export function toDesktopProfiles(profiles: readonly DesktopProfileSource[]): De
       host: normalized.host,
       port: normalized.port,
       username: normalized.username,
-      password: normalized.password
+      ...(normalized.password && !isSavedPasswordMarker(normalized.password) ? { password: normalized.password } : {})
     }]
   })
 }
@@ -168,7 +171,7 @@ async function drainSynchronization(): Promise<DesktopProfileSyncResult> {
     const revision = ++nextRevision
     result = await api.replaceProfiles(payload, revision)
     acknowledgedProfiles.length = 0
-    acknowledgedProfiles.push(...payload)
+    acknowledgedProfiles.push(...payload.map(({ password: _sent, ...profile }) => profile))
     acknowledgedRevision = result.revision
     hasSynchronized = true
     synchronizationError = undefined
@@ -223,12 +226,20 @@ export async function retryDesktopLocalRuntime(): Promise<DesktopLocalRuntimeSta
   return rememberLocalRuntimeState(await api.retryLocalRuntime())
 }
 
-export async function desktopConfigurationProbe(config: ServerConfig, path: "/v1/machine" | "/v1/projects"): Promise<DesktopRequestResult> {
+/** `machineID` names the saved machine being edited, so main fills that machine's own saved password. */
+export async function desktopConfigurationProbe(config: ServerConfig, path: "/v1/machine" | "/v1/projects", machineID?: string): Promise<DesktopRequestResult> {
   const api = bridge()
   if (!api) return { ok: false, error: { code: "connection", message: createTranslator(loadLanguage())("machine.connectionCheckFailed") } }
   const connection = normalizeServerConfig({ ...config, backend: "opencode", agentId: undefined })
   if (!connection) return { ok: false, error: { code: "invalid-profile", message: createTranslator(loadLanguage())("machine.connectionInvalid") } }
-  return api.probeMachineConfiguration({ ...connection, id: "desktop-configuration-probe", backend: "opencode" }, path, loadLanguage())
+  // A saved password is not ours to send: omitted, main fills it for the same endpoint.
+  const { password, ...endpoint } = connection
+  return api.probeMachineConfiguration({
+    ...endpoint,
+    id: machineID ?? "desktop-configuration-probe",
+    backend: "opencode",
+    ...(password && !isSavedPasswordMarker(password) ? { password } : {})
+  }, path, loadLanguage())
 }
 
 export async function desktopProjectRoots(): Promise<DesktopProjectRootsState | null> {
@@ -278,14 +289,15 @@ export async function setDesktopNetworkSettings(lanPairing: boolean): Promise<De
   return result
 }
 
-function desktopMachineIdentity(config: ServerConfig): string | null {
-  const normalized = normalizeServerConfig({ ...config, backend: "opencode", agentId: undefined })
+// The password is not part of the identity: the renderer holds none for saved machines, and the same
+// host, port and username is the same server whatever credential a request carries.
+function desktopMachineIdentity(config: Omit<ServerConfig, "password">): string | null {
+  const normalized = normalizeServerConfig({ ...config, password: "", backend: "opencode", agentId: undefined })
   if (!normalized) return null
   return JSON.stringify([
     normalized.host,
     normalized.port,
-    normalized.username,
-    normalized.password
+    normalized.username
   ])
 }
 
@@ -295,6 +307,12 @@ function localRuntimeProfileID(config: ServerConfig): string | null {
   if (!normalized) return null
   const machine = localRuntime.machine
   return normalized.host === machine.host && normalized.port === machine.port ? machine.profileId : null
+}
+
+/** Main routes by host, port and username alone, so two saved machines that share them are one profile. */
+export function sameDesktopEndpoint(left: ServerConfig, right: ServerConfig): boolean {
+  const identity = desktopMachineIdentity(left)
+  return identity !== null && identity === desktopMachineIdentity(right)
 }
 
 export function desktopProfileID(config: ServerConfig): string | null {

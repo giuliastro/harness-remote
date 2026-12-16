@@ -812,6 +812,9 @@ export type TranslationKey =
   | 'sf.fieldPort'
   | 'sf.fieldUsername'
   | 'sf.fieldPassword'
+  | 'machine.passwordSaved'
+  | 'machine.passwordSaveFailed'
+  | 'machine.duplicateEndpoint'
   | 'sf.machineNamePlaceholder'
   | 'sf.testConnection'
   | 'sf.testing'
@@ -1656,6 +1659,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': 'Port',
     'sf.fieldUsername': 'Username',
     'sf.fieldPassword': 'Password',
+    'machine.passwordSaved': 'Saved · leave blank to keep',
+    'machine.passwordSaveFailed': 'Machines were not saved: their passwords could not be stored securely. Try again.',
+    'machine.duplicateEndpoint': '{name} already uses this host, port and username. Edit that machine instead.',
     'sf.machineNamePlaceholder': 'My workstation',
     'sf.testConnection': 'Test connection',
     'sf.testing': 'Testing…',
@@ -2500,6 +2506,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': 'Porta',
     'sf.fieldUsername': 'Nome utente',
     'sf.fieldPassword': 'Password',
+    'machine.passwordSaved': 'Salvata · lascia vuoto per mantenerla',
+    'machine.passwordSaveFailed': 'Macchine non salvate: impossibile archiviare le password in modo sicuro. Riprova.',
+    'machine.duplicateEndpoint': '{name} usa già questo host, porta e nome utente. Modifica quella macchina.',
     'sf.machineNamePlaceholder': 'La mia postazione',
     'sf.testConnection': 'Prova connessione',
     'sf.testing': 'Prova in corso…',
@@ -3344,6 +3353,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': '連接埠',
     'sf.fieldUsername': '使用者名稱',
     'sf.fieldPassword': '密碼',
+    'machine.passwordSaved': '已儲存 · 留空以保留',
+    'machine.passwordSaveFailed': '機器未儲存：無法安全地儲存其密碼。請再試一次。',
+    'machine.duplicateEndpoint': '{name} 已使用此主機、連接埠與使用者名稱。請改為編輯該機器。',
     'sf.machineNamePlaceholder': '我的工作站',
     'sf.testConnection': '測試連線',
     'sf.testing': '測試中…',
@@ -4188,6 +4200,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': '端口',
     'sf.fieldUsername': '用户名',
     'sf.fieldPassword': '密码',
+    'machine.passwordSaved': '已保存 · 留空以保留',
+    'machine.passwordSaveFailed': '机器未保存：无法安全地存储其密码。请重试。',
+    'machine.duplicateEndpoint': '{name} 已使用此主机、端口和用户名。请改为编辑该机器。',
     'sf.machineNamePlaceholder': '我的工作站',
     'sf.testConnection': '测试连接',
     'sf.testing': '测试中…',
@@ -5032,6 +5047,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.fieldPort': 'Porta',
     'sf.fieldUsername': 'Usuário',
     'sf.fieldPassword': 'Senha',
+    'machine.passwordSaved': 'Salva · deixe em branco para manter',
+    'machine.passwordSaveFailed': 'As máquinas não foram salvas: não foi possível armazenar as senhas com segurança. Tente novamente.',
+    'machine.duplicateEndpoint': '{name} já usa este host, porta e nome de usuário. Edite essa máquina.',
     'sf.machineNamePlaceholder': 'Minha estação de trabalho',
     'sf.testConnection': 'Testar conexão',
     'sf.testing': 'Testando…',

@@ -52,6 +52,14 @@ function normalizeMachine(value: unknown): WorkspaceMachine | null {
   }
 }
 
+// While the Android secure store is active (credentialVault.ts) localStorage never holds a password:
+// persist writes it blank and load fills it back in from here, by machine id.
+let nativePasswords: ReadonlyMap<string, string> | null = null
+
+export function setNativePasswords(passwords: ReadonlyMap<string, string>): void {
+  nativePasswords = passwords
+}
+
 export function loadWorkspaceMachines(): WorkspaceMachine[] {
   try {
     const raw = localStorage.getItem(WORKSPACE_MACHINES_STORAGE_KEY)
@@ -60,7 +68,8 @@ export function loadWorkspaceMachines(): WorkspaceMachine[] {
     if (!Array.isArray(parsed)) return []
     return parsed.flatMap((value) => {
       const machine = normalizeMachine(value)
-      return machine ? [machine] : []
+      if (!machine) return []
+      return [nativePasswords ? { ...machine, config: { ...machine.config, password: nativePasswords.get(machine.id) ?? "" } } : machine]
     })
   } catch {
     return []
@@ -71,9 +80,28 @@ export function persistWorkspaceMachines(machines: WorkspaceMachine[]): void {
   const normalized = machines.flatMap((machine) => {
     if (isDesktopLocalMachine(machine)) return []
     const next = normalizeMachine(machine)
-    return next ? [next] : []
+    if (!next) return []
+    return [nativePasswords ? { ...next, config: { ...next.config, password: "" } } : next]
   })
   localStorage.setItem(WORKSPACE_MACHINES_STORAGE_KEY, JSON.stringify(normalized))
+}
+
+/**
+ * Desktop machines keep their password in Electron main (safeStorage). localStorage holds only this
+ * marker, so a changed password still reads as a changed connection. It starts with NUL, which main
+ * rejects in a real password, so it can never be sent as one.
+ */
+const SAVED_PASSWORD_PREFIX = "\u0000saved:"
+
+export function isSavedPasswordMarker(password: string): boolean {
+  return password.startsWith(SAVED_PASSWORD_PREFIX)
+}
+
+/** Swap every plaintext password for a fresh marker. Call only once main has acknowledged it. */
+export function sealMachinePasswords(machines: WorkspaceMachine[]): WorkspaceMachine[] {
+  return machines.map((machine) => machine.config.password && !isSavedPasswordMarker(machine.config.password)
+    ? { ...machine, config: { ...machine.config, password: `${SAVED_PASSWORD_PREFIX}${machineID()}` } }
+    : machine)
 }
 
 export function createWorkspaceMachine(): WorkspaceMachine {

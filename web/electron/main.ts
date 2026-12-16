@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, Notification, nativeImage, powerSaveBlocker, screen, session, shell, Tray, ipcMain, type IpcMainInvokeEvent } from "electron"
+import { app, BrowserWindow, clipboard, dialog, Menu, Notification, nativeImage, powerSaveBlocker, safeStorage, screen, session, shell, Tray, ipcMain, type IpcMainInvokeEvent } from "electron"
 import { readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -15,7 +15,7 @@ import { DesktopEventTransport } from "./event-transport.js"
 import { externalLinkUrl } from "./external-link.js"
 import { IPC_CHANNELS, parseDesktopAttentionNotification, parseDesktopMenuTemplate, type DesktopNetworkSettingsState, type DesktopProjectRootsState } from "./ipc-contract.js"
 import { NetworkSettingsStore } from "./network-settings.js"
-import { DesktopProfileError, ProfileRegistry } from "./profile-registry.js"
+import { DesktopProfileError, ProfileRegistry, type SecretCodec } from "./profile-registry.js"
 import { effectiveProjectRoots, ProjectRootsError, ProjectRootsStore, validateProjectRoots } from "./project-roots.js"
 import { executeDesktopRequest } from "./request-transport.js"
 import { resolveDesktopRuntimeEnvironment } from "./shell-path.js"
@@ -60,6 +60,16 @@ function restoredBounds(state: SavedWindowState) {
 let mainWindow: BrowserWindow | undefined
 let tray: Tray | undefined
 let registry: ProfileRegistry
+
+// Linux without a keyring falls back to a fixed key ("basic_text"), which is obfuscation, not protection.
+function secureStorageAvailable(): boolean {
+  return safeStorage.isEncryptionAvailable()
+    && !(process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")
+}
+const profileCodec: SecretCodec = {
+  encrypt: (text) => secureStorageAvailable() ? safeStorage.encryptString(text).toString("base64") : null,
+  decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64"))
+}
 let projectRoots: ProjectRootsStore
 let networkSettings: NetworkSettingsStore
 let eventTransport: DesktopEventTransport
@@ -409,7 +419,7 @@ function installIPC(): void {
   })
   ipcMain.handle(IPC_CHANNELS.probeMachineConfiguration, async (event, profile: unknown, path: unknown, language: unknown) => {
     ensureTrustedSender(event)
-    return executeConfigurationProbe(profile, path, typeof language === "string" ? language : app.getLocale())
+    return executeConfigurationProbe(registry.withSavedPassword(profile), path, typeof language === "string" ? language : app.getLocale())
   })
   ipcMain.handle(IPC_CHANNELS.getProjectRoots, (event) => {
     ensureTrustedSender(event)
@@ -555,7 +565,8 @@ function installIPC(): void {
 async function start(): Promise<void> {
   app.setAppUserModelId("com.harnessremote.desktop")
   app.setName("Harness Remote")
-  registry = new ProfileRegistry(profileFile())
+  registry = new ProfileRegistry(profileFile(), profileCodec, log)
+  if (!secureStorageAvailable()) log("secure storage unavailable: saved machine passwords stay in plaintext in desktop-profiles.json")
   await registry.load()
   projectRoots = new ProjectRootsStore(projectRootsFile())
   await projectRoots.load()

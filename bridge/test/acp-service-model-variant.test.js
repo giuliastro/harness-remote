@@ -210,6 +210,39 @@ test("a prompt queued behind a running turn defers both model and variant to deq
   assert.deepEqual(after, ["model=openai/b", "thinking=high"])
 })
 
+test("a turn teardown that fails is reported on its Session instead of crashing the process", async () => {
+  const acp = new RecordingAcp({ holdPrompt: true })
+  const service = new AcpService(acp, {})
+  const errors = []
+  service.subscribe((event) => { if (event.type === "session.error") errors.push(event.sessionId) })
+  const first = service.prompt("s1", "one", "openai/a", [])
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  let broken = false
+  service.subscribe((event) => { if (broken && event.type === "session.updated") throw new Error("listener failed") })
+  broken = true
+  acp.releasePrompt?.()
+  await first
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(errors, ["s1"])
+})
+
+test("a session whose turn start or teardown fails does not stay busy", async () => {
+  const acp = new RecordingAcp({ holdPrompt: true })
+  const service = new AcpService(acp, {})
+  const first = service.prompt("s1", "one", "openai/a", [])
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  await service.prompt("s1", "two", "openai/a", [])
+  assert.equal(service.status("s1").type, "busy")
+  service.subscribe((event) => { if (event.type === "session.updated") throw new Error("listener failed") })
+  acp.releasePrompt?.()
+  await first
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  // The queued prompt failed to start; neither it nor the finished turn may leave the session busy.
+  assert.equal(service.status("s1").type, "idle")
+  await assert.rejects(service.prompt("s1", "three", "openai/a", []), /listener failed/)
+  assert.equal(service.status("s1").type, "idle")
+})
+
 /**
  * A harness may advertise a different variant range for every model. Real PI does exactly this: one
  * model offers only `off`, another offers up to `max`. The Session therefore has to adopt the options

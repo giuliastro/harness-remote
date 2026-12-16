@@ -29,7 +29,7 @@ import { restoreBackgroundAttentionNotification } from "../background-attention"
 import { NotificationSettingsGroup } from "./notification-settings"
 import { harnessIconUrl } from "../harness-icons"
 import { createTranslator, languageOptions, type LanguageCode, type Translator } from "../i18n"
-import { chooseDesktopProjectFolder, desktopNetworkSettings, desktopProjectRoots, desktopUpdateStatus, openDesktopUpdate, setDesktopNetworkSettings, setDesktopProjectRoots } from "../desktopBridge"
+import { chooseDesktopProjectFolder, desktopNetworkSettings, desktopProjectRoots, desktopUpdateStatus, isDesktopPlatform, openDesktopUpdate, sameDesktopEndpoint, setDesktopNetworkSettings, setDesktopProjectRoots } from "../desktopBridge"
 import type { DesktopUpdateStatus } from "../../electron/ipc-contract"
 import {
   availableMachineAgentCount,
@@ -63,8 +63,10 @@ import { clearSessionIndexLiveStatuses } from "../session-index-live-state"
 import {
   createWorkspaceMachine,
   isDesktopLocalMachine,
+  isSavedPasswordMarker,
   type WorkspaceMachine
 } from "../workspaceMachines"
+import { normalizeServerHost } from "../serverConfig"
 import { sameMachineConnection } from "../machineConnection"
 import { reuseList } from "../workspace-runtime-merge"
 import { useDialogDismiss } from "../useDialogDismiss"
@@ -172,7 +174,7 @@ async function readMachineFolders(machine: WorkspaceMachine, configurationProbe 
     const state = await desktopProjectRoots()
     return state ? { status: "ready", ...state } : { status: "unavailable", roots: [] }
   }
-  const projects = await listMachineProjects(machine.config, { configurationProbe })
+  const projects = await listMachineProjects(machine.config, { configurationProbe, machineID: machine.id })
   const roots = [...new Set(projects.filter((project) => project.configured === true).map((project) => project.path))]
   // Older daemons do not mark configured roots; inaccessible roots are omitted from the catalog.
   return { status: roots.length ? "ready" : "unavailable", roots }
@@ -191,20 +193,24 @@ function MachineFolderSummary({ folders }: { folders?: MachineFolders }) {
 
 type MachineEditorProps = {
   machine: WorkspaceMachine
+  /** Another saved machine this one cannot be saved beside, if any. */
+  duplicateOf: (machine: WorkspaceMachine) => WorkspaceMachine | undefined
   onCancel: () => void
   onSave: (machine: WorkspaceMachine) => void
   onFoldersSaved: (machine: WorkspaceMachine, folders: MachineFolders) => void
   onBusyChange: (busy: boolean) => void
 }
 
-function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange }: MachineEditorProps) {
+function MachineEditor({ machine, duplicateOf, onCancel, onSave, onFoldersSaved, onBusyChange }: MachineEditorProps) {
   const t = useTranslator()
   const runtimeOwned = isDesktopLocalMachine(machine)
   const [name, setName] = useState(machine.name)
   const [host, setHost] = useState(machine.config.host)
   const [port, setPort] = useState(String(machine.config.port))
   const [username, setUsername] = useState(machine.config.username)
-  const [password, setPassword] = useState(machine.config.password)
+  // Desktop keeps a saved password in Electron main; the field starts empty and blank means keep it.
+  const savedPassword = isSavedPasswordMarker(machine.config.password)
+  const [password, setPassword] = useState(savedPassword ? "" : machine.config.password)
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [choosing, setChoosing] = useState(false)
@@ -217,13 +223,21 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
   const validPort = Number(port) >= 1 && Number(port) <= 65_535
   const valid = Boolean(host.trim() && validPort)
   const rootsChanged = JSON.stringify(draftRoots) !== JSON.stringify(folders.roots)
-  const remoteConnectionChanged = host !== machine.config.host || Number(port) !== machine.config.port || username !== machine.config.username || password !== machine.config.password
+  const remoteConnectionChanged = host !== machine.config.host || Number(port) !== machine.config.port || username !== machine.config.username || (savedPassword ? password !== "" : password !== machine.config.password)
   const busy = saving || choosing
+  // Main only lets a saved password follow the same host, port and username, so a moved endpoint drops it.
+  const endpointChanged = (normalizeServerHost(host) ?? host.trim()) !== machine.config.host || Number(port) !== machine.config.port || username.trim() !== machine.config.username
 
   const nextMachine = (): WorkspaceMachine => ({
     ...machine,
     name: name.trim() || host.trim() || "Machine",
-    config: { backend: "opencode", host: host.trim(), port: Number(port), username: username.trim(), password }
+    config: {
+      backend: "opencode",
+      host: host.trim(),
+      port: Number(port),
+      username: username.trim(),
+      password: savedPassword && !password && !endpointChanged ? machine.config.password : password
+    }
   })
 
   useEffect(() => { formRef.current?.focus() }, [])
@@ -259,7 +273,7 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
     const requestID = ++folderRequestID.current
     try {
       const target = nextMachine()
-      const snapshot = await discoverMachine(nextMachine().config, { configurationProbe: true })
+      const snapshot = await discoverMachine(target.config, { configurationProbe: true, machineID: target.id })
       if (folderRequestID.current !== requestID) return
       if (!snapshot) setTestResult({ ok: false, text: t("sf.notADaemon") })
       else {
@@ -285,7 +299,13 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
 
   async function save() {
     if (busy || !valid) return
-    if (!runtimeOwned) { onSave(nextMachine()); return }
+    if (!runtimeOwned) {
+      const next = nextMachine()
+      const duplicate = duplicateOf(next)
+      if (duplicate) { setTestResult({ ok: false, text: t("machine.duplicateEndpoint", { name: duplicate.name }) }); return }
+      onSave(next)
+      return
+    }
     if (!rootsChanged) { onCancel(); return }
     if (folders.status !== "ready" || folders.environmentOverride) return
     setSaving(true)
@@ -307,7 +327,7 @@ function MachineEditor({ machine, onCancel, onSave, onFoldersSaved, onBusyChange
         <label><span>{t("sf.fieldPort")}</span><input value={port} onChange={(event) => setPort(event.target.value.replace(/\D/g, ""))} readOnly={runtimeOwned} disabled={busy || testing} inputMode="numeric" /></label>
         {!runtimeOwned ? <>
           <label><span>{t("sf.fieldUsername")}</span><input value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy || testing} autoComplete="username" spellCheck={false} autoCapitalize="none" autoCorrect="off" /></label>
-          <label className="uw-machine-editor-wide"><span>{t("sf.fieldPassword")}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy || testing} autoComplete="current-password" /></label>
+          <label className="uw-machine-editor-wide"><span>{t("sf.fieldPassword")}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy || testing} autoComplete="current-password" placeholder={savedPassword && !endpointChanged ? t("machine.passwordSaved") : undefined} /></label>
         </> : null}
       </div>
       {runtimeOwned ? <p className="uw-machine-project-roots-note">{t("machine.localConnectionHint")}</p> : null}
@@ -448,6 +468,12 @@ function MachineManager({
     setConfirmRemoveID(null)
     setCompletionMachineName(pairingSuccessMachineName)
   }, [pairingSuccessRevision, pairingSuccessMachineName])
+
+  // Desktop main routes by host, port and username, so a second machine there would share the first
+  // one's profile and password. Elsewhere each machine keeps its own credentials.
+  const duplicateOf = (machine: WorkspaceMachine) => isDesktopPlatform()
+    ? machines.find((candidate) => candidate.id !== machine.id && !isDesktopLocalMachine(candidate) && sameDesktopEndpoint(candidate.config, machine.config))
+    : undefined
 
   const save = (machine: WorkspaceMachine) => {
     if (isDesktopLocalMachine(machine)) return
@@ -598,7 +624,7 @@ function MachineManager({
             )
           })}
           </div>
-          {draft ? <MachineEditor key={draft.id} machine={draft} onCancel={() => setEditingID(null)} onSave={save} onBusyChange={setEditorBusy} onFoldersSaved={(machine, folders) => {
+          {draft ? <MachineEditor key={draft.id} machine={draft} duplicateOf={duplicateOf} onCancel={() => setEditingID(null)} onSave={save} onBusyChange={setEditorBusy} onFoldersSaved={(machine, folders) => {
             setMachineFolders((current) => ({ ...current, [machine.id]: folders }))
             setEditingID(null)
           }} /> : null}

@@ -3,7 +3,7 @@ import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { withoutGatewayCredentials } from "./child-environment.js"
-import { ownChildProcess } from "./managed-child-process.js"
+import { closeOwnedChildProcess, ownChildProcess } from "./managed-child-process.js"
 import { windowsShimInvocation } from "./windows-command.js"
 
 // OpenCode's standalone export streams the JSON to stdout and can exit 0 with a truncated document
@@ -99,11 +99,12 @@ export function createOpenCode2HistoryLoader({ command = "opencode2", args = ["a
     // where the same export is written completely, then read the finished file.
     const launch = shim ? windowsShimInvocation(command, exportArgs) : { command, args: exportArgs }
     const child = ownChildProcess(spawn(launch.command, launch.args,
-      { stdio: ["ignore", output.fd, "pipe"], windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments, env: withoutGatewayCredentials() }))
+      { stdio: ["ignore", output.fd, "pipe"], windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments, env: withoutGatewayCredentials() }),
+      { processTree: shim })
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill()
+      void closeOwnedChildProcess(child)
     }, 30_000)
     child.stderr.resume()
     try {

@@ -226,6 +226,8 @@ test("OpenCode 2 tool permission choice survives a bridge restart and is restore
     assert.equal(firstAcp.permissionModes.get("restart-session"), "allow")
   } finally {
     await close(first)
+    // Snapshot writes outlive the HTTP response; the restart must read what the first server finished.
+    await first.acpService.flushSnapshots()
   }
 
   const secondAcp = new NativeModesAcp()
@@ -239,6 +241,8 @@ test("OpenCode 2 tool permission choice survives a bridge restart and is restore
     assert.equal(secondAcp.permissionModes.get("restart-session"), "allow", "opening the Session reapplies the stored policy")
   } finally {
     await close(second)
+    // A snapshot write still landing in the directory makes rm fail with ENOTEMPTY on Windows.
+    await second.acpService.flushSnapshots()
     await rm(stateDirectory, { recursive: true, force: true })
   }
 })

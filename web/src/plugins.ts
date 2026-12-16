@@ -168,6 +168,17 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined
 }
 
+// Plugin-supplied; only http(s) may reach an <a href> (javascript:/data: would run in the app origin).
+function httpUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  try {
+    const url = new URL(value.trim())
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null
 }
@@ -355,7 +366,7 @@ export function normalizePlugin(value: unknown): PluginInfo | null {
     version: stringValue(value.version, "0.0.0"),
     description: stringValue(value.description),
     vendor: optionalString(value.vendor),
-    homepage: optionalString(value.homepage),
+    homepage: httpUrl(value.homepage),
     license: optionalString(value.license),
     icon: stringValue(value.icon, "puzzle"),
     builtIn: value.builtIn === true,

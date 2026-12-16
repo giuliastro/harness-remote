@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import test from "node:test"
 import { AcpService } from "../src/acp-service.js"
 
@@ -154,6 +157,50 @@ test("an existing PI-style authoritative journal resumes without the adapter's f
   assert.equal(loadRequests(acp).length, 0)
   assert.equal(acp.requests.filter(([method]) => method === "session/prompt").length, 1)
   assert.equal((await service.listSessions())[0].external, undefined)
+})
+
+test("a deleted authoritative-journal Session can no longer be read, even after a restart", async () => {
+  const snapshotDirectory = await mkdtemp(path.join(tmpdir(), "harness-remote-deleted-read-"))
+  try {
+    const makeService = () => {
+      const loader = journalLoader()
+      loader.authoritativeHistory = true
+      loader.page = async () => ({ messages: [persistedAssistantMessage()], before: null, hasMore: false })
+      return new AcpService(new FakeAcp(), { historyLoader: loader, snapshotDirectory })
+    }
+    const service = makeService()
+    assert.equal((await service.messages("native-1")).length, 1)
+    assert.equal((await service.messagePage("native-1")).messages.length, 1)
+    await service.deleteSession("native-1")
+    await service.flushSnapshots()
+
+    for (const reader of [service, makeService()]) {
+      await assert.rejects(() => reader.messages("native-1"), /Harness session not found/)
+      await assert.rejects(() => reader.messagePage("native-1"), /Harness session not found/)
+    }
+  } finally {
+    await rm(snapshotDirectory, { recursive: true, force: true })
+  }
+})
+
+test("a Session deleted only in its legacy snapshot is unreadable from the first read after a restart", async () => {
+  const snapshotDirectory = await mkdtemp(path.join(tmpdir(), "harness-remote-legacy-deleted-read-"))
+  try {
+    // A pre-index release wrote no deleted-sessions.json; the tombstone lives only in the snapshot.
+    await writeFile(path.join(snapshotDirectory, `${Buffer.from("native-1").toString("base64url")}.json`), JSON.stringify({
+      version: 1, messages: [], todos: [], title: "Deleted earlier", deleted: true
+    }))
+    const reader = () => {
+      const loader = journalLoader()
+      loader.authoritativeHistory = true
+      loader.page = async () => ({ messages: [persistedAssistantMessage()], before: null, hasMore: false })
+      return new AcpService(new FakeAcp(), { historyLoader: loader, snapshotDirectory })
+    }
+    await assert.rejects(() => reader().messages("native-1"), /Harness session not found/)
+    await assert.rejects(() => reader().messagePage("native-1"), /Harness session not found/)
+  } finally {
+    await rm(snapshotDirectory, { recursive: true, force: true })
+  }
 })
 
 test("claim refuses a native Session that no longer exists", async () => {

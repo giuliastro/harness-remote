@@ -19,9 +19,10 @@ async function cleanupCatalogSession(policy, { sessionID, directory }, scoped, e
     return await new Promise((resolve, reject) => {
       const shim = process.platform === "win32" && !/\.(?:exe|com)$/i.test(policy.command)
       const launch = shim ? windowsShimInvocation(policy.command, [...policy.args, sessionID]) : { command: policy.command, args: [...policy.args, sessionID] }
-      child = ownChildProcess(spawn(launch.command, launch.args, { cwd: directory, env: withoutGatewayCredentials({ ...process.env, ...environment }), windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments, stdio: ["ignore", "ignore", "pipe"] }))
+      child = ownChildProcess(spawn(launch.command, launch.args, { cwd: directory, env: withoutGatewayCredentials({ ...process.env, ...environment }), windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments, stdio: ["ignore", "ignore", "pipe"] }), { processTree: shim })
       let stderr = ""
-      const timer = setTimeout(() => { child.kill(); reject(new Error("Catalog Session cleanup timed out")) }, 15_000)
+      // The `finally` below closes the child (whole tree on a Windows shim) once this rejects.
+      const timer = setTimeout(() => reject(new Error("Catalog Session cleanup timed out")), 15_000)
       child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk}`.slice(-1000) })
       child.once("error", (error) => { clearTimeout(timer); reject(error) })
       child.once("exit", (code) => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(stderr.trim() || `Catalog cleanup exited with code ${code}`)) })

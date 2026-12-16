@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 const root = resolve(import.meta.dirname, "..")
@@ -12,6 +12,9 @@ const javaFiles = [
   "MainActivity.java",
   "LiveEventsPlugin.java",
   "PairingScannerPlugin.java",
+  "SecureCredentialsPlugin.java",
+  "SecureCredentials.java",
+  "SecretVault.java",
   "BackgroundAttentionPlugin.java",
   "BackgroundAttentionService.java",
   "BackgroundAttentionConfig.java",
@@ -38,6 +41,10 @@ for (const file of javaFiles) {
 const testSource = resolve(source, "test")
 if (existsSync(testSource)) {
   cpSync(testSource, resolve(root, "android/app/src/test"), { recursive: true })
+}
+// cpSync never deletes: drop copies of tests that moved to androidTest, or they still fail in `gradlew test`.
+for (const moved of ["SecretVaultTest.java", "SecureCredentialsTest.java"]) {
+  rmSync(resolve(root, "android/app/src/test/java/ai/harness/remote", moved), { force: true })
 }
 const androidTestSource = resolve(source, "androidTest")
 if (existsSync(androidTestSource)) {

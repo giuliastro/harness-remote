@@ -1,5 +1,7 @@
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises"
-import { dirname } from "node:path"
+import { randomUUID } from "node:crypto"
+import { constants } from "node:fs"
+import { copyFile, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import { baseUrl } from "../src/serverConfig.js"
 import { BACKEND_KINDS, type BackendKind } from "../src/types.js"
 import type { DesktopProfile } from "./ipc-contract.js"
@@ -10,6 +12,25 @@ const MAX_PROFILE_ID_LENGTH = 128
 const MAX_HOST_LENGTH = 2048
 const MAX_CREDENTIAL_LENGTH = 4096
 const MAX_AGENT_ID_LENGTH = 128
+
+/**
+ * Seals the profile file at rest. `encrypt` returns null when the machine has no secure storage; the
+ * file then stays plaintext (0600), which is what every release before this one did.
+ */
+export type SecretCodec = {
+  encrypt(text: string): string | null
+  decrypt(text: string): string
+}
+
+const ENCRYPTED_PREFIX = "enc1:"
+
+/** The file is sealed but cannot be opened now (keyring denied, locked or switched). */
+class UnreadableProfilesError extends Error {}
+
+/** Exact host string (case-insensitive), port and username: the only match a saved password may follow. */
+function sameEndpoint(profile: DesktopProfile, host: string, port: unknown, username: unknown): boolean {
+  return profile.host.toLowerCase() === host && profile.port === port && profile.username === username
+}
 
 export class DesktopProfileError extends Error {
   constructor(message: string) {
@@ -144,21 +165,147 @@ export class ProfileRegistry {
   private nextRevision = 0
   private writeQueue: Promise<void> = Promise.resolve()
 
-  constructor(private readonly filePath: string) {}
+  constructor(private readonly filePath: string, private readonly codec?: SecretCodec, private readonly warn: (message: string) => void = () => {}) {}
+
+  /** Sealed copies of files that could not be opened, newest first (`.unreadable-<ms>` sorts by time). */
+  private async unreadableCopies(): Promise<string[]> {
+    const directory = dirname(this.filePath)
+    const prefix = `${basename(this.filePath)}.unreadable`
+    const names = await readdir(directory).catch(() => [] as string[])
+    return names.filter((name) => name.startsWith(prefix)).sort().reverse().map((name) => join(directory, name))
+  }
+
+  /**
+   * The renderer holds no passwords, so its next sync overwrites an unreadable file: keep a sealed copy
+   * for a launch whose keyring can open it. Every distinct file is kept (a keyring that flips between
+   * backends seals each session's passwords with a different key); a repeat of one already kept is not.
+   */
+  private async keepUnreadable(raw: string): Promise<void> {
+    for (const copy of await this.unreadableCopies()) {
+      if ((await readFile(copy, "utf8").catch(() => "")).trim() === raw) return
+    }
+    // The millisecond prefix keeps names in time order; the suffix keeps two copies in one ms apart.
+    const copy = `${this.filePath}.unreadable-${Date.now()}-${randomUUID().slice(0, 8)}`
+    await copyFile(this.filePath, copy, constants.COPYFILE_EXCL).then(
+      () => this.warn(`saved machine passwords could not be decrypted; kept a sealed copy at ${copy}`),
+      (error: unknown) => this.warn(`saved machine passwords could not be decrypted, and keeping a sealed copy failed: ${error instanceof Error ? error.message : String(error)}`)
+    )
+  }
+
+  private decode(raw: string): DesktopProfile[] {
+    let json = raw
+    if (raw.startsWith(ENCRYPTED_PREFIX)) {
+      try {
+        if (!this.codec) throw new Error("no secure storage")
+        json = this.codec.decrypt(raw.slice(ENCRYPTED_PREFIX.length))
+      } catch {
+        throw new UnreadableProfilesError()
+      }
+    }
+    return validateDesktopProfiles(JSON.parse(json))
+  }
+
+  private serialize(profiles: DesktopProfile[]): string {
+    const json = JSON.stringify(profiles)
+    const encrypted = this.codec?.encrypt(json)
+    return `${encrypted ? ENCRYPTED_PREFIX + encrypted : json}\n`
+  }
 
   async load(): Promise<void> {
+    let raw = ""
+    let profiles: DesktopProfile[]
     try {
-      const raw = await readFile(this.filePath, "utf8")
-      const profiles = validateDesktopProfiles(JSON.parse(raw))
-      this.profiles = new Map(profiles.map((profile) => [profile.id, profile]))
+      raw = (await readFile(this.filePath, "utf8")).trim()
+      profiles = this.decode(raw)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return
       this.profiles.clear()
+      if (error instanceof UnreadableProfilesError) await this.keepUnreadable(raw)
+      return
+    }
+    const recovered = await this.recoverUnreadable(profiles)
+    this.profiles = new Map(profiles.map((profile) => [profile.id, profile]))
+    try {
+      const sealed = this.serialize(profiles)
+      // Seal a plaintext file written by an earlier release now, not at the next edit.
+      if (recovered.length || (!raw.startsWith(ENCRYPTED_PREFIX) && sealed.startsWith(ENCRYPTED_PREFIX))) await this.writeAtomic(sealed, 0)
+      for (const copy of recovered) await rm(copy, { force: true })
+    } catch {
+      // Profiles are loaded; the copy on disk is rewritten at the next edit.
     }
   }
 
+  /**
+   * Give back passwords that a launch with an unreadable file blanked, from every kept copy this keyring
+   * opens, newest first. Only the same profile at the same endpoint inherits; the renderer cannot clear
+   * a saved password for an unchanged endpoint (blank means keep), so a blank here is always the sync's.
+   * Returns the copies that opened, which are spent once the result is written.
+   */
+  private async recoverUnreadable(profiles: DesktopProfile[]): Promise<string[]> {
+    const opened: string[] = []
+    for (const copy of await this.unreadableCopies()) {
+      let previous: DesktopProfile[]
+      try {
+        previous = this.decode((await readFile(copy, "utf8")).trim())
+      } catch {
+        continue
+      }
+      opened.push(copy)
+      const byID = new Map(previous.map((profile) => [profile.id, profile]))
+      profiles.forEach((profile, index) => {
+        const old = byID.get(profile.id)
+        if (!profile.password && old?.password && sameEndpoint(old, profile.host.toLowerCase(), profile.port, profile.username)) {
+          profiles[index] = { ...profile, password: old.password }
+        }
+      })
+    }
+    return opened
+  }
+
+  private async writeAtomic(content: string, revision: number): Promise<void> {
+    await mkdir(dirname(this.filePath), { recursive: true })
+    const temporaryPath = `${this.filePath}.${process.pid}.${revision}.tmp`
+    const handle = await open(temporaryPath, "w", 0o600)
+    try {
+      try {
+        await handle.writeFile(content, "utf8")
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      await rm(temporaryPath, { force: true }).catch(() => undefined)
+      throw error
+    }
+    try {
+      await rename(temporaryPath, this.filePath)
+    } catch (error) {
+      await rm(temporaryPath, { force: true }).catch(() => undefined)
+      throw error
+    }
+  }
+
+  /**
+   * The renderer never holds a saved password, so it omits `password` for a machine it did not just
+   * edit. Fill that from the saved profile for the same endpoint. Only the exact host string, port and
+   * username inherit: a changed endpoint gets an empty password rather than the old secret, so a saved
+   * credential is never sent anywhere it was not saved for. Runtime profiles are never consulted.
+   */
+  withSavedPassword(value: unknown): unknown {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value
+    const candidate = value as Record<string, unknown>
+    if (candidate.password !== undefined) return value
+    const host = typeof candidate.host === "string" ? candidate.host.trim().toLowerCase() : undefined
+    if (host === undefined) return { ...candidate, password: "" }
+    const matches = (profile: DesktopProfile) => sameEndpoint(profile, host, candidate.port, candidate.username)
+    // Its own saved profile first: two machines on one endpoint must not trade passwords.
+    const own = typeof candidate.id === "string" ? this.profiles.get(candidate.id) : undefined
+    const saved = own && matches(own) ? own : [...this.profiles.values()].find(matches)
+    return { ...candidate, password: saved?.password ?? "" }
+  }
+
   replace(value: unknown, requestedRevision?: number): Promise<ProfileRegistryChange> {
-    const profiles = validateDesktopProfiles(value)
+    const profiles = validateDesktopProfiles(Array.isArray(value) ? value.map((entry) => this.withSavedPassword(entry)) : value)
     if (requestedRevision !== undefined && (!Number.isSafeInteger(requestedRevision) || requestedRevision < 1)) {
       throw new DesktopProfileError("Profile revision is invalid")
     }
@@ -170,27 +317,8 @@ export class ProfileRegistry {
     // a stale writer and left with a registry that disagrees with its saved profiles.
     const revision = ++this.nextRevision
     const operation = this.writeQueue.then(async () => {
-      await mkdir(dirname(this.filePath), { recursive: true })
       const next = new Map(profiles.map((profile) => [profile.id, profile]))
-      const temporaryPath = `${this.filePath}.${process.pid}.${revision}.tmp`
-      const handle = await open(temporaryPath, "w", 0o600)
-      try {
-        try {
-          await handle.writeFile(`${JSON.stringify(profiles)}\n`, "utf8")
-          await handle.sync()
-        } finally {
-          await handle.close()
-        }
-      } catch (error) {
-        await rm(temporaryPath, { force: true }).catch(() => undefined)
-        throw error
-      }
-      try {
-        await rename(temporaryPath, this.filePath)
-      } catch (error) {
-        await rm(temporaryPath, { force: true }).catch(() => undefined)
-        throw error
-      }
+      await this.writeAtomic(this.serialize(profiles), revision)
       const change = this.changeFor(next, revision, this.profiles)
       this.profiles = next
       return change
