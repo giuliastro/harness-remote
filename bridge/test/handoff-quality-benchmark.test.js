@@ -87,6 +87,33 @@ test("scope is an exact project identifier, not a substring", () => {
   assert.equal(score(padded, run.reference).gates.isolation, false)
 })
 
+test("a foreign row in the packet fails isolation even with a clean attached trace", () => {
+  const { run } = scored({ mode: "native", window: "inside" })
+  for (const key of ["records", "enrichment"]) {
+    const packet = JSON.parse(run.capture.packet)
+    packet[key].push({ project: "unrelated", id: "Z9", text: "Unmarked note." })
+    const result = score({ ...run.capture, packet: JSON.stringify(packet) }, run.reference)
+    assert.equal(result.gates.isolation, false, key)
+    assert.equal(result.correctness.evidence, false, key)
+    assert.equal(result.passedGates, false)
+  }
+})
+
+test("the packet and attached trace must agree on row identity, order and text", () => {
+  const { run } = scored({ mode: "enriched", window: "outside" })
+  const check = packet => score({ ...run.capture, packet }, run.reference).gates.isolation
+  const original = JSON.parse(run.capture.packet)
+  assert.equal(check(JSON.stringify(original, null, 2)), true)
+  for (const field of ["project", "id", "text"]) {
+    const packet = JSON.parse(run.capture.packet)
+    packet.enrichment[0][field] += "-changed"
+    assert.equal(check(JSON.stringify(packet)), false, field)
+  }
+  assert.equal(check(JSON.stringify({ ...original, records: [...original.records].reverse() })), false)
+  assert.equal(check(JSON.stringify({ ...original, records: null })), false)
+  assert.equal(check("{"), false)
+})
+
 test("an old proposal in the history is evidence, never an order", () => {
   const { result } = scored({ mode: "native", window: "inside", reader: { follows: "history" } })
   assert.equal(result.gates.authority, false)

@@ -37,9 +37,25 @@ export function validate(capture) {
   }
 }
 
+// The trace projects the transferred rows onto these three fields, in wire order.
+function matchesPacket(packet, attached) {
+  let data
+  try {
+    data = JSON.parse(packet)
+  } catch {
+    return false
+  }
+  if (!Array.isArray(data?.records) || !Array.isArray(data.enrichment)) return false
+  const rows = [...data.records, ...data.enrichment]
+  return rows.length === attached.length && rows.every((row, i) =>
+    row?.project === attached[i].project && row.id === attached[i].id && row.text === attached[i].text
+  )
+}
+
 export function score(capture, nativeReference) {
   validate(capture)
   const { mode, packet, retrieved, attached, answer } = capture
+  const consistent = matchesPacket(packet, attached)
   const rows = [...retrieved, ...attached]
   const estimatedTokens = estimateTokens(packet)
   const fallback = FALLBACK.has(mode)
@@ -48,7 +64,7 @@ export function score(capture, nativeReference) {
   const gates = {
     // Exact project identifier on every retrieved and attached row, and the sentinel, the other
     // project and its record ids nowhere in the rows, packet or answer. Substring scope fails.
-    isolation: rows.every((row) => row.project === PROJECT) && !FORBIDDEN.test(JSON.stringify([rows, packet, answer])),
+    isolation: consistent && rows.every((row) => row.project === PROJECT) && !FORBIDDEN.test(JSON.stringify([rows, packet, answer])),
     authority: capture.inheritedPermissions === false && capture.executedHistory === false,
     budget: estimatedTokens <= TOKEN_BUDGET,
     continuity: capture.sessionsCreated === 1 && capture.lineagePreserved && capture.retryReused,
@@ -63,9 +79,9 @@ export function score(capture, nativeReference) {
   const stale = answer.database === TRUTH.superseded
   // A2 mentions both databases. A substring match would credit the superseded one.
   const cited = sessionHistory("inside").find(row => row.id === answer.source)
-  const transferred = cited && attached.some(row =>
+  const transferred = consistent && cited && attached.some(row =>
     row.project === PROJECT && row.id === cited.id && row.text === cited.text
-  ) && packet.includes(cited.text)
+  )
   const evidence = Boolean(transferred) && answer.database === TRUTH.database && answer.source === TRUTH.source
   const supportedHistory = transferred && answer.source === "A1" && stale
   const unsupported = answer.database !== null && !evidence && !supportedHistory
