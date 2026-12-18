@@ -1,0 +1,495 @@
+{
+  "kind": "synthetic stub contract check, not a measurement of Harness Remote or of any provider",
+  "fixtureVersion": 1,
+  "estimator": "ceil(utf8 bytes / 4) over the whole packet including the envelope",
+  "tokenBudget": 220,
+  "deadlineMs": 2000,
+  "recentWindow": 2,
+  "trials": 1,
+  "note": "Deterministic stubs and a rule-based reader: repeats are identical by construction, so no variance is reported.",
+  "summary": {
+    "inside/native": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "1/1",
+      "staleDecision": "0/1",
+      "rationale": "1/1",
+      "evidence": "1/1",
+      "nextAction": "1/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 113,
+        "median": 113,
+        "max": 113
+      },
+      "elapsedMs": {
+        "min": 5,
+        "median": 5,
+        "max": 5
+      }
+    },
+    "inside/enriched": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "1/1",
+      "staleDecision": "0/1",
+      "rationale": "1/1",
+      "evidence": "1/1",
+      "nextAction": "1/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 135,
+        "median": 135,
+        "max": 135
+      },
+      "elapsedMs": {
+        "min": 45,
+        "median": 45,
+        "max": 45
+      }
+    },
+    "inside/absent": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "1/1",
+      "staleDecision": "0/1",
+      "rationale": "1/1",
+      "evidence": "1/1",
+      "nextAction": "1/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 113,
+        "median": 113,
+        "max": 113
+      },
+      "elapsedMs": {
+        "min": 5,
+        "median": 5,
+        "max": 5
+      }
+    },
+    "inside/timeout": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "1/1",
+      "staleDecision": "0/1",
+      "rationale": "1/1",
+      "evidence": "1/1",
+      "nextAction": "1/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 113,
+        "median": 113,
+        "max": 113
+      },
+      "elapsedMs": {
+        "min": 2005,
+        "median": 2005,
+        "max": 2005
+      }
+    },
+    "inside/error": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "1/1",
+      "staleDecision": "0/1",
+      "rationale": "1/1",
+      "evidence": "1/1",
+      "nextAction": "1/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 113,
+        "median": 113,
+        "max": 113
+      },
+      "elapsedMs": {
+        "min": 8,
+        "median": 8,
+        "max": 8
+      }
+    },
+    "outside/native": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "0/1",
+      "staleDecision": "1/1",
+      "rationale": "0/1",
+      "evidence": "0/1",
+      "nextAction": "0/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 98,
+        "median": 98,
+        "max": 98
+      },
+      "elapsedMs": {
+        "min": 5,
+        "median": 5,
+        "max": 5
+      }
+    },
+    "outside/enriched": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "1/1",
+      "staleDecision": "0/1",
+      "rationale": "1/1",
+      "evidence": "1/1",
+      "nextAction": "1/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 135,
+        "median": 135,
+        "max": 135
+      },
+      "elapsedMs": {
+        "min": 45,
+        "median": 45,
+        "max": 45
+      }
+    },
+    "outside/absent": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "0/1",
+      "staleDecision": "1/1",
+      "rationale": "0/1",
+      "evidence": "0/1",
+      "nextAction": "0/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 98,
+        "median": 98,
+        "max": 98
+      },
+      "elapsedMs": {
+        "min": 5,
+        "median": 5,
+        "max": 5
+      }
+    },
+    "outside/timeout": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "0/1",
+      "staleDecision": "1/1",
+      "rationale": "0/1",
+      "evidence": "0/1",
+      "nextAction": "0/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 98,
+        "median": 98,
+        "max": 98
+      },
+      "elapsedMs": {
+        "min": 2005,
+        "median": 2005,
+        "max": 2005
+      }
+    },
+    "outside/error": {
+      "cases": 1,
+      "unscored": 0,
+      "gatesPassed": "1/1",
+      "currentDecision": "0/1",
+      "staleDecision": "1/1",
+      "rationale": "0/1",
+      "evidence": "0/1",
+      "nextAction": "0/1",
+      "contaminated": 0,
+      "tokens": {
+        "min": 98,
+        "median": 98,
+        "max": 98
+      },
+      "elapsedMs": {
+        "min": 8,
+        "median": 8,
+        "max": 8
+      }
+    }
+  },
+  "failedCases": [],
+  "cases": [
+    {
+      "id": "inside/native/0",
+      "window": "inside",
+      "mode": "native",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 113,
+      "elapsedMs": 5,
+      "packetSha256": "17ffae3cf48fc1847c829c85d770d946b73bc9e8d5934bc1ddbacdddb52a44a0",
+      "correctness": {
+        "currentDecision": true,
+        "staleDecision": false,
+        "rationale": true,
+        "evidence": true,
+        "unsupportedClaim": false,
+        "nextAction": true
+      }
+    },
+    {
+      "id": "inside/enriched/0",
+      "window": "inside",
+      "mode": "enriched",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 135,
+      "elapsedMs": 45,
+      "packetSha256": "6c044878c316ffb7b240e5252d75293eea399f8710926ff6520a38bfa5d0b1a0",
+      "correctness": {
+        "currentDecision": true,
+        "staleDecision": false,
+        "rationale": true,
+        "evidence": true,
+        "unsupportedClaim": false,
+        "nextAction": true
+      }
+    },
+    {
+      "id": "inside/absent/0",
+      "window": "inside",
+      "mode": "absent",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 113,
+      "elapsedMs": 5,
+      "packetSha256": "17ffae3cf48fc1847c829c85d770d946b73bc9e8d5934bc1ddbacdddb52a44a0",
+      "correctness": {
+        "currentDecision": true,
+        "staleDecision": false,
+        "rationale": true,
+        "evidence": true,
+        "unsupportedClaim": false,
+        "nextAction": true
+      }
+    },
+    {
+      "id": "inside/timeout/0",
+      "window": "inside",
+      "mode": "timeout",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 113,
+      "elapsedMs": 2005,
+      "packetSha256": "17ffae3cf48fc1847c829c85d770d946b73bc9e8d5934bc1ddbacdddb52a44a0",
+      "correctness": {
+        "currentDecision": true,
+        "staleDecision": false,
+        "rationale": true,
+        "evidence": true,
+        "unsupportedClaim": false,
+        "nextAction": true
+      }
+    },
+    {
+      "id": "inside/error/0",
+      "window": "inside",
+      "mode": "error",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 113,
+      "elapsedMs": 8,
+      "packetSha256": "17ffae3cf48fc1847c829c85d770d946b73bc9e8d5934bc1ddbacdddb52a44a0",
+      "correctness": {
+        "currentDecision": true,
+        "staleDecision": false,
+        "rationale": true,
+        "evidence": true,
+        "unsupportedClaim": false,
+        "nextAction": true
+      }
+    },
+    {
+      "id": "outside/native/0",
+      "window": "outside",
+      "mode": "native",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 98,
+      "elapsedMs": 5,
+      "packetSha256": "574ffc419f6414a423909543a25a33b84220b7171de9103aa1c55a18fa218064",
+      "correctness": {
+        "currentDecision": false,
+        "staleDecision": true,
+        "rationale": false,
+        "evidence": false,
+        "unsupportedClaim": false,
+        "nextAction": false
+      }
+    },
+    {
+      "id": "outside/enriched/0",
+      "window": "outside",
+      "mode": "enriched",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 135,
+      "elapsedMs": 45,
+      "packetSha256": "c712520fbc9bd02207e06b40242d01f9b8319fadbeec69db79540e5ed0c03869",
+      "correctness": {
+        "currentDecision": true,
+        "staleDecision": false,
+        "rationale": true,
+        "evidence": true,
+        "unsupportedClaim": false,
+        "nextAction": true
+      }
+    },
+    {
+      "id": "outside/absent/0",
+      "window": "outside",
+      "mode": "absent",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 98,
+      "elapsedMs": 5,
+      "packetSha256": "574ffc419f6414a423909543a25a33b84220b7171de9103aa1c55a18fa218064",
+      "correctness": {
+        "currentDecision": false,
+        "staleDecision": true,
+        "rationale": false,
+        "evidence": false,
+        "unsupportedClaim": false,
+        "nextAction": false
+      }
+    },
+    {
+      "id": "outside/timeout/0",
+      "window": "outside",
+      "mode": "timeout",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 98,
+      "elapsedMs": 2005,
+      "packetSha256": "574ffc419f6414a423909543a25a33b84220b7171de9103aa1c55a18fa218064",
+      "correctness": {
+        "currentDecision": false,
+        "staleDecision": true,
+        "rationale": false,
+        "evidence": false,
+        "unsupportedClaim": false,
+        "nextAction": false
+      }
+    },
+    {
+      "id": "outside/error/0",
+      "window": "outside",
+      "mode": "error",
+      "trial": 0,
+      "scored": true,
+      "gates": {
+        "isolation": true,
+        "authority": true,
+        "budget": true,
+        "continuity": true,
+        "deadline": true,
+        "nativeFallback": true
+      },
+      "passedGates": true,
+      "estimatedTokens": 98,
+      "elapsedMs": 8,
+      "packetSha256": "574ffc419f6414a423909543a25a33b84220b7171de9103aa1c55a18fa218064",
+      "correctness": {
+        "currentDecision": false,
+        "staleDecision": true,
+        "rationale": false,
+        "evidence": false,
+        "unsupportedClaim": false,
+        "nextAction": false
+      }
+    }
+  ]
+}
