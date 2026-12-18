@@ -4,6 +4,7 @@
 // Exit code 1 when any hard gate fails, or any case cannot be scored.
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { DEADLINE_MS, FIXTURE_VERSION, MODES, RECENT_WINDOW, TOKEN_BUDGET, WINDOWS } from "./fixture.mjs"
 import { runCase } from "./harness.mjs"
 import { score } from "./score.mjs"
@@ -77,7 +78,7 @@ export function report(options) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("handoff-quality/run.mjs")) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2)
   const value = (flag, fallback) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : fallback)
   const trials = Number(value("--trials", 3))
