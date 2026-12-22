@@ -954,3 +954,65 @@ test("a timed-out request's late answer resolves when the adapter goes away", as
   await client.close()
   await error.lateResponse
 })
+
+test("a missing credential pauses automatic relaunches until an explicit start or the backoff expires", async () => {
+  let signedIn = false
+  const calls = []
+  const client = new AcpClient({
+    spawnProcess: fakeSpawn((child, request) => {
+      if (request.method === "initialize") respondToHandshake(child, request)
+      else if (request.method === "authenticate") {
+        if (signedIn) respondToHandshake(child, request)
+        else child.respond({ jsonrpc: "2.0", id: request.id, error: { code: -32000, message: "Authentication required: no credential found for this provider" } })
+      } else if (request.method === "session/list") {
+        child.respond({ jsonrpc: "2.0", id: request.id, result: { sessions: [{ sessionId: "session-1" }] } })
+      }
+    }, calls)
+  })
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  try {
+    await assert.rejects(client.listSessions(), /Authentication required/)
+    assert.equal(calls.length, 1)
+    for (let poll = 0; poll < 3; poll += 1) {
+      await assert.rejects(client.listSessions(), (error) => error.authenticationRequired === true
+        && /Authentication required: no credential found/.test(error.message) && /retries in 15s/.test(error.message))
+    }
+    assert.equal(calls.length, 1, "failed polls must not relaunch the adapter")
+    assert.equal(client.diagnostics().authenticationRequired.retryAfterMs, 15_000)
+
+    // Once the window passes, one automatic attempt runs; failing again doubles the wait.
+    now += 15_001
+    await assert.rejects(client.listSessions(), /Authentication required/)
+    assert.equal(calls.length, 2)
+    assert.equal(client.diagnostics().authenticationRequired.retryAfterMs, 30_000)
+    await assert.rejects(client.listSessions(), (error) => error.retryAfterMs === 30_000)
+    assert.equal(calls.length, 2)
+
+    // An explicit start ignores the backoff, and success clears it for later polls.
+    signedIn = true
+    await client.start()
+    assert.equal(calls.length, 3)
+    assert.equal(client.diagnostics().authenticationRequired, undefined)
+    assert.deepEqual(await client.listSessions(), [{ sessionId: "session-1" }])
+  } finally {
+    Date.now = realNow
+    await client.close()
+  }
+})
+
+test("transient start failures keep retrying on every poll", async () => {
+  const calls = []
+  const client = new AcpClient({
+    spawnProcess: fakeSpawn((child, request) => {
+      if (request.method === "initialize") child.respond({ jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "Internal error" } })
+    }, calls)
+  })
+  try {
+    await assert.rejects(client.listSessions(), /Internal error/)
+    await assert.rejects(client.listSessions(), /Internal error/)
+    assert.equal(calls.length, 2)
+    assert.equal(client.diagnostics().authenticationRequired, undefined)
+  } finally { await client.close() }
+})
