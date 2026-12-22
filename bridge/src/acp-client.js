@@ -31,6 +31,21 @@ export const MAX_MESSAGE_CHARS = 8 * 1024 * 1024
  * from the page at all, so outcome edges are still computed live on every request.
  */
 const SESSION_LIST_TTL_MS = 5_000
+/**
+ * A missing credential does not fix itself between two Session polls, yet every failed poll used
+ * to launch a new adapter: DeepSeek cycled `npm exec dsh-acp` about every five seconds until the
+ * user signed in. After an authentication failure, automatic starts wait this long, doubling up
+ * to the cap. An explicit action (opening or creating a Session, sending a prompt) still starts
+ * the adapter at once, so a user who has just signed in recovers immediately.
+ */
+const AUTH_RETRY_INITIAL_MS = 15_000
+const AUTH_RETRY_MAX_MS = 120_000
+
+/** True for an adapter's "sign in first" answer, as opposed to a transient launch failure. */
+export function isAcpAuthenticationRequired(error) {
+  const message = error instanceof Error ? error.message : String(error ?? "")
+  return /\bauthentication required\b|\bauth_required\b|\bno credentials? found\b/i.test(message)
+}
 
 /**
  * JSON-RPC only promises a human-readable `message`, and adapters sometimes spend it on a bare
@@ -64,6 +79,7 @@ export class AcpClient extends EventEmitter {
   #pendingPermissions = new Map()
   #processGeneration = 0
   #starting
+  #authBackoff
   #closingPromise
   #agentInfo
   #promptCapabilities = {}
@@ -138,6 +154,9 @@ export class AcpClient extends EventEmitter {
     )
     return {
       state: this.#starting ? "starting" : this.processID ? "running" : "stopped",
+      ...(this.#authBackoff && this.#authBackoff.until > now
+        ? { authenticationRequired: { retryAfterMs: this.#authBackoff.until - now } }
+        : {}),
       processID: this.processID,
       startInFlight: Boolean(this.#starting),
       pendingRequestCount: pendingRequests.length,
@@ -148,17 +167,44 @@ export class AcpClient extends EventEmitter {
     }
   }
 
-  async start(timeoutMs = START_TIMEOUT_MS) {
+  /**
+   * `automatic` marks a start no user asked for, such as a Session list poll. Those wait out the
+   * authentication backoff instead of launching an adapter that will only fail the same way.
+   */
+  async start(timeoutMs = START_TIMEOUT_MS, { automatic = false } = {}) {
     if (this.#closingPromise) await this.#closingPromise
     if (this.#starting) return this.#starting
     if (this.#child) return
-    const starting = this.#start(timeoutMs)
+    if (automatic && this.#authBackoff && this.#authBackoff.until > Date.now()) throw this.#authBackoffError()
+    const starting = this.#start(timeoutMs).then(() => {
+      this.#authBackoff = undefined
+    }, (error) => {
+      this.#noteAuthenticationFailure(error)
+      throw error
+    })
     this.#starting = starting
     try {
       await starting
     } finally {
       if (this.#starting === starting) this.#starting = undefined
     }
+  }
+
+  #noteAuthenticationFailure(error) {
+    if (!isAcpAuthenticationRequired(error)) return
+    const delayMs = this.#authBackoff
+      ? Math.min(this.#authBackoff.delayMs * 2, AUTH_RETRY_MAX_MS)
+      : AUTH_RETRY_INITIAL_MS
+    this.#authBackoff = { message: error.message, delayMs, until: Date.now() + delayMs }
+  }
+
+  #authBackoffError() {
+    const retryAfterMs = Math.max(0, this.#authBackoff.until - Date.now())
+    const error = new Error(`${this.#authBackoff.message.replace(/[.\s]+$/, "")}. Sign in to this harness, `
+      + `then open or create a Session to retry now; automatic discovery retries in ${Math.ceil(retryAfterMs / 1000)}s.`)
+    error.authenticationRequired = true
+    error.retryAfterMs = retryAfterMs
+    return error
   }
 
   async #start(timeoutMs) {
@@ -377,7 +423,7 @@ export class AcpClient extends EventEmitter {
     const cached = this.#sessionPages.get(key)
     if (cached && cached.expiresAt > Date.now()) return cached.promise
     const promise = (async () => {
-      await this.start()
+      await this.start(undefined, { automatic: true })
       const result = await this.request("session/list", cursor ? { cursor } : {})
       return {
         sessions: result.sessions ?? [],
