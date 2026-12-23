@@ -22,7 +22,7 @@ class FakeOpenCodeChild extends EventEmitter {
   }
 }
 
-test("managed OpenCode diagnostics report process and listener ownership without credentials", async () => {
+test("managed OpenCode diagnostics report process and listener ownership without credentials", async (t) => {
   const child = new FakeOpenCodeChild()
   const host = new ManagedOpenCodeHost({
     username: "private-user",
@@ -35,6 +35,7 @@ test("managed OpenCode diagnostics report process and listener ownership without
   host.on("stderr", stderr)
   host.on("unavailable", unavailable)
 
+  t.after(() => host.stop())
   await host.start()
   const running = host.diagnostics()
   assert.equal(running.state, "running")

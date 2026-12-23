@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
+import { isAbsolute } from "node:path"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { assertLegacyOpenCode } from "./opencode-discovery.js"
 import { stopWindowsProcessTree } from "./managed-child-process.js"
@@ -76,6 +77,8 @@ const READINESS_RETRY_MS = 100
 const READINESS_ATTEMPT_MS = 1_000
 
 class OpenCodeCredentialError extends Error {}
+
+const MAX_SESSION_STATES = 500
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -175,9 +178,18 @@ export class ManagedOpenCodeHost extends EventEmitter {
     isolatePosixProcessTree = platform !== "win32" && spawnProcess === spawn,
     readinessHost,
     startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
-    waitUntilReady = waitForOpenCodeHealth
+    waitUntilReady = waitForOpenCodeHealth,
+    fetchImpl = fetch
   } = {}) {
     super()
+    this.fetchImpl = fetchImpl
+    this.requestDirectories = new Set()
+    // Session ID -> { directory, type }, as the event stream last reported it.
+    this.sessionStates = new Map()
+    this.eventWatch = undefined
+    this.eventsConnected = undefined
+    this.eventsLive = false
+    this.eventsComplete = false
     this.command = command
     this.host = host
     this.port = port
@@ -298,6 +310,141 @@ export class ManagedOpenCodeHost extends EventEmitter {
     child.once("exit", (code, signal) => this.#handleExit(new Error(
       `OpenCode exited (${code ?? "unknown"}${signal ? `, ${signal}` : ""})`
     )))
+    this.#watchRequestDirectories()
+  }
+
+  #request(path, signal) {
+    return this.fetchImpl(`http://${httpHost(this.readinessHost)}:${this.port}${path}`, {
+      headers: { Authorization: `Basic ${Buffer.from(`${this.username}:${this.password}`).toString("base64")}` },
+      signal
+    })
+  }
+
+  // OpenCode answers for one directory at a time (pending permissions, questions and Session status),
+  // and asking about a directory it has not loaded boots a whole instance. Its global event stream
+  // covers every loaded one: it names them and reports what their Sessions are doing.
+  #watchRequestDirectories() {
+    this.#stopWatching()
+    const watch = this.eventWatch = new AbortController()
+    let connected
+    this.eventsConnected = new Promise((resolve) => { connected = resolve })
+    let missed = false
+    void (async () => {
+      while (!watch.signal.aborted) {
+        try {
+          const response = await this.#request("/global/event", watch.signal)
+          if (!response.ok) throw new Error(`OpenCode returned HTTP ${response.status}`)
+          this.eventsLive = true
+          this.eventsComplete = !missed
+          connected()
+          let buffered = ""
+          for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+            if (watch.signal.aborted) return
+            buffered += chunk
+            // A frame can hold megabytes of tool output: split only once a line is complete.
+            if (!chunk.includes("\n")) continue
+            const lines = buffered.split("\n")
+            buffered = lines.pop()
+            for (const line of lines) this.#noteEvent(line)
+          }
+        } catch {
+          // The stream dropped or OpenCode is going away; reconnect unless the watch was stopped.
+        }
+        connected()
+        if (watch.signal.aborted) return
+        // Whatever happens until the next connection goes unseen.
+        missed = true
+        this.eventsLive = this.eventsComplete = false
+        // A turn can start in the gap, so a remembered outcome would be reported for the wrong one.
+        this.sessionStates.clear()
+        await new Promise((resolve) => setTimeout(resolve, 1_000).unref())
+      }
+    })()
+  }
+
+  #noteEvent(line) {
+    if (!line.startsWith("data:")) return
+    try {
+      // Read the directory off the front: parsing every large frame just for it would be waste.
+      const front = /^data:\s*\{"directory":("(?:[^"\\]|\\.)*")/.exec(line)
+      const directory = front ? JSON.parse(front[1]) : JSON.parse(line.slice(5)).directory
+      // Global events are labelled "global": asked about as a folder, OpenCode would boot it.
+      if (!directory || !isAbsolute(directory)) return
+      if (line.includes('"server.instance.disposed"')
+        && JSON.parse(line.slice(5)).payload?.type === "server.instance.disposed") {
+        // It dropped its requests and turns; asking about its directory would boot it again.
+        this.requestDirectories.delete(directory)
+        this.#forgetRunning(directory)
+        return
+      }
+      this.requestDirectories.add(directory)
+      if (!line.includes('"session.status"') && !line.includes('"session.error"')) return
+      const { type, properties } = JSON.parse(line.slice(5)).payload ?? {}
+      const sessionID = properties?.sessionID
+      const state = type === "session.status" ? properties?.status?.type : type === "session.error" ? "error" : undefined
+      if (!sessionID || !state) return
+      // A failed or aborted turn still reports idle afterwards; that must not read as success.
+      if (state === "idle" && this.sessionStates.get(sessionID)?.type === "error") return
+      this.sessionStates.delete(sessionID)
+      this.sessionStates.set(sessionID, { directory, type: state })
+      if (this.sessionStates.size > MAX_SESSION_STATES) this.sessionStates.delete(this.sessionStates.keys().next().value)
+    } catch {
+      // A malformed frame says nothing.
+    }
+  }
+
+  /** Drop turns whose end can no longer be observed, rather than report them as working forever. */
+  #forgetRunning(directory) {
+    for (const [sessionID, state] of this.sessionStates) {
+      if (state.directory === directory && state.type !== "idle" && state.type !== "error") {
+        this.sessionStates.delete(sessionID)
+      }
+    }
+  }
+
+  #stopWatching() {
+    this.eventWatch?.abort()
+    this.eventWatch = undefined
+    this.eventsLive = this.eventsComplete = false
+    // A new process holds none of the old one's requests or Sessions in progress.
+    this.requestDirectories.clear()
+    this.sessionStates.clear()
+  }
+
+  /**
+   * Session statuses across all directories, including the `idle` and `error` that OpenCode's own
+   * per-directory map omits. Null while the event stream is down.
+   */
+  sessionStatuses() {
+    if (!this.eventsLive) return null
+    return Object.fromEntries([...this.sessionStates].map(([sessionID, { type }]) => [sessionID, { type }]))
+  }
+
+  /**
+   * Every pending "permission" or "question" across loaded directories. `directories` names those
+   * that answered, so a caller knows which of its own entries this list is authoritative for.
+   * `complete` says nothing is pending anywhere else in this OpenCode process.
+   */
+  async pendingRequests(kind) {
+    // Asked right after a (re)start, the event stream may not be up yet.
+    await Promise.race([this.eventsConnected, new Promise((resolve) => setTimeout(resolve, 2_000).unref())])
+    const directories = [...this.requestDirectories]
+    const results = await Promise.allSettled(directories.map(async (directory) => {
+      const response = await this.#request(`/${kind}?directory=${encodeURIComponent(directory)}`, AbortSignal.timeout(8_000))
+      if (!response.ok) throw new Error(`OpenCode returned HTTP ${response.status}`)
+      const list = await response.json()
+      if (!Array.isArray(list)) throw new Error("OpenCode did not return a list")
+      return list.map((item) => ({ ...item, directory }))
+    }))
+    const covered = directories.filter((_, index) => results[index].status === "fulfilled")
+    if (directories.length && !covered.length) throw results[0].reason
+    return {
+      directories: covered,
+      items: results.flatMap((result) => result.value ?? []),
+      // Read after the queries, so a stream that dropped meanwhile withdraws the claim.
+      ...(covered.length < directories.length ? { incomplete: true }
+        : this.eventsComplete ? { complete: true } : {})
+    }
   }
 
   #terminate(signal = "SIGTERM") {
@@ -323,11 +470,13 @@ export class ManagedOpenCodeHost extends EventEmitter {
     // requests draining. Make that boundary terminal before killing the process so those requests
     // cannot race through ensureManagedHttpAvailable() and start a replacement OpenCode instance.
     this.closed = true
+    this.#stopWatching()
     return this.#terminate(signal)
   }
 
   #handleExit(error) {
     if (!this.child) return
+    this.#stopWatching()
     this.child = undefined
     this.windowsShellChild = false
     this.posixManagedTree = false

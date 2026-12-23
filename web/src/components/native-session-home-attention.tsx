@@ -6,7 +6,7 @@ import { notificationKindEnabled, notificationPlatform, useNotificationPreferenc
 import { SessionOutcomeTracker, type SessionOutcome } from "../session-outcome-tracker"
 import { showSessionNotification, subscribeWebNotificationActivation, windowIsInFront } from "../user-notifications"
 import { useTranslator } from "../useTranslator"
-import { subscribeAndroidAttentionActivation, type AndroidAttentionActivation } from "../native-session-attention-android"
+import { findAndroidActivationTarget, subscribeAndroidAttentionActivation, type AndroidAttentionActivation } from "../native-session-attention-android"
 import { discoverAgentNativeSessionPage, nativeSessionConfig, nativeSessionSurfaceTarget, type NativeSessionSurfaceTarget } from "../native-session-discovery"
 import { loadNativeSessionAttentionIndex, type NativeSessionAttentionIndex, type NativeSessionAttentionIndexItem } from "../native-session-attention-index"
 import { startNativeSessionAttentionLiveRefresh, type NativeSessionAttentionLiveTarget } from "../native-session-attention-live"
@@ -220,12 +220,13 @@ export function NativeSessionHome(props: Props) {
   // notification can come from any harness (Claude Code included), and its click must find the
   // harness to open the Session; restricting this to attention-capable harnesses made those clicks
   // do nothing.
-  const sessionTargets = useMemo<AttentionTarget[]>(() => props.sources.flatMap(({ machine, snapshot, state }) => {
+  const sessionTargets = useMemo<(AttentionTarget & { connectionID: string })[]>(() => props.sources.flatMap(({ machine, snapshot, state }) => {
     if (!snapshot || state !== "online") return []
     return snapshot.agents
       .filter((agent) => agent.state === "available" && agent.capabilities.sessions !== false)
       .map((agent) => ({
         key: targetKey(machine.id, agent.id),
+        connectionID: machine.id,
         baseConfig: machine.config as ServerConfig,
         agent,
         machineID: snapshot.machine.id,
@@ -236,10 +237,12 @@ export function NativeSessionHome(props: Props) {
     target.key, target.machineID, target.baseConfig.host, target.baseConfig.port,
     target.baseConfig.username, target.baseConfig.password, target.agent.processID ?? ""
   ].join(":")).join("|")
-  const sessionTargetsRef = useRef<Map<string, AttentionTarget>>(new Map())
+  const sessionTargetsRef = useRef<Map<string, AttentionTarget & { connectionID: string }>>(new Map())
   sessionTargetsRef.current = new Map(sessionTargets.map((target) => [target.key, target]))
-  const findSessionTarget = useCallback((machineID: string, agentID: string) =>
-    [...sessionTargetsRef.current.values()].find((candidate) => candidate.machineID === machineID && candidate.agent.id === agentID),
+  const sourcesRef = useRef(props.sources)
+  sourcesRef.current = props.sources
+  const findSessionTarget = useCallback((activation: AndroidAttentionActivation) =>
+    findAndroidActivationTarget(activation, sessionTargetsRef.current.values(), sourcesRef.current),
   [])
   const t = useTranslator()
   const notificationPreferences = useNotificationPreferences()
@@ -291,7 +294,7 @@ export function NativeSessionHome(props: Props) {
   }, [openingKey, props.selectedKey, rememberAndOpen])
 
   const activateAttention = useCallback((activation: AndroidAttentionActivation) => {
-    const target = findSessionTarget(activation.machineID, activation.agentID)
+    const target = findSessionTarget(activation)
     if (!target) {
       // A cold Android launch can deliver the notification before machine discovery has settled.
       // Keep the exact identity and retry when the matching capability-scoped target appears.
@@ -316,13 +319,11 @@ export function NativeSessionHome(props: Props) {
   useEffect(() => {
     const pending = pendingActivationRef.current
     if (!pending) return
-    const target = sessionTargets.find((candidate) =>
-      candidate.machineID === pending.machineID && candidate.agent.id === pending.agentID
-    )
+    const target = findSessionTarget(pending)
     if (!target) return
     pendingActivationRef.current = null
     void openAttentionSession(target, pending.sessionID)
-  }, [sessionTargets, openAttentionSession])
+  }, [props.sources, findSessionTarget, openAttentionSession])
 
   const notifyAttention = useCallback(async (
     notification: NativeSessionAttentionNotificationEvent,
@@ -437,7 +438,7 @@ export function NativeSessionHome(props: Props) {
   }, [notifyAttention])
 
   useEffect(() => subscribeDesktopAttentionActivation((activation) => {
-    const target = findSessionTarget(activation.machineID, activation.agentID)
+    const target = findSessionTarget(activation)
     if (!target) {
       setOpenError("The machine or harness for this notification is not currently available.")
       return

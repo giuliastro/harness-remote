@@ -39,7 +39,7 @@ final class SessionOutcomeCenter {
         ensureChannel();
     }
 
-    synchronized void onEvent(SessionOutcomeEvent event) {
+    synchronized void onEvent(SessionOutcomeEvent event, String connectionID) {
         if (manager == null || event == null) return;
         String key = event.sessionKey();
         SessionState state = sessions.get(key);
@@ -56,6 +56,8 @@ final class SessionOutcomeCenter {
             sessions.put(key, state);
         }
 
+        state.connectionID = connectionID;
+        state.heldReady = null;
         switch (event.kind) {
             case WORKING:
                 state.working = true;
@@ -72,15 +74,18 @@ final class SessionOutcomeCenter {
                 // opening or renaming a Session, which happens for many Sessions at every app start.
                 // The busy edge comes from the live stream or from the service's status polls.
                 if (!state.working) return;
-                state.working = false;
                 if (BackgroundAttentionVisibility.isVisible(event.machineID, event.agentID, event.sessionID)) {
+                    state.working = false;
                     state.lastOutcome = "READY";
                     cancel(state);
                     return;
                 }
                 if (attention != null && attention.hasActiveForSession(event.machineID, event.agentID, event.sessionID)) {
+                    // Held, not dropped: the request may be answered and just not cleared here yet.
+                    state.heldReady = event;
                     return;
                 }
+                state.working = false;
                 if ("READY".equals(state.lastOutcome)) return;
                 cancel(state);
                 post(event, "READY");
@@ -96,6 +101,13 @@ final class SessionOutcomeCenter {
                 cancel(state);
                 post(event, "FAILED");
                 break;
+        }
+    }
+
+    /** Re-offers each held Ready; it posts once nothing is pending for its Session. */
+    synchronized void retryHeldReady() {
+        for (SessionState state : sessions.values()) {
+            if (state.heldReady != null) onEvent(state.heldReady, state.connectionID);
         }
     }
 
@@ -128,7 +140,9 @@ final class SessionOutcomeCenter {
             if (muted != null) muted.lastOutcome = outcome;
             return;
         }
-        String deepLink = AttentionDeepLink.forRequest(event.machineID, event.agentID, event.sessionID);
+        SessionState known = sessions.get(key);
+        String deepLink = AttentionDeepLink.forRequest(
+            event.machineID, event.agentID, event.sessionID, known == null ? null : known.connectionID);
         if (deepLink == null) return;
         int notificationID = notificationID(key);
         Intent intent = new Intent(context, MainActivity.class)
@@ -236,6 +250,8 @@ final class SessionOutcomeCenter {
 
     private static final class SessionState {
         boolean working;
+        SessionOutcomeEvent heldReady;
+        String connectionID;
         String lastOutcome;
         int notificationID;
     }

@@ -33,6 +33,12 @@ final class FakeMachineServer implements AutoCloseable {
     volatile int streamConnections;
     /** JSON map served from /v1/agents/{id}/session/status, the authoritative Session status map. */
     volatile String sessionStatuses = "{}";
+    /** JSON list served from /v1/agents/{id}/permission. */
+    volatile String pendingPermissions = "[]";
+    /** Body served from /v1/agents/{id}/question. */
+    volatile String pendingQuestions = "[]";
+    volatile String transport = "http";
+    volatile String state = "available";
 
     FakeMachineServer() throws IOException {
         server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
@@ -113,7 +119,8 @@ final class FakeMachineServer implements AutoCloseable {
                 output.flush();
                 return;
             }
-            if ("GET".equals(method) && path.startsWith("/v1/agents/") && path.endsWith("/session/status")) {
+            String route = path.split("\\?", 2)[0];
+            if ("GET".equals(method) && route.startsWith("/v1/agents/") && route.endsWith("/session/status")) {
                 byte[] body = sessionStatuses.getBytes(StandardCharsets.UTF_8);
                 output.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
                     + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
@@ -121,8 +128,20 @@ final class FakeMachineServer implements AutoCloseable {
                 output.flush();
                 return;
             }
+            if ("GET".equals(method) && route.startsWith("/v1/agents/")
+                && (route.endsWith("/permission") || route.endsWith("/question"))) {
+                byte[] body = (route.endsWith("/permission") ? pendingPermissions : pendingQuestions)
+                    .getBytes(StandardCharsets.UTF_8);
+                output.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                    + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                output.write(body);
+                output.flush();
+                return;
+            }
             if (path.startsWith("/v1/machine")) {
-                byte[] body = SNAPSHOT.getBytes(StandardCharsets.UTF_8);
+                byte[] body = SNAPSHOT.replace("\"transport\":\"http\"", "\"transport\":\"" + transport + "\"")
+                    .replace("\"state\":\"available\"", "\"state\":\"" + state + "\"")
+                    .getBytes(StandardCharsets.UTF_8);
                 output.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
                     + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 output.write(body);

@@ -24,7 +24,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-test("starts OpenCode without placing credentials on argv", async () => {
+test("starts OpenCode without placing credentials on argv", async (t) => {
   const child = new FakeChild()
   let invocation
   const host = new ManagedOpenCodeHost({
@@ -46,6 +46,7 @@ test("starts OpenCode without placing credentials on argv", async () => {
     }
   })
 
+  t.after(() => host.stop())
   await host.start()
 
   assert.equal(invocation.command, "opencode")
@@ -57,7 +58,74 @@ test("starts OpenCode without placing credentials on argv", async () => {
   assert.equal(host.processID, 4242)
 })
 
-test("forwards managed OpenCode stderr as line events for parent labeling", async () => {
+test("lists pending requests across the directories OpenCode has loaded", async (t) => {
+  const status = (directory, sessionID, type) => ({ directory, payload: { type: "session.status", properties: { sessionID, status: { type } } } })
+  const events = [
+    status("/a", "working", "busy"),
+    status("/a", "finished", "busy"),
+    status("/a", "finished", "idle"),
+    { directory: "/a", payload: { type: "session.error", properties: { sessionID: "failed" } } },
+    status("/a", "failed", "idle"),
+    { directory: "/broken", payload: { type: "question.asked" } },
+    status("/gone", "disposed", "busy"),
+    { directory: "/gone", payload: { type: "server.instance.disposed" } },
+    { directory: "global", payload: { type: "project.updated" } }
+  ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
+  const lists = { "/a": [{ id: "a" }] }
+  const asked = []
+  let upstream
+  let connections = 0
+  const host = new ManagedOpenCodeHost({
+    username: "harness",
+    password: "secret",
+    spawnProcess: () => new FakeChild(),
+    waitUntilReady: async () => {},
+    fetchImpl: async (url) => {
+      const { pathname, searchParams } = new URL(url)
+      // Left open: an ended stream means events can be missed.
+      if (pathname === "/global/event") {
+        return new Response(new ReadableStream({
+          start: (stream) => {
+            upstream = stream
+            if (!connections++) stream.enqueue(new TextEncoder().encode(events))
+          }
+        }))
+      }
+      const directory = searchParams.get("directory")
+      asked.push(directory)
+      return lists[directory] ? Response.json(lists[directory]) : new Response("", { status: 500 })
+    }
+  })
+  t.after(() => host.stop())
+
+  await host.start()
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.deepEqual(await host.pendingRequests("question"), {
+    directories: ["/a"],
+    items: [{ id: "a", directory: "/a" }],
+    incomplete: true
+  }, "a directory that failed to answer is not authoritative, and the client is told to ask again")
+  assert.deepEqual(asked, ["/a", "/broken"], "only loaded directories may be asked about")
+  assert.deepEqual(host.sessionStatuses(), {
+    working: { type: "busy" },
+    finished: { type: "idle" },
+    failed: { type: "error" }
+  })
+
+  lists["/broken"] = []
+  assert.equal((await host.pendingRequests("question")).complete, true, "every event seen, every directory read")
+
+  upstream.close()
+  await new Promise((resolve) => setTimeout(resolve, 1_200))
+  assert.deepEqual(host.sessionStatuses(), {}, "an outcome from before a gap may belong to an older turn")
+  assert.equal((await host.pendingRequests("question")).complete, undefined, "events may have been missed")
+
+  host.stop()
+  assert.equal(host.sessionStatuses(), null)
+})
+
+test("forwards managed OpenCode stderr as line events for parent labeling", async (t) => {
   const child = new FakeChild()
   child.stderr = new PassThrough()
   const lines = []
@@ -69,6 +137,7 @@ test("forwards managed OpenCode stderr as line events for parent labeling", asyn
   })
   host.on("stderr", (line) => lines.push(line))
 
+  t.after(() => host.stop())
   await host.start()
   child.stderr.write("MaxListenersExceededWarning: first line\nsecond line\n")
   child.stderr.end("tail")
@@ -77,7 +146,7 @@ test("forwards managed OpenCode stderr as line events for parent labeling", asyn
   assert.deepEqual(lines, ["MaxListenersExceededWarning: first line", "second line", "tail"])
 })
 
-test("uses cmd.exe for the Windows OpenCode command shim", async () => {
+test("uses cmd.exe for the Windows OpenCode command shim", async (t) => {
   const child = new FakeChild()
   let invocation
   const host = new ManagedOpenCodeHost({
@@ -93,6 +162,7 @@ test("uses cmd.exe for the Windows OpenCode command shim", async () => {
     waitUntilReady: async () => {}
   })
 
+  t.after(() => host.stop())
   await host.start()
 
   assert.equal(invocation.command, "C:\\Windows\\System32\\cmd.exe")

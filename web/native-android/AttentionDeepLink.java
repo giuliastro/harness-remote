@@ -12,15 +12,18 @@ final class AttentionDeepLink {
 
     private AttentionDeepLink() {}
 
-    static String forRequest(String machineID, String agentID, String sessionID) {
+    /** connectionID names the saved connection, which tells apart daemons that share a machine ID. */
+    static String forRequest(String machineID, String agentID, String sessionID, String connectionID) {
         String machine = normalizeID(machineID);
         String agent = normalizeID(agentID);
         String session = normalizeID(sessionID);
         if (machine == null || agent == null || session == null) return null;
+        String connection = normalizeID(connectionID);
         return "harnessremote://attention"
             + "?machineID=" + encode(machine)
             + "&agentID=" + encode(agent)
-            + "&sessionID=" + encode(session);
+            + "&sessionID=" + encode(session)
+            + (connection == null ? "" : "&connectionID=" + encode(connection));
     }
 
     static boolean validID(String value) {

@@ -160,6 +160,41 @@ test("known unsupported ACP detail reads return empty data without hitting the b
   }
 })
 
+test("asking OpenCode for all pending requests is answered by its host, other reads are proxied", async () => {
+  const proxied = []
+  let statuses = { "session-1": { type: "idle" } }
+  const host = {
+    pendingRequests: async (kind) => ({ directories: ["/work"], items: [{ id: kind }] }),
+    sessionStatuses: () => statuses
+  }
+  const server = createAgentRoutingServer({
+    daemon: daemonWith({ opencode: { id: "opencode", kind: "http", host } }, { opencode: "available" }),
+    config: { username: "", password: "", corsOrigins: [] },
+    primaryAgentID: "codex",
+    bridgeServer: new BridgeServer(),
+    proxyRequest: async ({ response, route }) => {
+      proxied.push(`${route.path}${route.search}`)
+      response.end("[]")
+    }
+  })
+  const port = await listen(server)
+  try {
+    const all = await fetch(`http://127.0.0.1:${port}/v1/agents/opencode/question?all=1`)
+    assert.deepEqual(await all.json(), { directories: ["/work"], items: [{ id: "question" }] })
+
+    await fetch(`http://127.0.0.1:${port}/v1/agents/opencode/permission?directory=%2Fwork`)
+    assert.deepEqual(proxied, ["/permission?directory=%2Fwork"])
+
+    const status = await fetch(`http://127.0.0.1:${port}/v1/agents/opencode/session/status?all=1`)
+    assert.deepEqual(await status.json(), { "session-1": { type: "idle" } })
+    statuses = null
+    await fetch(`http://127.0.0.1:${port}/v1/agents/opencode/session/status?all=1`)
+    assert.equal(proxied.at(-1), "/session/status?all=1", "without a live event stream OpenCode answers itself")
+  } finally {
+    await close(server)
+  }
+})
+
 test("a non-primary ACP agent is dispatched to its own bridge instead of the primary sessions", async () => {
   const primary = new BridgeServer()
   primary.on("request", (_request, response) => response.end("primary"))

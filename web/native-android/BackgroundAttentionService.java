@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,6 +39,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Keeps the paired machines' capability-scoped live streams open while the WebView is gone.
@@ -58,6 +60,7 @@ public final class BackgroundAttentionService extends Service {
     static final String EXTRA_VISIBLE_MACHINE = "visibleMachine";
     static final String EXTRA_VISIBLE_AGENT = "visibleAgent";
     static final String EXTRA_VISIBLE_SESSION = "visibleSession";
+    static final String EXTRA_PERMISSION_CONNECTION = "permissionConnection";
     static final String EXTRA_PERMISSION_MACHINE = "permissionMachine";
     static final String EXTRA_PERMISSION_AGENT = "permissionAgent";
     static final String EXTRA_PERMISSION_SESSION = "permissionSession";
@@ -148,6 +151,8 @@ public final class BackgroundAttentionService extends Service {
             return START_STICKY;
         }
         if (ACTION_PERMISSION_REPLY.equals(action)) {
+            // This tap may be what restarted a killed service: the reply needs its connections.
+            applyMachines(BackgroundAttentionConfig.load(this));
             handlePermissionReply(intent);
             return START_STICKY;
         }
@@ -164,6 +169,7 @@ public final class BackgroundAttentionService extends Service {
 
         List<BackgroundAttentionConfig.Machine> machines = BackgroundAttentionConfig.load(this);
         if (machines.isEmpty()) {
+            if (attentionNotifications != null) attentionNotifications.retainConnections(new HashSet<>());
             Log.i(TAG, "service stopping: no configured machines");
             stopSelf();
             return START_NOT_STICKY;
@@ -221,6 +227,8 @@ public final class BackgroundAttentionService extends Service {
                 MachineRuntime removed = runtimes.remove(id);
                 if (removed != null) removed.stop();
             }
+            // After the removed runtimes are stopped, so none of them can post again.
+            if (attentionNotifications != null) attentionNotifications.retainConnections(desired);
 
             for (BackgroundAttentionConfig.Machine machine : machines) {
                 MachineRuntime current = runtimes.get(machine.id);
@@ -335,13 +343,15 @@ public final class BackgroundAttentionService extends Service {
 
     private void handlePermissionReply(Intent intent) {
         if (intent == null) return;
+        String connectionID = intent.getStringExtra(EXTRA_PERMISSION_CONNECTION);
         String machineID = intent.getStringExtra(EXTRA_PERMISSION_MACHINE);
         String agentID = intent.getStringExtra(EXTRA_PERMISSION_AGENT);
         String sessionID = intent.getStringExtra(EXTRA_PERMISSION_SESSION);
         String requestID = intent.getStringExtra(EXTRA_PERMISSION_REQUEST);
         String reply = intent.getStringExtra(EXTRA_PERMISSION_REPLY);
         String directory = intent.getStringExtra(EXTRA_PERMISSION_DIRECTORY);
-        if (machineID == null || agentID == null || sessionID == null || requestID == null || requestID.isEmpty()) return;
+        if (connectionID == null || machineID == null || agentID == null || sessionID == null) return;
+        if (requestID == null || requestID.isEmpty()) return;
         if (!"once".equals(reply) && !"reject".equals(reply)) return;
         String key = machineID + "\u0000" + agentID + "\u0000" + requestID;
         if (!permissionReplies.begin(key)) return;
@@ -353,7 +363,9 @@ public final class BackgroundAttentionService extends Service {
         work.execute(() -> {
             boolean success = false;
             try {
-                success = sendPermissionReply(machineID, agentID, requestID, reply, directory);
+                Set<String> reporters =
+                    attentionNotifications.permissionReporters(machineID, agentID, sessionID, requestID);
+                success = replyThroughAny(connectionID, reporters, agentID, requestID, reply, directory);
             } catch (Exception error) {
                 BackgroundAttentionStatus.setLastError("Permission reply failed: " + describe(error));
             }
@@ -364,15 +376,50 @@ public final class BackgroundAttentionService extends Service {
         });
     }
 
-    private boolean sendPermissionReply(
-        String machineID,
+    // The address that posted the notification may be unreachable while another to the same daemon is
+    // not, so each reporter is tried, those with a live stream first.
+    private boolean replyThroughAny(
+        String postedBy,
+        Set<String> reporters,
         String agentID,
         String requestID,
         String reply,
         String directory
     ) throws IOException {
-        BackgroundAttentionConfig.Machine machine = machineForNativeID(machineID);
-        if (machine == null) return false;
+        Set<String> all = new LinkedHashSet<>();
+        all.add(postedBy);
+        all.addAll(reporters);
+        Set<String> order = new LinkedHashSet<>();
+        for (String connection : all) {
+            if (BackgroundAttentionStatus.isMachineConnected(connection)) order.add(connection);
+        }
+        order.addAll(all);
+        IOException failure = null;
+        for (String connection : order) {
+            try {
+                if (sendPermissionReply(connection, agentID, requestID, reply, directory)) return true;
+            } catch (IOException error) {
+                failure = error;
+            }
+        }
+        if (failure != null) throw failure;
+        return false;
+    }
+
+    private boolean sendPermissionReply(
+        String connectionID,
+        String agentID,
+        String requestID,
+        String reply,
+        String directory
+    ) throws IOException {
+        // By saved connection, not machine ID: the wrong daemon answers "not pending" with 200.
+        MachineRuntime runtime;
+        synchronized (runtimeLock) {
+            runtime = runtimes.get(connectionID);
+        }
+        if (runtime == null) return false;
+        BackgroundAttentionConfig.Machine machine = runtime.machine;
         StringBuilder target = new StringBuilder(machine.baseUrl)
             .append("/v1/agents/").append(encode(agentID))
             .append("/permission/").append(encode(requestID)).append("/reply");
@@ -402,15 +449,6 @@ public final class BackgroundAttentionService extends Service {
         } finally {
             if (connection != null) connection.disconnect();
         }
-    }
-
-    private BackgroundAttentionConfig.Machine machineForNativeID(String nativeID) {
-        synchronized (runtimeLock) {
-            for (MachineRuntime runtime : runtimes.values()) {
-                if (nativeID.equals(runtime.nativeMachineID)) return runtime.machine;
-            }
-        }
-        return null;
     }
 
     private static String encode(String value) {
@@ -479,11 +517,13 @@ public final class BackgroundAttentionService extends Service {
             ReconnectBackoff backoff = new ReconnectBackoff(5_000, 60_000);
             while (!stopped.get()) {
                 try {
-                    List<AgentInfo> agents = loadAgents();
+                    List<AgentInfo> unavailable = new ArrayList<>();
+                    List<AgentInfo> agents = loadAgents(unavailable);
                     snapshotReachable = true;
                     capableAgents = agents.size();
                     activeAgents = agents;
                     reconcile(agents);
+                    syncUnavailable(unavailable);
                     backoff.reset();
                     BackgroundAttentionStatus.setLastError(null);
                 } catch (Exception error) {
@@ -507,6 +547,8 @@ public final class BackgroundAttentionService extends Service {
          */
         private void watchStatuses() {
             while (!stopped.get() && !MachineRuntime.this.stopped.get()) {
+                SessionOutcomeCenter outcomes = sessionOutcomes;
+                if (outcomes != null) outcomes.retryHeldReady();
                 List<AgentInfo> agents = activeAgents;
                 ExecutorService pool = executor;
                 for (AgentInfo agent : agents) {
@@ -546,7 +588,8 @@ public final class BackgroundAttentionService extends Service {
             if (center == null) return;
             HttpURLConnection poll = null;
             try {
-                poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session/status");
+                // all=1: OpenCode otherwise reports one directory, and never that a turn ended.
+                poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session/status?all=1");
                 if (poll.getResponseCode() != HttpURLConnection.HTTP_OK) return;
                 JSONObject sessions = new JSONObject(readBody(poll.getInputStream(), 4_000_000));
                 // Android's org.json has no static getNames(); iterate keys() instead.
@@ -567,7 +610,7 @@ public final class BackgroundAttentionService extends Service {
                         center.onEvent(new SessionOutcomeEvent(
                             workingKind(status),
                             nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
-                        ));
+                        ), machine.id);
                         continue;
                     }
                     if (previous == null) continue;
@@ -575,14 +618,14 @@ public final class BackgroundAttentionService extends Service {
                         center.onEvent(new SessionOutcomeEvent(
                             SessionOutcomeEvent.Kind.IDLE,
                             nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
-                        ));
+                        ), machine.id);
                     } else if (("error".equals(status) || "failed".equals(status))
                         && !"error".equals(previous) && !"failed".equals(previous)) {
                         center.onEvent(new SessionOutcomeEvent(
                             SessionOutcomeEvent.Kind.FAILED,
                             nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID,
                             "The Session stopped with an error."
-                        ));
+                        ), machine.id);
                     }
                 }
             } catch (Exception ignored) {
@@ -603,7 +646,53 @@ public final class BackgroundAttentionService extends Service {
                 : SessionOutcomeEvent.Kind.WORKING;
         }
 
-        private List<AgentInfo> loadAgents() throws Exception {
+        /**
+         * An unavailable ACP agent gets no stream, yet requests that died with its process may still
+         * be on screen. Its list is read rather than assumed empty: other projects can still run.
+         */
+        private void syncUnavailable(List<AgentInfo> agents) {
+            AttentionNotificationCenter center = attentionNotifications;
+            for (AgentInfo agent : agents) {
+                AttentionEventParser.PendingList pending = fetchPending(agent, AttentionRequest.Kind.PERMISSION);
+                synchronized (center) {
+                    // A failed read is retried by the next snapshot.
+                    if (!stopped.get()) applyPending(agent, AttentionRequest.Kind.PERMISSION, pending);
+                }
+            }
+        }
+
+        private void applyPending(AgentInfo agent, AttentionRequest.Kind kind, AttentionEventParser.PendingList pending) {
+            if (pending == null) return;
+            // ACP lists everything it holds; OpenCode only when the daemon can vouch for that.
+            Set<String> covered = "acp".equals(agent.transport) || pending.complete ? null : pending.directories;
+            attentionNotifications.syncPending(machine.id, nativeMachineID, agent.id, kind, pending.requests, covered);
+        }
+
+        private AttentionEventParser.PendingList fetchPending(AgentInfo agent, AttentionRequest.Kind kind) {
+            HttpURLConnection poll = null;
+            try {
+                // all=1 asks the daemon to cover every OpenCode directory; other daemons ignore it.
+                poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id)
+                    + "/" + kind.name().toLowerCase(Locale.US) + "?all=1");
+                // Shorter than the stream's: a read stuck on a dead socket holds back every later one.
+                poll.setReadTimeout(10_000);
+                if (poll.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+                return AttentionEventParser.parsePending(
+                    nativeMachineID,
+                    nativeMachineName,
+                    agent.id,
+                    agent.label,
+                    kind,
+                    readBody(poll.getInputStream(), 4_000_000)
+                );
+            } catch (Exception error) {
+                return null;
+            } finally {
+                if (poll != null) poll.disconnect();
+            }
+        }
+
+        private List<AgentInfo> loadAgents(List<AgentInfo> unavailable) throws Exception {
             HttpURLConnection connection = null;
             try {
                 connection = openJson(BackgroundAttentionUrls.machineSnapshot(machine.baseUrl));
@@ -641,19 +730,23 @@ public final class BackgroundAttentionService extends Service {
                     String id = cleanIdentifier(agent.optString("id", ""));
                     if (id.isEmpty()) continue;
                     String state = agent.optString("state", "").trim().toLowerCase(Locale.US);
-                    if (!state.isEmpty() && !"available".equals(state) && !"configured".equals(state)) continue;
+                    String transport = agent.optString("transport", "").trim();
                     JSONObject capabilities = agent.optJSONObject("capabilities");
                     if (capabilities == null) continue;
+                    boolean permissions = capabilities.optBoolean("permissions", false);
+                    boolean dormant = "unavailable".equals(state) && "acp".equals(transport) && permissions;
+                    if (!state.isEmpty() && !"available".equals(state) && !"configured".equals(state) && !dormant) continue;
                     // Outcome notifications (finished/failed) matter for every agent. Questions and
                     // permissions only control whether Attention notifications are parsed; an agent
                     // such as Claude Code or Codex has neither capability yet still completes turns.
                     String label = agent.optString("label", id).trim();
-                    capable.add(new AgentInfo(
+                    (dormant ? unavailable : capable).add(new AgentInfo(
                         id,
                         label.isEmpty() ? id : label,
                         agent.optString("backend", "").trim(),
+                        transport,
                         capabilities.optBoolean("questions", false),
-                        capabilities.optBoolean("permissions", false)
+                        permissions
                     ));
                 }
                 return capable;
@@ -734,6 +827,8 @@ public final class BackgroundAttentionService extends Service {
             final Object pauseLock = new Object();
             final AtomicBoolean restartRequested = new AtomicBoolean(false);
             final Set<String> pendingOutcomePolls = new HashSet<>();
+            final AtomicInteger requestRevision = new AtomicInteger();
+            final AtomicBoolean syncingPending = new AtomicBoolean();
             volatile Thread worker;
             volatile HttpURLConnection connection;
             volatile boolean connected;
@@ -786,6 +881,8 @@ public final class BackgroundAttentionService extends Service {
                         }
                         backoff.reset();
                         setConnected(true);
+                        // Requests made or answered while disconnected sent this stream nothing.
+                        if (agent.permissions || agent.questions) syncPending();
                         try (BufferedReader reader = new BufferedReader(
                             new InputStreamReader(current.getInputStream(), StandardCharsets.UTF_8)
                         )) {
@@ -850,8 +947,12 @@ public final class BackgroundAttentionService extends Service {
                         data
                     );
                     if (request != null) {
-                        if (request.transition == AttentionRequest.Transition.ASKED) center.show(request);
+                        // Bumped before applying, so a list read that predates this event is discarded.
+                        requestRevision.incrementAndGet();
+                        if (request.transition == AttentionRequest.Transition.ASKED) center.show(request, machine.id);
                         else center.resolve(request);
+                    } else if ((agent.permissions || agent.questions) && AttentionEventParser.isReloadEvent(data)) {
+                        syncPending();
                     }
                 }
                 SessionOutcomeCenter outcomes = sessionOutcomes;
@@ -865,7 +966,7 @@ public final class BackgroundAttentionService extends Service {
                     data
                 );
                 if (outcome != null) {
-                    outcomes.onEvent(outcome);
+                    outcomes.onEvent(outcome, machine.id);
                 } else {
                     scheduleOutcomePoll(data);
                 }
@@ -920,7 +1021,7 @@ public final class BackgroundAttentionService extends Service {
                 if (stopped.get() || MachineRuntime.this.stopped.get()) return;
                 HttpURLConnection poll = null;
                 try {
-                    poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session/status");
+                    poll = openJson(machine.baseUrl + "/v1/agents/" + encode(agent.id) + "/session/status?all=1");
                     if (poll.getResponseCode() != HttpURLConnection.HTTP_OK) return;
                     JSONObject sessions = new JSONObject(readBody(poll.getInputStream(), 4_000_000));
                     // Absent from the status map is not a terminal state: the next frame retries,
@@ -936,7 +1037,7 @@ public final class BackgroundAttentionService extends Service {
                         center.onEvent(new SessionOutcomeEvent(
                             workingKind(status),
                             nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
-                        ));
+                        ), machine.id);
                         // The final message.updated can arrive before the turn flips to idle;
                         // there is no later idle frame on ACP, so keep polling until terminal.
                         scheduleOutcomePoll(sessionID, 2_000);
@@ -949,18 +1050,70 @@ public final class BackgroundAttentionService extends Service {
                         center.onEvent(new SessionOutcomeEvent(
                             SessionOutcomeEvent.Kind.IDLE,
                             nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID, null
-                        ));
+                        ), machine.id);
                     } else if ("error".equals(status) || "failed".equals(status)) {
                         center.onEvent(new SessionOutcomeEvent(
                             SessionOutcomeEvent.Kind.FAILED,
                             nativeMachineID, nativeMachineName, agent.id, agent.label, sessionID,
                             "The Session stopped with an error."
-                        ));
+                        ), machine.id);
                     }
                 } catch (Exception ignored) {
                     // The next message.updated frame retries; this poll is best-effort.
                 } finally {
                     if (poll != null) poll.disconnect();
+                }
+            }
+
+            private void syncPending() {
+                requestRevision.incrementAndGet();
+                // Ends a retry wait early; the only other waiter is this calling thread.
+                synchronized (pauseLock) {
+                    pauseLock.notifyAll();
+                }
+                startSync();
+            }
+
+            /** One read in flight per agent; changes that arrive meanwhile cause one more. */
+            private void startSync() {
+                ExecutorService pool = executor;
+                if (pool == null || !syncingPending.compareAndSet(false, true)) return;
+                try {
+                    pool.execute(this::loadPending);
+                } catch (RuntimeException rejected) {
+                    syncingPending.set(false);
+                }
+            }
+
+            private void loadPending() {
+                // A failed read is retried: no later frame is guaranteed while the agent waits.
+                ReconnectBackoff backoff = new ReconnectBackoff(1_000, 30_000);
+                int revision = 0;
+                while (!stopped.get() && !MachineRuntime.this.stopped.get()) {
+                    revision = requestRevision.get();
+                    AttentionEventParser.PendingList permissions =
+                        agent.permissions ? fetchPending(agent, AttentionRequest.Kind.PERMISSION) : null;
+                    AttentionEventParser.PendingList questions =
+                        agent.questions ? fetchPending(agent, AttentionRequest.Kind.QUESTION) : null;
+                    AttentionNotificationCenter center = attentionNotifications;
+                    synchronized (center) {
+                        if (revision != requestRevision.get()) continue;
+                        // Checked under the lock so shutdown's cancelAll cannot be followed by a post.
+                        if (!stopped.get() && !MachineRuntime.this.stopped.get()) {
+                            applyPending(agent, AttentionRequest.Kind.PERMISSION, permissions);
+                            applyPending(agent, AttentionRequest.Kind.QUESTION, questions);
+                        }
+                    }
+                    boolean failed = agent.permissions && (permissions == null || permissions.incomplete)
+                        || agent.questions && (questions == null || questions.incomplete);
+                    if (!failed) break;
+                    // No wait if something changed during the failed read: its wake-up is already gone.
+                    if (revision == requestRevision.get()) pause(backoff.next());
+                }
+                syncingPending.set(false);
+                // A change that arrived after the check above found the flag still taken.
+                if (revision != requestRevision.get() && !stopped.get() && !MachineRuntime.this.stopped.get()) {
+                    startSync();
                 }
             }
 
@@ -1001,13 +1154,15 @@ public final class BackgroundAttentionService extends Service {
         final String id;
         final String label;
         final String backend;
+        final String transport;
         final boolean questions;
         final boolean permissions;
 
-        AgentInfo(String id, String label, String backend, boolean questions, boolean permissions) {
+        AgentInfo(String id, String label, String backend, String transport, boolean questions, boolean permissions) {
             this.id = id;
             this.label = label;
             this.backend = backend;
+            this.transport = transport;
             this.questions = questions;
             this.permissions = permissions;
         }
