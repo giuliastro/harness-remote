@@ -34,6 +34,11 @@ function missingAcpSession(error) {
   return /\bsession\b.{0,180}\b(not found|unknown|unavailable|does not exist|no longer exists)\b/i.test(message)
 }
 
+// Proof that the agent never took a prompt, so no journal or replay will ever hold it.
+function promptNeverDelivered(error) {
+  return error?.undelivered === true || error?.message === "ACP adapter is not running"
+}
+
 /** Resolves when `promise` settles, either way, or after `ms`, whichever comes first. */
 function settleWithin(promise, ms) {
   let timer
@@ -281,6 +286,28 @@ function carryTurnFailures(previous, replayed) {
   return result
 }
 
+// A prompt sent to the agent, which a journal or replay can be expected to hold.
+const isDeliveredPrompt = (message) => message.info.role === "user" && !message.info.queued && !message.info.undelivered
+
+/**
+ * Put the turns that never reached the agent back into a transcript rebuilt without them. Each goes
+ * after the turn of the prompt it followed, found by text and occurrence like carryTurnFailures; when
+ * that prompt is gone, before the first prompt sent after the failure.
+ */
+function withUndelivered(messages, entries) {
+  const heldIDs = new Set(entries.flatMap((entry) => entry.rows.map((row) => row.info.id)))
+  const result = messages.filter((message) => !heldIDs.has(message.info.id))
+  for (const { after, failedAt, rows } of entries) {
+    let seen = 0
+    const anchor = after ? result.findIndex((message) => isDeliveredPrompt(message)
+      && messageSignature(message) === after.signature && ++seen === after.occurrence) : -1
+    const next = result.findIndex((message, index) => index > anchor && isDeliveredPrompt(message)
+      && (anchor >= 0 || message.info.time.created > failedAt))
+    result.splice(next < 0 ? result.length : next, 0, ...rows)
+  }
+  return chronologicalReplay(result)
+}
+
 function isConsecutiveAssistantDuplicate(previous, next) {
   if (previous?.info?.role !== "assistant" || next?.info?.role !== "assistant") return false
   if (messageSignature(previous) !== messageSignature(next)) return false
@@ -408,7 +435,8 @@ function transientFailureTurnMessages(cached, failureIDs) {
 // PI executes slash commands before it writes a user message. The journal may never contain
 // the command itself, even when its extension starts another turn a little later.
 function withPiCommandAnchor(persisted, cached) {
-  const command = cached.findLast((message) => message.info?.role === "user" && !message.info.queued)
+  const command = cached.findLast((message) => message.info?.role === "user" && !message.info.queued
+    && !message.info.undelivered)
   const text = command?.parts?.find((part) => part.type === "text")?.text
   if (!text || !SLASH_PROMPT.test(text)) return persisted
   const time = command.info.time?.created
@@ -788,6 +816,12 @@ export class AcpService {
   #deletedSessions = new Set()
   #deletedSessionIndexLoading
   #deletedSessionIndexWrite = Promise.resolve()
+  // Failed turns whose prompt never reached the agent. Only this bridge has them, so they are kept
+  // apart from the transcript cache and its snapshots, which any reload or eviction rewrites.
+  #undelivered = new Map()
+  #undeliveredLoaded = false
+  #undeliveredLoading
+  #undeliveredWrite = Promise.resolve()
   #queues = new Map()
   #active = new Set()
   #piNativeActivity = new Set()
@@ -1630,6 +1664,8 @@ export class AcpService {
       this.#messages.delete(sessionID)
       this.#todos.delete(sessionID)
       this.#titles.delete(sessionID)
+      await this.#restoreUndelivered().catch(() => {})
+      if (this.#undelivered.delete(sessionID)) await this.#persistUndelivered()
       await this.#persistTitleIndex()
       this.#configOptions.delete(sessionID)
       this.#legacyModes.delete(sessionID)
@@ -1718,7 +1754,7 @@ export class AcpService {
         // publish the final answer before the remaining ACP chunks drain, under different ids.
         // Unioning those sources makes both a partial and complete answer visible and can append
         // later deltas onto the journal copy. Keep the stream alone until this turn settles.
-        const messages = this.#isBusy(sessionID)
+        let messages = this.#isBusy(sessionID)
           ? cachedMessages
           // Idle normally means "journal only". The one exception is a live provider failure the
           // journal has not flushed yet; keep that exact failed turn until the persisted copy exists.
@@ -1727,11 +1763,16 @@ export class AcpService {
             : this.#historyLoader.preserveSlashCommandAnchor
               ? withPiCommandAnchor(persistedMessages, cachedMessages)
               : persistedMessages
+        // The journal never had these; a busy Session's cached transcript already does.
+        const held = this.#undelivered.get(sessionID)
+        if (held && !this.#isBusy(sessionID)) messages = withUndelivered(messages, held)
         if (semanticHistorySignature(messages) !== semanticHistorySignature(cachedMessages)) {
           this.#resetActionsForSessionChange(sessionID)
         }
         this.#messages.set(sessionID, messages)
-        this.#loaded.add(sessionID)
+        // A journal read opens nothing in the adapter. Marking a Session this bridge writes as loaded
+        // after the adapter lost it would send the next prompt without reopening it.
+        if (this.#journalBacked(sessionID) || this.#acpOpenSessions.has(sessionID)) this.#loaded.add(sessionID)
         this.#persistSnapshot(sessionID)
         return messages
       } catch {
@@ -1746,11 +1787,17 @@ export class AcpService {
   async messagePage(sessionID, { limit = 100, before, refresh = false } = {}) {
     await this.#assertNotDeleted(sessionID)
     const boundedLimit = Math.max(1, Math.min(500, Number(limit) || 100))
+    // A journal page cannot hold a prompt the agent never got. The full read below serves those
+    // Sessions, and the journal's newest page is then read only for the model it reports.
+    const held = this.#undelivered.has(sessionID)
+    let journalModel
     if (
       this.#journalPageAvailable(sessionID)
+      && !(held && before)
       && !refresh
       && !this.#isBusy(sessionID)
-      && !this.#transientFailureMessageIDs.get(sessionID)?.size
+      // Reading only the model is safe beside a transient failure: the messages are not used.
+      && (held || !this.#transientFailureMessageIDs.get(sessionID)?.size)
     ) {
       try {
         let pageOptions = { limit: boundedLimit, before }
@@ -1771,9 +1818,10 @@ export class AcpService {
             // Normalize both read paths before the UI restores a model for the next prompt.
             if (this.#modelVariantDefaultValues.includes(page.model?.variant)) {
               const { variant, ...model } = page.model
-              return { ...page, model }
+              page = { ...page, model }
             }
-            return page
+            if (!held) return page
+            journalModel = page.model
           }
         }
       } catch {
@@ -1786,7 +1834,7 @@ export class AcpService {
       : messages.length
     const end = requestedEnd >= 0 ? requestedEnd : messages.length
     const start = Math.max(0, end - boundedLimit)
-    const model = this.#configuredModelSelection(sessionID)
+    const model = journalModel ?? this.#configuredModelSelection(sessionID)
     return {
       messages: messages.slice(start, end),
       before: start > 0 ? messages[start]?.info?.id ?? null : null,
@@ -2550,9 +2598,10 @@ export class AcpService {
       }
       // Not acknowledged yet: the running turn may still echo its own prompt, and this one reaches
       // the harness only when it is dequeued (see #startTurn).
-      const messageID = this.#recordPrompt(sessionID, text, attachments, { queued: true })
+      const row = this.#recordPrompt(sessionID, text, attachments, { queued: true })
+      const messageID = row.info.id
       const queue = this.#queues.get(sessionID) ?? []
-      queue.push({ text, model, messageID, attachments, variant })
+      queue.push({ text, model, messageID, attachments, variant, row })
       this.#queues.set(sessionID, queue)
       this.#emit("session.updated", sessionID)
       return { disposition: "queued", messageID }
@@ -2561,7 +2610,7 @@ export class AcpService {
     const selection = model ?? (savedModel ? `${savedModel.providerID}/${savedModel.modelID}` : undefined)
     if (selection) await this.setModel(sessionID, selection, variant)
     if (stopped()) throw cancelledBeforeRun()
-    return { disposition: "started", messageID: this.#startTurn(sessionID, text, false, attachments) }
+    return { disposition: "started", messageID: this.#startTurn(sessionID, text, undefined, attachments) }
   }
 
   /**
@@ -2614,8 +2663,8 @@ export class AcpService {
     })
   }
 
-  /** Returns the id of the recorded prompt when this call records it. */
-  #startTurn(sessionID, text, recorded = false, attachments = []) {
+  /** Returns the id of the turn's prompt, recording it unless `recordedID` names one already recorded. */
+  #startTurn(sessionID, text, recordedID, attachments = []) {
     // From the first turn this bridge runs, its own stream is the live record for the session, the
     // same way taking ownership of an external session stops the journal being re-read for it.
     this.#adoptedSessions.delete(sessionID)
@@ -2628,16 +2677,16 @@ export class AcpService {
     this.#turnResponseObserved.delete(sessionID)
     // Active before the prompt is recorded, so recording it cannot evict this Session.
     this.#active.add(sessionID)
-    let messageID
+    let messageID = recordedID
     try {
-      messageID = recorded ? undefined : this.#recordPrompt(sessionID, text, attachments)
-      if (recorded) this.#promptAcknowledgements.set(sessionID, { text, received: "" })
+      messageID ??= this.#recordPrompt(sessionID, text, attachments).info.id
+      if (recordedID) this.#promptAcknowledgements.set(sessionID, { text, received: "" })
       this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
       this.#emit("session.updated", sessionID)
     } catch (error) {
       // No request was sent, so nothing would ever settle this turn: leaving it active reads busy forever.
       this.#active.delete(sessionID)
-      if (recorded) this.#promptAcknowledgements.delete(sessionID)
+      if (recordedID) this.#promptAcknowledgements.delete(sessionID)
       throw error
     }
     let completed = false
@@ -2656,7 +2705,7 @@ export class AcpService {
     }).catch((error) => {
       if (this.#turnGenerations.get(sessionID) === generation) {
         const message = turnFailureMessage(error)
-        this.#recordTurnFailure(sessionID, message)
+        this.#recordTurnFailure(sessionID, message, promptNeverDelivered(error) ? messageID : undefined)
         this.#emit("session.error", sessionID, { message })
       }
     }).finally(() => {
@@ -2762,7 +2811,8 @@ export class AcpService {
    * and a turn the adapter started for it is cancelled.
    */
   async #steerPrompt(sessionID, text, attachments, variant, stopped) {
-    const messageID = this.#recordPrompt(sessionID, text, attachments)
+    const row = this.#recordPrompt(sessionID, text, attachments)
+    const messageID = row.info.id
     this.#emit("session.updated", sessionID)
     const generationAtSteer = this.#turnGenerations.get(sessionID)
     let result = null
@@ -2787,18 +2837,18 @@ export class AcpService {
       return { disposition: "steered", messageID }
     }
     if (failed) {
-      if (this.#active.has(sessionID)) return this.#queueSteeredPrompt(sessionID, text, attachments, variant, messageID)
+      if (this.#active.has(sessionID)) return this.#queueSteeredPrompt(sessionID, text, attachments, variant, row)
       // The live turn ended underneath the failed steering request. Keep the recorded message (it
       // now reads as the newest user turn of an idle session) and replay it as a regular turn.
-      this.#startTurn(sessionID, text, true, attachments)
+      this.#startTurn(sessionID, text, messageID, attachments)
       return { disposition: "started", messageID }
     }
     if (result?.outcome === "promptRequired") {
       // The adapter received the request but refused to inject because no turn was running any
       // more. If another turn started meanwhile this input waits behind it; otherwise the message
       // this bridge already recorded is replayed as a regular turn, never recorded a second time.
-      if (this.#active.has(sessionID)) return this.#queueSteeredPrompt(sessionID, text, attachments, variant, messageID)
-      this.#startTurn(sessionID, text, true, attachments)
+      if (this.#active.has(sessionID)) return this.#queueSteeredPrompt(sessionID, text, attachments, variant, row)
+      this.#startTurn(sessionID, text, messageID, attachments)
       return { disposition: "started", messageID }
     }
     if (result?.outcome !== "startedNewTurn") {
@@ -2833,9 +2883,12 @@ export class AcpService {
    * was not delivered. The recorded row must stay - it is what the user sent - and the queued flag
    * is the only state the client reads to show it as waiting instead of as an answered turn.
    */
-  #queueSteeredPrompt(sessionID, text, attachments, variant, messageID) {
+  #queueSteeredPrompt(sessionID, text, attachments, variant, row) {
+    const messageID = row.info.id
+    // Also on the row the queue holds, in case a reload replaced the transcript meanwhile.
+    row.info.queued = true
     const queue = this.#queues.get(sessionID) ?? []
-    queue.push({ text, model: undefined, messageID, attachments, variant })
+    queue.push({ text, model: undefined, messageID, attachments, variant, row })
     this.#queues.set(sessionID, queue)
     this.#setPromptQueued(sessionID, messageID, true)
     this.#emit("session.updated", sessionID)
@@ -2994,14 +3047,22 @@ export class AcpService {
       // The replay below rebuilds the transcript from what the harness stored, which does not yet
       // include this turn's prompt: the adapter refused it. Keep the turn as recorded, and start its
       // reply in a message of its own rather than in the last one the replay produced.
-      const messages = this.#messages.get(sessionID) ?? []
+      // Queued prompts below this turn are not its prompt; the reload keeps them itself.
+      const messages = (this.#messages.get(sessionID) ?? []).filter((message) => !message.info.queued)
       const promptIndex = messages.findLastIndex((message) => message.info.role === "user")
       const turn = promptIndex >= 0 ? messages.slice(promptIndex) : []
       this.#forgetOpenSessions([sessionID])
-      await this.#load(sessionID, true)
+      try {
+        await this.#load(sessionID, true)
+      } catch (loadError) {
+        // The adapter refused the prompt, and now it cannot be sent again.
+        loadError.undelivered = true
+        throw loadError
+      }
       const replayed = this.#messages.get(sessionID) ?? []
       const replayedIDs = new Set(replayed.map((message) => message.info.id))
       this.#messages.set(sessionID, [...replayed, ...turn.filter((message) => !replayedIDs.has(message.info.id))])
+      this.#keepQueuedRows(sessionID)
       this.#chunkMessageIDs.delete(`${sessionID}:user`)
       this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
       // A Stop during the reload ended this turn: sending it now would start it again. The reload
@@ -3022,23 +3083,28 @@ export class AcpService {
    * own assistant message keeps it in the transcript — and in the snapshot — so a failed reply stays
    * distinguishable from a reply that never got recorded.
    */
-  #recordTurnFailure(sessionID, message) {
+  #recordTurnFailure(sessionID, message, undeliveredID) {
     if (typeof message !== "string" || !message.trim()) return
     const messages = this.#messages.get(sessionID) ?? []
     this.#messages.set(sessionID, messages)
-    const streamedID = this.#chunkMessageIDs.get(`${sessionID}:assistant`)
+    const prompt = undeliveredID ? messages.find((item) => item.info.id === undeliveredID) : undefined
+    // A prompt the agent never got has streamed nothing: its failure is a row of its own.
+    const streamedID = prompt ? undefined : this.#chunkMessageIDs.get(`${sessionID}:assistant`)
     let target = streamedID ? messages.find((item) => item.info.id === streamedID) : undefined
-    const weight = target ? transcriptWeight([{ info: target.info }]) : 0
     if (!target) {
       target = {
         info: { id: randomUUID(), role: "assistant", sessionID, time: { created: Date.now() } },
         parts: []
       }
-      messages.push(target)
+      // Above any queued prompts, like a reply: this failure does not answer them.
+      this.#insertLiveMessage(sessionID, messages, target, false)
     }
+    const weight = transcriptWeight([{ info: target.info }])
     target.info.error = { name: "HarnessTurnError", message: message.trim() }
     this.#messages.grow(sessionID, transcriptWeight([{ info: target.info }]) - weight)
-    if (this.#historyLoader?.authoritativeHistory) {
+    if (prompt) {
+      this.#holdUndelivered(sessionID, messages, prompt, target)
+    } else if (this.#historyLoader?.authoritativeHistory) {
       const failures = this.#transientFailureMessageIDs.get(sessionID) ?? new Set()
       failures.add(target.info.id)
       this.#transientFailureMessageIDs.set(sessionID, failures)
@@ -3047,51 +3113,64 @@ export class AcpService {
     this.#persistSnapshot(sessionID)
   }
 
+  /**
+   * Store a failed turn whose prompt never reached the agent, with the delivered prompt it followed,
+   * so that every rebuilt transcript can put it back.
+   */
+  #holdUndelivered(sessionID, messages, prompt, failure) {
+    const earlier = messages.slice(0, messages.indexOf(prompt)).filter(isDeliveredPrompt)
+    const signature = earlier.length ? messageSignature(earlier.at(-1)) : undefined
+    const after = signature === undefined ? undefined
+      : { signature, occurrence: earlier.filter((item) => messageSignature(item) === signature).length }
+    prompt.info.undelivered = true
+    failure.info.undelivered = true
+    const entries = this.#undelivered.get(sessionID) ?? []
+    this.#undelivered.set(sessionID, [...entries, { after, failedAt: Date.now(), rows: [prompt, failure] }])
+    this.#background(sessionID, this.#persistUndelivered())
+  }
+
   async #runNextQueued(sessionID) {
     const queue = this.#queues.get(sessionID)
     if (!queue?.length) return
-    // The entry stays queued while its model is applied, so the session keeps reading busy through
-    // that switch. Shifting first opened an idle gap between the two turns: a client polling status
+    // The entry stays queued while the Session is reopened and its model applied, so it keeps reading
+    // busy through both. Shifting first opened an idle gap between the two turns: a client polling status
     // saw the conversation finish, and a prompt arriving then jumped ahead of the queued one.
     const next = queue[0]
-    const dequeue = () => {
-      queue.shift()
-      if (!queue.length) this.#queues.delete(sessionID)
+    let failure
+    try {
+      // The adapter may have exited since this prompt was queued, taking the Session with it.
+      if (!this.#loaded.has(sessionID)) await this.#withNativeSession(sessionID, () => this.#load(sessionID))
+      // The model is applied on dequeue: doing it on enqueue would switch the model
+      // underneath the turn that was still running.
+      const savedModel = this.#fallbackModelSelections.get(sessionID)
+      const selection = next.model ?? (savedModel ? `${savedModel.providerID}/${savedModel.modelID}` : undefined)
+      // A Stop or an unqueue during the reload withdrew this prompt: leave the model alone.
+      if (selection && this.#queues.get(sessionID)?.[0] === next) await this.setModel(sessionID, selection, next.variant)
+    } catch (error) {
+      failure = error
     }
-    // The model is applied on dequeue: doing it on enqueue would switch the model
-    // underneath the turn that was still running.
-    const savedModel = this.#fallbackModelSelections.get(sessionID)
-    const selection = next.model ?? (savedModel ? `${savedModel.providerID}/${savedModel.modelID}` : undefined)
-    if (selection) {
-      try {
-        await this.setModel(sessionID, selection, next.variant)
-      } catch (error) {
-        // A Stop during the switch discarded the queue; an unqueue removed just this prompt.
-        if (this.#queues.get(sessionID)?.[0] !== next) return this.#resumeQueue(sessionID)
-        dequeue()
-        // No longer waiting: it is a turn now, one that failed before it could start.
-        this.#setPromptQueued(sessionID, next.messageID, false)
-        // The queued user prompt was already recorded when it was enqueued. A model switch refusal
-        // terminates that turn; never run it on the previous model after telling the client it failed.
-        this.#failQueuedPrompt(sessionID, error.message)
-        return
-      }
-    }
+    // A rebuild in progress holds the transcript apart: the row can change only once it is done.
+    while (this.#loads.has(sessionID)) await this.#loads.get(sessionID).promise.catch(() => {})
+    // A Stop meanwhile discarded the queue; an unqueue removed just this prompt.
     if (this.#queues.get(sessionID)?.[0] !== next) return this.#resumeQueue(sessionID)
     // Dequeued first: if announcing it throws, the prompt must not stay queued behind an idle session.
-    dequeue()
+    queue.shift()
+    if (!queue.length) this.#queues.delete(sessionID)
     try {
+      // No longer waiting: it is a turn now, even one that failed before it could start.
       this.#setPromptQueued(sessionID, next.messageID, false)
-      this.#startTurn(sessionID, next.text, true, next.attachments ?? [])
+      // A failed reload or model switch terminates the turn; never run it on the previous model.
+      if (failure) throw failure
+      this.#startTurn(sessionID, next.text, next.messageID, next.attachments ?? [])
     } catch (error) {
-      this.#failQueuedPrompt(sessionID, error.message)
+      this.#failQueuedPrompt(sessionID, next.messageID, turnFailureMessage(error))
     }
   }
 
   /** End a dequeued prompt that could not start as a failed turn, then let the prompts behind it run. */
-  #failQueuedPrompt(sessionID, message) {
+  #failQueuedPrompt(sessionID, messageID, message) {
     try {
-      this.#recordTurnFailure(sessionID, message)
+      this.#recordTurnFailure(sessionID, message, messageID)
       this.#emit("session.error", sessionID, { message })
       this.#emit("session.updated", sessionID)
       this.#persistSnapshot(sessionID)
@@ -3101,7 +3180,7 @@ export class AcpService {
   }
 
   /**
-   * The prompt being started was removed while its model switched. After a Stop nothing is queued
+   * The prompt being started was removed while it was being prepared. After a Stop nothing is queued
    * and this is a no-op; after an unqueue the prompts behind it still have to run.
    */
   #resumeQueue(sessionID) {
@@ -3161,7 +3240,11 @@ export class AcpService {
       if (markLatestTurnInterrupted(messages, sessionID)) this.#emit("message.updated", sessionID)
     }
     this.#clearPermissions(sessionID, { cancel: true })
-    this.#acp.notify("session/cancel", { sessionId: sessionID })
+    try {
+      this.#acp.notify("session/cancel", { sessionId: sessionID })
+    } catch {
+      // The adapter is gone, and the turn with it.
+    }
     this.#emit("session.updated", sessionID)
     this.#persistSnapshot(sessionID)
   }
@@ -3176,6 +3259,7 @@ export class AcpService {
     }
     await this.#deletedSessionIndexWrite
     await this.#titleIndexWrite
+    await this.#undeliveredWrite
   }
 
   /**
@@ -3256,6 +3340,47 @@ export class AcpService {
       await rename(temporary, target)
     })
     this.#titleIndexWrite = writing
+    await writing
+  }
+
+  #undeliveredPath() {
+    return path.join(this.#snapshotDirectory, "undelivered-prompts.json")
+  }
+
+  async #restoreUndelivered() {
+    if (!this.#snapshotDirectory || this.#undeliveredLoaded) return
+    this.#undeliveredLoading ??= this.#readUndelivered().finally(() => { this.#undeliveredLoading = undefined })
+    return this.#undeliveredLoading
+  }
+
+  async #readUndelivered() {
+    try {
+      const state = JSON.parse(await readFile(this.#undeliveredPath(), "utf8"))
+      if (state?.version === 1) {
+        for (const [sessionID, entries] of Object.entries(state.sessions)) {
+          // Anything that failed while the file was being read is newer than it.
+          this.#undelivered.set(sessionID, [...entries, ...this.#undelivered.get(sessionID) ?? []])
+        }
+      }
+    } catch (error) {
+      // An unreadable file is read again later, and never overwritten meanwhile.
+      if (error?.code !== "ENOENT") throw error
+    }
+    this.#undeliveredLoaded = true
+  }
+
+  async #persistUndelivered() {
+    if (!this.#snapshotDirectory) return
+    const writing = this.#undeliveredWrite.catch(() => undefined).then(async () => {
+      await this.#restoreUndelivered()
+      await mkdir(this.#snapshotDirectory, { recursive: true })
+      const target = this.#undeliveredPath()
+      const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`
+      const sessions = Object.fromEntries(this.#undelivered)
+      await writeFile(temporary, JSON.stringify({ version: 1, sessions }), { mode: 0o600 })
+      await rename(temporary, target)
+    })
+    this.#undeliveredWrite = writing
     await writing
   }
 
@@ -3401,6 +3526,7 @@ export class AcpService {
 
   async #readSnapshot(sessionID) {
     await this.#restoreTitleIndex()
+    await this.#restoreUndelivered().catch(() => {})
     try {
       const snapshot = JSON.parse(await readFile(this.#snapshotPath(sessionID), "utf8"))
       if (snapshot?.version !== 1) return
@@ -3604,13 +3730,26 @@ export class AcpService {
     }
   }
 
+  /** Rebuild a Session from the harness, keeping the prompts that only this bridge holds. */
   async #loadSession(sessionID, requireConfigOptions = false, replaceHistory = false) {
+    try {
+      await this.#readSession(sessionID, requireConfigOptions, replaceHistory)
+    } finally {
+      const held = this.#undelivered.get(sessionID)
+      if (held) this.#messages.set(sessionID, withUndelivered(this.#messages.get(sessionID) ?? [], held))
+      this.#keepQueuedRows(sessionID)
+    }
+  }
+
+  async #readSession(sessionID, requireConfigOptions, replaceHistory) {
     const session = this.#sessions.get(sessionID)
     if (!session) throw new Error("Harness session not found")
     this.#touchSession(sessionID)
     await this.#restoreSnapshot(sessionID)
     const authoritativeState = await this.#refreshActionState(sessionID, false)
-    let previousMessages = mergeFragmentedPiSnapshot(this.#messages.get(sessionID) ?? [])
+    // Prompts the agent never got stay out of every merge: no journal or replay holds them.
+    let previousMessages = mergeFragmentedPiSnapshot((this.#messages.get(sessionID) ?? [])
+      .filter((message) => !message.info.queued && !message.info.undelivered))
     const previousTodos = this.#todos.get(sessionID) ?? []
     const previousMessageSnapshot = semanticHistorySignature(previousMessages)
     if (this.#historyLoader) {
@@ -3690,7 +3829,8 @@ export class AcpService {
       }
       this.#rememberSessionConfiguration(sessionID, result)
       await this.#restoreModeChoice(sessionID)
-      const replayedMessages =mergeFragmentedPiSnapshot(this.#messages.get(sessionID) ?? [])
+      const replayedMessages = mergeFragmentedPiSnapshot((this.#messages.get(sessionID) ?? [])
+        .filter((message) => !message.info.queued))
       this.#messages.set(sessionID, chronologicalReplay(this.#replayAuthoritative
         ? carryTurnFailures(previousMessages, authoritativeReplay(previousMessages, replayedMessages))
         : replaceHistory ? replayedMessages : mergeReplay(previousMessages, replayedMessages)))
@@ -3833,7 +3973,7 @@ export class AcpService {
     this.#lastPrompt.set(sessionID, created)
     const messages = this.#messages.get(sessionID) ?? []
     this.#messages.set(sessionID, messages)
-    messages.push({
+    const row = {
       info: { id: messageID, role: "user", sessionID, time: { created }, ...(queued ? { queued: true } : {}) },
       parts: [
         { id: `${messageID}:text`, type: "text", text },
@@ -3845,15 +3985,28 @@ export class AcpService {
           url: `data:${attachment.mime};base64,${attachment.data}`
         }))
       ]
-    })
-    this.#messages.grow(sessionID, transcriptWeight([messages.at(-1)]))
+    }
+    messages.push(row)
+    this.#messages.grow(sessionID, transcriptWeight([row]))
     // The acknowledgement suppresses the harness echoing this prompt back. A queued prompt sets it
     // on dequeue instead: set here, it replaced the running turn's and let that echo through as a
     // duplicate user row below the queued one.
     if (!queued) this.#promptAcknowledgements.set(sessionID, { text, received: "" })
     this.#emit("message.updated", sessionID)
     this.#persistSnapshot(sessionID)
-    return messageID
+    return row
+  }
+
+  /**
+   * Put the queued prompts back below a rebuilt transcript. Replayed messages can carry the time of
+   * the reload, so times are reordered too: clients sort by them.
+   */
+  #keepQueuedRows(sessionID) {
+    const queue = this.#queues.get(sessionID)
+    if (!queue?.length) return
+    const queuedIDs = new Set(queue.map((entry) => entry.messageID))
+    const messages = (this.#messages.get(sessionID) ?? []).filter((message) => !queuedIDs.has(message.info.id))
+    this.#messages.set(sessionID, chronologicalReplay([...messages, ...queue.map((entry) => entry.row)]))
   }
 
   /** Mark a recorded prompt as waiting in the queue, or as no longer waiting once it is dequeued. */

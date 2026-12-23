@@ -329,7 +329,8 @@ the app shows it as a **Queued** row above the composer, and it moves into the c
 starts it. The daemon marks a waiting prompt `queued` in the transcript and reports what it did with each
 prompt (`started`, `queued` or `steered`), so the app never guesses, and the same state survives switching
 Sessions, reloading the app, or a second client. Slash commands always queue. Stopping the session discards
-anything still queued.
+anything still queued. A prompt that fails before it reaches the agent stays in the conversation with its
+error, across reloads and daemon restarts, until the session is deleted.
 
 An agent can also start a turn on its own. Claude Code does this when a background command, subagent or monitor
 it was waiting on finishes: it resumes with no new prompt. The daemon adopts that turn for a session it has
