@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
+import { findAndroidActivationTarget } from "./native-session-attention-android.ts"
 import { desktopAttentionNotification } from "./native-session-attention-notification-presentation.ts"
 
 function event(overrides = {}) {
@@ -93,13 +94,23 @@ test("Attention Inbox enriches only emitted notifications with bounded native me
   assert.match(source, /const existingContext = notificationContextRef\.current\.get\(target\.key\)/)
   assert.match(source, /\.\.\.existingContext,[\s\S]*sessionTitle: target\.title/, "remembering a Session must not discard an already resolved Project label")
   assert.match(source, /subscribeDesktopAttentionActivation/)
-  // Activation resolves by exact identity among every available harness, so a Ready notification
-  // from a harness without questions/permissions (Claude Code) still opens its Session.
-  assert.match(source, /candidate\.machineID === machineID && candidate\.agent\.id === agentID/)
-  assert.match(source, /findSessionTarget\(activation\.machineID, activation\.agentID\)/)
+  // Activation resolves among every available harness, so a Ready notification from a harness
+  // without questions/permissions (Claude Code) still opens its Session.
+  assert.match(source, /findAndroidActivationTarget\(activation, sessionTargetsRef\.current\.values\(\), sourcesRef\.current\)/)
+  assert.match(source, /const target = findSessionTarget\(activation\)/)
   assert.match(source, /agent\.state === "available" && agent\.capabilities\.sessions !== false/)
   assert.match(source, /openAttentionSession\(target, activation\.sessionID\)/)
   assert.doesNotMatch(source, /loadMessagePage|loadMessages|loadTranscript/)
+})
+
+test("a desktop activation resolves only the harness with its exact identity", () => {
+  const target = (machineID, id) => ({ connectionID: "saved", machineID, agent: { id } })
+  const claude = target("machine-1", "claude")
+  const targets = [target("machine-1", "codex"), target("machine-2", "claude"), claude]
+  // The desktop shell reports no connection, unlike an Android deep link.
+  const activation = { machineID: "machine-1", agentID: "claude", sessionID: "session-123" }
+  assert.equal(findAndroidActivationTarget(activation, targets, []), claude)
+  assert.equal(findAndroidActivationTarget({ ...activation, agentID: "pi" }, targets, []), undefined)
 })
 
 test("approval identity comes first and explicit command is distinct from scope", () => {
