@@ -264,6 +264,10 @@ test("cancelling a turn leaves no invented interruption in the transcript", asyn
     const sessionID = (await service.createSession({ directory: "/repo" })).id
     acp.queueTurn({ reasoning: ["Half a thought"], text: ["Never sent"] })
     const running = service.promptAndWait(sessionID, "Prompt 1").catch(() => undefined)
+    // Stop the turn once the agent has it; an earlier Stop drops the prompt before it is sent.
+    for (let attempt = 0; attempt < 100 && !acp.calls("session/prompt").length; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
     service.abort(sessionID)
     await running
 

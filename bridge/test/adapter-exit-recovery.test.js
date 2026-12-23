@@ -92,6 +92,26 @@ test("a Session the adapter lost keeps the prompt and gets its reply as a messag
   ])
 })
 
+test("Stop while a lost Session is reloading does not send the prompt again", async () => {
+  const acp = new ClaudeLikeAcp()
+  await acp.start()
+  const service = new AcpService(acp, { recoverMissingSessionOnPrompt: true, replayAuthoritative: true })
+  await service.messages(SESSION.sessionId)
+
+  acp.open.clear()
+  const request = acp.request.bind(acp)
+  acp.request = async (method, params) => {
+    if (method === "session/load") service.abort(SESSION.sessionId)
+    return request(method, params)
+  }
+  await service.prompt(SESSION.sessionId, "next")
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  assert.equal(acp.loads, 2)
+  assert.equal(acp.replies, 0)
+  assert.equal((await service.messages(SESSION.sessionId)).at(-1).info.interrupted, true)
+})
+
 test("an adapter that dies mid-turn leaves the turn failed, not quietly finished", async () => {
   const acp = new ClaudeLikeAcp()
   await acp.start()

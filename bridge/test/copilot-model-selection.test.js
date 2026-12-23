@@ -126,6 +126,67 @@ test("Copilot Auto selection uses the native command and keeps its acknowledgeme
   }
 })
 
+test("Copilot model command waits for a stopped turn, and another Stop drops the waiting prompt", async () => {
+  const snapshotDirectory = await mkdtemp(path.join(tmpdir(), "copilot-model-stop-"))
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 20))
+  let service
+  try {
+    const acp = new FakeCopilotAcp()
+    const request = acp.request.bind(acp)
+    let release
+    acp.request = async (method, params) => {
+      const result = await request(method, params)
+      if (params.prompt?.[0]?.text === "long task") await new Promise((resolve) => { release = resolve })
+      return result
+    }
+    service = createService(acp, new FakeCopilotCatalog(), snapshotDirectory)
+    await service.createSession({ directory: "/repo" })
+    await service.prompt(SESSION_ID, "long task")
+    await pause()
+    service.abort(SESSION_ID)
+    const dropped = assert.rejects(service.prompt(SESSION_ID, "dropped", "copilot/auto"), /cancelled before it ran/)
+    await pause()
+    service.abort(SESSION_ID)
+    const next = service.prompt(SESSION_ID, "next", "copilot/auto")
+    await pause()
+    assert.deepEqual(modelCommands(acp), [])
+    release()
+    await dropped
+    assert.equal((await next).disposition, "started")
+    assert.deepEqual(modelCommands(acp), ["/model auto"])
+  } finally {
+    await service?.flushSnapshots()
+    await rm(snapshotDirectory, { recursive: true, force: true })
+  }
+})
+
+test("Copilot send answers before the app gives up when a stopped turn never ends", async (t) => {
+  const acp = new FakeCopilotAcp()
+  const request = acp.request.bind(acp)
+  acp.request = async (method, params) => params.prompt?.[0]?.text === "stuck"
+    ? new Promise(() => {})
+    : request(method, params)
+  const service = createService(acp, new FakeCopilotCatalog())
+  await service.createSession({ directory: "/repo" })
+  // Taken before the mock, so it still waits in real time.
+  const realTimeout = setTimeout
+  const pause = () => new Promise((resolve) => realTimeout(resolve, 100))
+  await service.prompt(SESSION_ID, "stuck")
+  await pause()
+  service.abort(SESSION_ID)
+
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  let sent
+  void service.prompt(SESSION_ID, "next", "copilot/auto").then((result) => { sent = result })
+  await pause()
+  assert.deepEqual(modelCommands(acp), [])
+  // Short of the 30 s the phone and desktop apps wait for an answer.
+  t.mock.timers.tick(25_000)
+  await pause()
+  assert.equal(sent?.disposition, "started")
+  assert.deepEqual(modelCommands(acp), ["/model auto"])
+})
+
 test("unknown Copilot model is rejected before sending a native model command", async () => {
   const snapshotDirectory = await mkdtemp(path.join(tmpdir(), "copilot-model-unknown-"))
   let service

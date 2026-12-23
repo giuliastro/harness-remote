@@ -53,6 +53,12 @@ const STEERING_METHOD = "_session/steering"
 // How long a new turn waits for the agent to answer the session/prompt of a turn that was stopped
 // or timed out. Bounded so an agent that never answers cannot block the session for good.
 const PREVIOUS_TURN_WAIT_MS = 30_000
+// The same wait before Copilot's `/model` command holds the client's send request open, and the
+// phone and desktop apps give up on a request after 30 s, so this one ends sooner.
+const MODEL_COMMAND_WAIT_MS = 20_000
+// Carries a code so the daemon answers 409 for the user's own Stop rather than 500.
+const cancelledBeforeRun = () =>
+  Object.assign(new Error("Prompt was cancelled before it ran"), { code: "session_prompt_rejected" })
 
 const MID_TURN_PROMPT_POLICIES = new Set(["queue", "steer"])
 
@@ -803,6 +809,9 @@ export class AcpService {
   #promptGates = new Map()
   #midTurnPrompt
   #cancelledSessions = new Set()
+  // Stops per Session, so work that awaits can tell one arrived meanwhile. `#cancelledSessions`
+  // cannot: it stays set until the next turn, and is dropped with the Session's transcript.
+  #stops = new Map()
   #promptedSessions = new Set()
   #chunkMessageIDs = new Map()
   // Native Sessions hold a harness process (and, for Claude Code, its MCP servers) for as long as
@@ -2222,10 +2231,12 @@ export class AcpService {
    * sent meanwhile waits for it rather than racing it, and one already starting makes it busy.
    */
   invokeAction(sessionID, actionID) {
-    return this.#serializePrompt(sessionID, () => this.#invokeAction(sessionID, actionID))
+    // As for a prompt: a Stop drops an action that was asked for but not yet sent.
+    const stopped = this.#watchForStop(sessionID)
+    return this.#serializePrompt(sessionID, () => this.#invokeAction(sessionID, actionID, stopped))
   }
 
-  async #invokeAction(sessionID, actionID) {
+  async #invokeAction(sessionID, actionID, stopped) {
     const available = await this.actions(sessionID)
     if (!available.some((action) => action.id === actionID)) throw new Error(`Harness action is not available: ${actionID}`)
     if (!available.some((action) => action.id === actionID && action.enabled)) throw new Error(`Harness action is disabled: ${actionID}`)
@@ -2238,6 +2249,7 @@ export class AcpService {
     // Same as a rename: an agent still closing a stopped turn would receive the command inside it.
     const previous = this.#promptsInFlight.get(sessionID)
     if (previous) await settleWithin(previous, PREVIOUS_TURN_WAIT_MS)
+    if (stopped()) throw cancelledBeforeRun()
 
     const beforeState = this.#authoritativeActionStates.get(sessionID)
     this.#ownedSessions.add(sessionID)
@@ -2342,6 +2354,13 @@ export class AcpService {
         const commands = await this.commands(sessionID)
         if (!commands.some((command) => command.name === this.#fallbackModelCommand)) {
           throw new Error("The harness does not advertise its native model-selection command")
+        }
+        // The command is a prompt too: like any other, it waits for a stopped turn to end.
+        const previous = this.#promptsInFlight.get(sessionID)
+        if (previous) {
+          const stopped = this.#watchForStop(sessionID)
+          await settleWithin(previous, MODEL_COMMAND_WAIT_MS)
+          if (stopped()) throw cancelledBeforeRun()
         }
         const reply = { chunks: [], configurationUpdated: false }
         this.#modelCommandReplies.set(sessionID, reply)
@@ -2457,10 +2476,19 @@ export class AcpService {
    *
    * Resolves with what happened to the prompt, so a client never has to infer it:
    * `{ disposition: "started" | "queued" | "steered", messageID }`.
+   * Rejects when a Stop arrived before the prompt reached the agent.
    */
   async prompt(sessionID, text, model, attachments = [], variant) {
+    // Watched from here, not from when the gate opens: a Stop drops every prompt already sent.
+    const stopped = this.#watchForStop(sessionID)
     return this.#serializePrompt(sessionID, () =>
-      this.#withNativeSession(sessionID, () => this.#prompt(sessionID, text, model, attachments, variant)))
+      this.#withNativeSession(sessionID, () => this.#prompt(sessionID, text, model, attachments, variant, stopped)))
+  }
+
+  /** Returns a check for whether the Session was stopped after this call. */
+  #watchForStop(sessionID) {
+    const before = this.#stops.get(sessionID)
+    return () => this.#stops.get(sessionID) !== before
   }
 
   /**
@@ -2487,7 +2515,7 @@ export class AcpService {
     return this.#acp.withSession(sessionID, this.#sessions.get(sessionID)?.cwd, operation)
   }
 
-  async #prompt(sessionID, text, model, attachments, variant) {
+  async #prompt(sessionID, text, model, attachments, variant, stopped) {
     // Refuse before touching the session: an agent that never advertised image support
     // would reject the block mid-turn, which reads as a failed prompt rather than a
     // rejected attachment.
@@ -2507,6 +2535,7 @@ export class AcpService {
       await this.#load(sessionID)
     }
     await this.#requireSessionDirectory(this.#sessions.get(sessionID))
+    if (stopped()) throw cancelledBeforeRun()
     this.#resetActionsForSessionChange(sessionID)
     // A non-empty queue without an active turn is a queued prompt applying its model before it
     // starts; a new prompt waits behind it rather than overtaking it.
@@ -2517,7 +2546,7 @@ export class AcpService {
         && !this.#turnsWaitingForPrevious.has(sessionID)) {
         // A harness that documents taking input while working gets the prompt immediately instead of
         // the queue. Slash commands must run as their own turn, so they keep the queue even here.
-        return this.#steerPrompt(sessionID, text, attachments, variant)
+        return this.#steerPrompt(sessionID, text, attachments, variant, stopped)
       }
       // Not acknowledged yet: the running turn may still echo its own prompt, and this one reaches
       // the harness only when it is dequeued (see #startTurn).
@@ -2531,6 +2560,7 @@ export class AcpService {
     const savedModel = this.#fallbackModelSelections.get(sessionID)
     const selection = model ?? (savedModel ? `${savedModel.providerID}/${savedModel.modelID}` : undefined)
     if (selection) await this.setModel(sessionID, selection, variant)
+    if (stopped()) throw cancelledBeforeRun()
     return { disposition: "started", messageID: this.#startTurn(sessionID, text, false, attachments) }
   }
 
@@ -2561,7 +2591,7 @@ export class AcpService {
           return finish(new Error("Harness session was deleted"))
         }
         const ran = this.#messages.get(sessionID)?.some((message) => message.info.id === messageID && !message.info.queued)
-        finish(ran ? undefined : new Error("Prompt was cancelled before it ran"))
+        finish(ran ? undefined : cancelledBeforeRun())
       }
       const unsubscribe = this.subscribe((event) => {
         if (event.sessionId !== sessionID) return
@@ -2727,18 +2757,36 @@ export class AcpService {
    * - error: an adapter that predates steering refuses the method, and an adapter can refuse the
    *   input itself. The recorded prompt then joins the ordinary queue - the message id stays, so
    *   nothing is redelivered twice.
+   *
+   * A Stop while the request is pending overrides all of these: an undelivered prompt is not started,
+   * and a turn the adapter started for it is cancelled.
    */
-  async #steerPrompt(sessionID, text, attachments, variant) {
+  async #steerPrompt(sessionID, text, attachments, variant, stopped) {
     const messageID = this.#recordPrompt(sessionID, text, attachments)
     this.#emit("session.updated", sessionID)
     const generationAtSteer = this.#turnGenerations.get(sessionID)
     let result = null
+    let failed = false
     try {
       result = await this.#acp.request(STEERING_METHOD, {
         sessionId: sessionID,
         prompt: this.#promptBlocks(text, attachments)
       }, 300_000)
-    } catch (error) {
+    } catch {
+      failed = true
+    }
+    if (stopped()) {
+      // Never delivered. The row stays, under the Stop's interrupted marker: clients already show it
+      // as a turn, and would go on showing it if it were removed here.
+      if (failed || result?.outcome === "promptRequired") throw cancelledBeforeRun()
+      // The adapter may have started this turn after it had already handled the Stop.
+      if (result?.outcome === "startedNewTurn") {
+        this.#clearPermissions(sessionID, { cancel: true })
+        this.#acp.notify("session/cancel", { sessionId: sessionID })
+      }
+      return { disposition: "steered", messageID }
+    }
+    if (failed) {
       if (this.#active.has(sessionID)) return this.#queueSteeredPrompt(sessionID, text, attachments, variant, messageID)
       // The live turn ended underneath the failed steering request. Keep the recorded message (it
       // now reads as the newest user turn of an idle session) and replay it as a regular turn.
@@ -2764,7 +2812,7 @@ export class AcpService {
     // session/prompt response can still be on its way here. Waiting for its teardown to be registered
     // was a race; the generation is what decides instead. Unchanged since the steering request, the
     // turn being replaced is the one that just ended, and bumping the generation below makes its late
-    // teardown a no-op. A Stop or another turn started meanwhile changed it, and owns the session.
+    // teardown a no-op. Another turn started meanwhile changed it, and owns the session.
     if (this.#turnGenerations.get(sessionID) !== generationAtSteer) return { disposition: "steered", messageID }
     const generation = (this.#turnGenerations.get(sessionID) ?? 0) + 1
     this.#turnGenerations.set(sessionID, generation)
@@ -2938,6 +2986,7 @@ export class AcpService {
   }
 
   async #requestPromptWithRecovery(sessionID, params) {
+    const stopped = this.#watchForStop(sessionID)
     try {
       return await this.#acp.request("session/prompt", params, 300_000)
     } catch (error) {
@@ -2955,7 +3004,14 @@ export class AcpService {
       this.#messages.set(sessionID, [...replayed, ...turn.filter((message) => !replayedIDs.has(message.info.id))])
       this.#chunkMessageIDs.delete(`${sessionID}:user`)
       this.#chunkMessageIDs.delete(`${sessionID}:assistant`)
+      // A Stop during the reload ended this turn: sending it now would start it again. The reload
+      // also replaced the transcript the Stop had marked, so it is marked again.
+      if (stopped()) {
+        markLatestTurnInterrupted(this.#messages.get(sessionID), sessionID)
+        this.#persistSnapshot(sessionID)
+      }
       this.#emit("message.updated", sessionID)
+      if (stopped()) return undefined
       return this.#acp.request("session/prompt", params, 300_000)
     }
   }
@@ -3091,6 +3147,7 @@ export class AcpService {
     const wasActive = this.#active.has(sessionID)
     this.#turnGenerations.set(sessionID, (this.#turnGenerations.get(sessionID) ?? 0) + 1)
     this.#cancelledSessions.add(sessionID)
+    this.#stops.set(sessionID, (this.#stops.get(sessionID) ?? 0) + 1)
     this.#piNativeActivity.delete(sessionID)
     this.#turnResponseObserved.delete(sessionID)
     this.#active.delete(sessionID)
