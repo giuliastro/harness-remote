@@ -161,12 +161,13 @@ export function markPendingNativeSessionPromptAccepted(target: NativeSessionSurf
   clearPendingNativeSessionPrompt(target)
 }
 
-function parseStatus(data: unknown): NativeSessionPromptStatus {
-  if (data && typeof data === "object") {
-    const value = (data as { status?: unknown }).status
+function parseStatus(data: unknown, httpStatus: number): NativeSessionPromptStatus {
+  if (data && typeof data === "object" && "status" in data) {
+    const value = data.status
     if (value === "accepted" || value === "pending" || value === "uncertain") return value
   }
-  return "accepted"
+  // The daemon sends 202 only for an unconfirmed delivery, so losing its body must not read as accepted.
+  return httpStatus === 202 ? "uncertain" : "accepted"
 }
 
 function errorDetail(body: unknown, status: number): string {
@@ -248,7 +249,7 @@ export async function sendNativeSessionPrompt(
       }
       throw new Error(result.error.message)
     }
-    status = parseStatus(result.response.data)
+    status = parseStatus(result.response.data, result.response.status)
     outcome = parseDisposition(result.response.data)
   } else {
     const headers: Record<string, string> = {
@@ -277,7 +278,7 @@ export async function sendNativeSessionPrompt(
         clearPendingNativeSessionPrompt(target)
         throw new Error(errorDetail(response.data, response.status))
       }
-      status = parseStatus(response.data)
+      status = parseStatus(response.data, response.status)
       outcome = parseDisposition(response.data)
     } else {
       let response: Response
@@ -295,7 +296,7 @@ export async function sendNativeSessionPrompt(
         clearPendingNativeSessionPrompt(target)
         throw new Error(errorDetail(data, response.status))
       }
-      status = parseStatus(data)
+      status = parseStatus(data, response.status)
       outcome = parseDisposition(data)
     }
   }
@@ -404,7 +405,7 @@ export async function sendNativeSessionCommand(
       if (result.error.code === "http" && Number(result.error.status) >= 400) clearPendingNativeSessionCommand(target)
       throw new Error(result.error.message)
     }
-    status = parseStatus(result.response.data)
+    status = parseStatus(result.response.data, result.response.status)
     outcome = parseDisposition(result.response.data)
   } else {
     const headers: Record<string, string> = {
@@ -433,7 +434,7 @@ export async function sendNativeSessionCommand(
         clearPendingNativeSessionCommand(target)
         throw new Error(errorDetail(response.data, response.status))
       }
-      status = parseStatus(response.data)
+      status = parseStatus(response.data, response.status)
       outcome = parseDisposition(response.data)
     } else {
       let response: Response
@@ -451,7 +452,7 @@ export async function sendNativeSessionCommand(
         clearPendingNativeSessionCommand(target)
         throw new Error(errorDetail(data, response.status))
       }
-      status = parseStatus(data)
+      status = parseStatus(data, response.status)
       outcome = parseDisposition(data)
     }
   }
