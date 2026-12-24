@@ -32,10 +32,14 @@ jobs:
     # A release commit is immediately followed by a v* tag on the same SHA. Build it only for the
     # tag: starting the main copy and cancelling it later leaves the main commit looking failed even
     # though the release build itself is healthy. Manual runs are always allowed.
+    # A v* tag attaches its artifacts to the release, so it builds only when the maintainer's
+    # accounts or cut-release-tag (github-actions[bot]) pushed or dispatched it.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/v') ||
-      !startsWith(github.event.head_commit.message, 'Release Harness Remote ')
+      (!startsWith(github.ref, 'refs/tags/v') ||
+        contains(fromJSON('["giuliastro", "gervaso-assistant", "github-actions[bot]"]'), github.actor)) &&
+      (github.event_name == 'workflow_dispatch' ||
+        startsWith(github.ref, 'refs/tags/v') ||
+        !startsWith(github.event.head_commit.message, 'Release Harness Remote '))
     name: Package ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
