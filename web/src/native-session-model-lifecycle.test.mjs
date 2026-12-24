@@ -285,28 +285,110 @@ assert.equal(sent[1].body.arguments, 'now')
 assert.deepEqual(sent[1].body.model, { providerID: 'anthropic', modelID: 'claude-opus-4-8' })
 assert.equal(sent[1].body.variant, 'high')
 
-// --- 11. Stop retries keep per-turn mutation identity without swallowing a later turn ------------
+// --- 11. Every Stop tap is a new request, and an unconfirmed reply never reads as accepted -------
+const stopIDs = () => new Set(sent.map((request) => request.body.clientRequestId))
 sent.length = 0
 responder = () => { throw new TypeError('network down') }
 await assert.rejects(stopNativeSession(transportTarget, 'turn-1'), /Stop delivery status is unknown/)
 assert.equal(sent.length, 1)
-const ambiguousStopID = sent[0].body.clientRequestId
-assert.ok(ambiguousStopID)
+assert.ok(sent[0].body.clientRequestId)
 assert.equal(sent[0].body.operationToken, 'turn-1')
 assert.equal(sent[0].body.directory, '/repo')
-const stopTransportRequest = new URL(sent[0].url)
-assert.equal(stopTransportRequest.pathname, '/v1/agents/pi/session/s1%2Ftransport/stop')
+assert.equal(new URL(sent[0].url).pathname, '/v1/agents/pi/session/s1%2Ftransport/stop')
 
-responder = () => new Response(JSON.stringify({ status: 'accepted' }), { status: 200 })
+// The daemon answers a repeated id from its ledger without calling the agent.
+responder = () => new Response(JSON.stringify({ status: 'uncertain' }), { status: 202 })
+assert.equal((await stopNativeSession(transportTarget, 'turn-1')).status, 'uncertain')
 const retriedStop = await stopNativeSession(transportTarget, 'turn-1')
-assert.equal(sent.length, 2)
-assert.equal(sent[1].body.clientRequestId, ambiguousStopID, 'retrying the same turn must reuse the durable Stop request id')
-assert.equal(retriedStop.clientRequestId, ambiguousStopID)
+assert.equal(sent[2].body.clientRequestId, retriedStop.clientRequestId)
+assert.equal(stopIDs().size, 3, 'every Stop tap must reach the agent')
 
-const nextTurnStop = await stopNativeSession(transportTarget, 'turn-2')
-assert.equal(sent.length, 3)
-assert.equal(sent[2].body.operationToken, 'turn-2')
-assert.equal(sent[2].body.clientRequestId, nextTurnStop.clientRequestId)
-assert.notEqual(nextTurnStop.clientRequestId, ambiguousStopID, 'a later user turn must receive a fresh Stop mutation identity')
+responder = () => {
+  const response = new Response('', { status: 202 })
+  response.text = async () => { throw new TypeError('connection reset') }
+  return response
+}
+assert.equal((await stopNativeSession(transportTarget, 'turn-1')).status, 'uncertain', 'a 202 whose body is lost is not accepted')
+
+// --- 12. Desktop and Android send Stop through their own transports -------------------------------
+const { syncDesktopProfiles } = await import('./desktopBridge.ts')
+const desktopStopIDs = []
+let desktopResult
+const desktopBridgeMock = {
+  platform: { isDesktop: true },
+  replaceProfiles: async (_profiles, revision) => ({ revision }),
+  request: async (_profileID, request) => {
+    desktopStopIDs.push(request.body.clientRequestId)
+    return desktopResult
+  }
+}
+globalThis.window.harnessDesktop = desktopBridgeMock
+await syncDesktopProfiles([{ id: 'desktop', config: transportTarget.config }])
+desktopResult = { ok: false, error: { code: 'timeout', message: 'Request timed out' } }
+await assert.rejects(stopNativeSession(transportTarget, 'turn-1'), /Request timed out/)
+// The desktop transport hands back `true` for an empty body.
+desktopResult = { ok: true, response: { status: 202, data: true, headers: {} } }
+assert.equal((await stopNativeSession(transportTarget, 'turn-1')).status, 'uncertain')
+desktopResult = { ok: true, response: { status: 200, data: { status: 'accepted' }, headers: {} } }
+assert.equal((await stopNativeSession(transportTarget, 'turn-1')).status, 'accepted')
+assert.equal(new Set(desktopStopIDs).size, 3, 'every desktop Stop tap must reach the agent')
+delete globalThis.window.harnessDesktop
+
+const { Capacitor } = await import('@capacitor/core')
+const isNativePlatform = Capacitor.isNativePlatform
+Capacitor.isNativePlatform = () => true
+let usedCapacitor = false
+sent.length = 0
+responder = () => {
+  const response = new Response(JSON.stringify({ status: 'pending' }), { status: 202, headers: { 'content-type': 'application/json' } })
+  const json = response.json.bind(response)
+  // Only CapacitorHttp reads `.json()`; the browser path reads `.text()`.
+  response.json = () => { usedCapacitor = true; return json() }
+  return response
+}
+assert.equal((await stopNativeSession(transportTarget, 'turn-1')).status, 'pending')
+assert.ok(usedCapacitor, 'the Android case must run the CapacitorHttp branch')
+responder = () => new Response('', { status: 202 })
+assert.equal((await stopNativeSession(transportTarget, 'turn-1')).status, 'uncertain')
+responder = () => new Response(JSON.stringify({ error: 'refused' }), { status: 409 })
+await assert.rejects(stopNativeSession(transportTarget, 'turn-1'), /refused/)
+responder = () => { throw new TypeError('network down') }
+await assert.rejects(stopNativeSession(transportTarget, 'turn-1'), /Stop delivery status is unknown/)
+assert.equal(stopIDs().size, 4, 'every Android Stop tap must reach the agent')
+Capacitor.isNativePlatform = isNativePlatform
+
+// --- 13. A 202 without a status is unconfirmed for every mutation on every transport --------------
+const { sendCrossMachineFirstPrompt } = await import('./cross-machine-first-prompt.ts')
+const { handoffNativeSession } = await import('./native-session-handoff.ts')
+const mutations = {
+  prompt: (session) => sendNativeSessionPrompt(session, 'unconfirmed', MODEL_X),
+  command: (session) => sendNativeSessionCommand(session, 'compact', '', MODEL_X),
+  'first prompt': (session) => sendCrossMachineFirstPrompt({ target: session, clientRequestId: 'first-1', text: 'unconfirmed', transferredContext: '' }),
+  handoff: (session) => handoffNativeSession(session, 'omp')
+}
+const transports = {
+  browser: () => {},
+  desktop: () => { globalThis.window.harnessDesktop = desktopBridgeMock },
+  android: () => { Capacitor.isNativePlatform = () => true }
+}
+const reply = (status) => {
+  responder = () => new Response('', { status })
+  desktopResult = { ok: true, response: { status, data: true, headers: {} } }
+}
+for (const [transport, enter] of Object.entries(transports)) {
+  enter()
+  for (const [mutation, send] of Object.entries(mutations)) {
+    const session = target({ sessionID: `${transport} ${mutation}` })
+    reply(202)
+    const unconfirmed = await send(session)
+    assert.equal(unconfirmed.status, 'uncertain', `${transport} ${mutation}: 202 without a body`)
+    reply(200)
+    const retried = await send(session)
+    assert.equal(retried.status, 'accepted', `${transport} ${mutation}: 200 without a body`)
+    assert.equal(retried.clientRequestId, unconfirmed.clientRequestId, `${transport} ${mutation}: the retry must reuse the id`)
+  }
+  delete globalThis.window.harnessDesktop
+  Capacitor.isNativePlatform = isNativePlatform
+}
 
 console.log('native-session model lifecycle regressions: OK')

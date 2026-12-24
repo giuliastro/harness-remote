@@ -1188,7 +1188,7 @@ function nativeConversationController(entry: NativeConversationEntry): Conversat
       const operationToken = latestTurn?.id || entry.target.sessionID
       const result = await stopNativeSession(entry.target, operationToken)
       if (result.status !== "accepted") {
-        throw new Error(`Stop delivery is ${result.status}. The existing native cancel request will be reconciled instead of repeated.`)
+        throw new Error(`Stop delivery is ${result.status}. Tap Stop again if the agent is still running.`)
       }
       entry.forcedStatus = "cancelled"
       entry.error = null

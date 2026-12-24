@@ -29,6 +29,7 @@ import org.junit.runner.RunWith;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -74,6 +75,10 @@ public class BackgroundAttentionServiceTest {
         server.close();
         forceIdle(false);
         waitFor("service stopped", () -> !BackgroundAttentionStatus.running, 5_000);
+        // A test may post notifications the service does not own and so does not cancel.
+        ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).cancelAll();
+        context.getSharedPreferences(AttentionNotificationCenter.REPORTERS_PREFERENCES, Context.MODE_PRIVATE)
+            .edit().clear().commit();
     }
 
     @Test
@@ -241,6 +246,7 @@ public class BackgroundAttentionServiceTest {
             assertEquals(FakeMachineServer.MACHINE_ID, data.getQueryParameter("machineID"));
             assertEquals(FakeMachineServer.AGENT_ID, data.getQueryParameter("agentID"));
             assertEquals("session-1", data.getQueryParameter("sessionID"));
+            assertEquals(FakeMachineServer.MACHINE_ID, data.getQueryParameter("connectionID"));
             InstrumentationRegistry.getInstrumentation().runOnMainSync(activity::finish);
         } finally {
             InstrumentationRegistry.getInstrumentation().removeMonitor(monitor);
@@ -404,7 +410,11 @@ public class BackgroundAttentionServiceTest {
         server.sendEvent(sessionStatus("session-1", "busy"));
         server.sendEvent(sessionIdle("session-1"));
         Thread.sleep(700);
-        assertEquals(0, attentionNotificationCount(context.getString(R.string.hr_outcome_ready_title)));
+        String readyTitle = context.getString(R.string.hr_outcome_ready_title);
+        assertEquals(0, attentionNotificationCount(readyTitle));
+
+        server.sendEvent(permissionReplied("perm-outcome"));
+        waitFor("held Ready posted once answered", () -> attentionNotificationCount(readyTitle) == 1, 8_000);
     }
 
     @Test
@@ -487,6 +497,123 @@ public class BackgroundAttentionServiceTest {
         reject.actionIntent.send();
         assertEquals("{\"reply\":\"reject\"}", server.permissionReplies.poll(5, TimeUnit.SECONDS));
         waitFor("permission notification cleared after deny", () -> attentionNotificationCount(permissionTitle) == 0, 5_000);
+    }
+
+    @Test
+    public void followsThePendingListForAcpPermissionEvents() throws Exception {
+        String title = context.getString(R.string.hr_attention_permission_title);
+        server.transport = "acp";
+        server.pendingPermissions = acpPending("acp-offline");
+        // Left behind by a killed process: this center's memory is gone, the notification is not.
+        leaveBehind("acp-stale", "Stale request", FakeMachineServer.MACHINE_ID);
+        startService();
+        waitFor("stale request replaced by the pending one", () -> attentionNotificationCount(title) == 1
+            && notificationBody(attentionNotification(title)).contains("Run tests"), 15_000);
+        assertTrue(notificationBody(attentionNotification(title)).contains("npm test"));
+
+        server.pendingPermissions = "[]";
+        server.sendEvent("{\"type\":\"permission.replied\",\"sessionId\":\"session-1\"}");
+        waitFor("answered request cleared", () -> attentionNotificationCount(title) == 0, 5_000);
+
+        server.pendingPermissions = acpPending("acp-live");
+        server.sendEvent("{\"type\":\"permission.asked\",\"sessionId\":\"session-1\"}");
+        waitFor("live request posted", () -> attentionNotificationCount(title) == 1, 5_000);
+
+        server.pendingPermissions = "[]";
+        server.dropStreams();
+        waitFor("request answered while disconnected cleared", () -> attentionNotificationCount(title) == 0, 20_000);
+    }
+
+    @Test
+    public void aListClearsOnlyWhatItsOwnConnectionReported() throws Exception {
+        String title = context.getString(R.string.hr_attention_permission_title);
+        // Another saved daemon that reports the same machine ID and is out of reach right now.
+        BackgroundAttentionConfig.save(context, Arrays.asList(machine(),
+            new BackgroundAttentionConfig.Machine("other-connection", "Other", "http://127.0.0.1:9", "u", "p")));
+        leaveBehind("acp-other", "Other daemon", "other-connection");
+        server.transport = "acp";
+        server.pendingPermissions = acpPending("acp-own");
+        startService();
+        waitFor("own request posted", () -> attentionNotificationCount(title) == 2, 15_000);
+
+        server.pendingPermissions = "[]";
+        server.sendEvent("{\"type\":\"permission.replied\",\"sessionId\":\"session-1\"}");
+        waitFor("own request cleared", () -> attentionNotificationCount(title) == 1, 5_000);
+        assertTrue(notificationBody(attentionNotification(title)).contains("Other daemon"));
+    }
+
+    @Test
+    public void clearsRequestsOfAnUnavailableAcpAgent() throws Exception {
+        String title = context.getString(R.string.hr_attention_permission_title);
+        server.transport = "acp";
+        server.state = "unavailable";
+        leaveBehind("acp-died", "Died with its agent", FakeMachineServer.MACHINE_ID);
+        waitFor("left notification", () -> attentionNotificationCount(title) == 1, 5_000);
+        startService();
+        waitFor("request of the dead agent cleared", () -> attentionNotificationCount(title) == 0, 15_000);
+    }
+
+    @Test
+    public void aSecondConnectionCanClearWhatAKilledProcessLeft() throws Exception {
+        String title = context.getString(R.string.hr_attention_permission_title);
+        leaveBehind("acp-shared", "Shared", "first");
+        leaveBehind("acp-shared", "Shared", "second");
+        waitFor("left notification", () -> attentionNotificationCount(title) == 1, 5_000);
+
+        new AttentionNotificationCenter(context).syncPending(
+            "second", FakeMachineServer.MACHINE_ID, FakeMachineServer.AGENT_ID,
+            AttentionRequest.Kind.PERMISSION, Collections.emptyList(), null);
+        waitFor("cleared by the other reporter", () -> attentionNotificationCount(title) == 0, 5_000);
+    }
+
+    @Test
+    public void removingAConnectionClearsWhatOnlyItHadReported() throws Exception {
+        String title = context.getString(R.string.hr_attention_permission_title);
+        leaveBehind("acp-orphan", "Orphan", "removed");
+        waitFor("left notification", () -> attentionNotificationCount(title) == 1, 5_000);
+        startService();
+        waitFor("orphan cleared", () -> attentionNotificationCount(title) == 0, 15_000);
+    }
+
+    @Test
+    public void loadsQuestionsAskedWhileAwayAndClearsAnsweredOnes() throws Exception {
+        String title = context.getString(R.string.hr_attention_question_title);
+        server.pendingQuestions = "{\"directories\":[\"/work\"],\"items\":[{\"id\":\"q-away\","
+            + "\"sessionID\":\"session-1\",\"directory\":\"/work\","
+            + "\"questions\":[{\"question\":\"Which branch?\",\"header\":\"Branch\"}]}]}";
+        startService();
+        waitFor("question asked while away", () -> attentionNotificationCount(title) == 1, 15_000);
+        assertTrue(notificationBody(attentionNotification(title)).contains("Which branch?"));
+
+        server.pendingQuestions = "{\"directories\":[\"/work\"],\"items\":[]}";
+        server.dropStreams();
+        waitFor("answered question cleared", () -> attentionNotificationCount(title) == 0, 20_000);
+    }
+
+    @Test
+    public void aRestartedOpenCodeClearsTheCardsOfTheOldOne() throws Exception {
+        String title = context.getString(R.string.hr_attention_question_title);
+        startService();
+        waitFor("machine connected", () -> BackgroundAttentionStatus.isMachineConnected(FakeMachineServer.MACHINE_ID), 15_000);
+        server.sendEvent(questionAsked("q-before-restart"));
+        waitFor("question notification", () -> attentionNotificationCount(title) == 1, 5_000);
+
+        // The new process has loaded no directory, and the daemon vouches that nothing is pending.
+        server.pendingQuestions = "{\"directories\":[],\"items\":[],\"complete\":true}";
+        server.sendEvent("{\"payload\":{\"type\":\"server.connected\",\"properties\":{}}}");
+        waitFor("old question cleared", () -> attentionNotificationCount(title) == 0, 5_000);
+    }
+
+    private void leaveBehind(String id, String permission, String connectionID) {
+        new AttentionNotificationCenter(context).show(AttentionEventParser.parsePending(
+            FakeMachineServer.MACHINE_ID, "Test Machine", FakeMachineServer.AGENT_ID, "OpenCode",
+            AttentionRequest.Kind.PERMISSION, acpPending(id).replace("Run tests", permission)
+        ).requests.get(0), connectionID);
+    }
+
+    private static String acpPending(String id) {
+        return "[{\"id\":\"" + id + "\",\"sessionID\":\"session-1\",\"permission\":\"Run tests\","
+            + "\"patterns\":[],\"metadata\":{\"command\":\"npm test\"},\"always\":[]}]";
     }
 
     private static Notification.Action notificationAction(Notification notification, String title) {

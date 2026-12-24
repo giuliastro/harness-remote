@@ -83,12 +83,14 @@ function errorDetail(body: unknown, status: number): string {
   return `HTTP ${status}`
 }
 
-function responseData(value: unknown): { status: NativeSessionHandoffStatus; result?: NativeSessionHandoffResult } {
-  if (!value || typeof value !== "object") return { status: "accepted" }
+function responseData(value: unknown, httpStatus: number): { status: NativeSessionHandoffStatus; result?: NativeSessionHandoffResult } {
+  // The daemon sends 202 only for an unconfirmed handoff, so losing its body must not read as accepted.
+  const unstated: NativeSessionHandoffStatus = httpStatus === 202 ? "uncertain" : "accepted"
+  if (!value || typeof value !== "object") return { status: unstated }
   const body = value as { status?: unknown; result?: unknown }
   const status = body.status === "pending" || body.status === "uncertain" || body.status === "accepted"
     ? body.status
-    : "accepted"
+    : unstated
   const candidate = body.result as NativeSessionHandoffResult | undefined
   if (!candidate?.target?.agentID || !candidate.target.sessionID || !candidate.target.machineID) return { status }
   return { status, result: candidate }
@@ -152,7 +154,7 @@ export async function handoffNativeSession(
       if (result.error.code === "http" && status >= 400 && status < 500) clearPending(source)
       throw new Error(result.error.message)
     }
-    parsed = responseData(result.response.data)
+    parsed = responseData(result.response.data, result.response.status)
   } else {
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -180,7 +182,7 @@ export async function handoffNativeSession(
         if (response.status < 500) clearPending(source)
         throw new Error(errorDetail(response.data, response.status))
       }
-      parsed = responseData(response.data)
+      parsed = responseData(response.data, response.status)
     } else {
       let response: Response
       try {
@@ -197,7 +199,7 @@ export async function handoffNativeSession(
         if (response.status < 500) clearPending(source)
         throw new Error(errorDetail(data, response.status))
       }
-      parsed = responseData(data)
+      parsed = responseData(data, response.status)
     }
   }
 

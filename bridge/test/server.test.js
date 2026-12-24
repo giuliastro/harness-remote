@@ -1299,6 +1299,34 @@ test("uses extension revisions and availability as authoritative action state", 
   assert.equal(noOp.applied, false, "a fresh explicit extension result must report a no-op")
 })
 
+test("Stop drops an action still waiting for a stopped turn, not one asked for afterwards", async () => {
+  const acp = new ExtensionActionAcp()
+  acp.notify = () => {}
+  const request = acp.request.bind(acp)
+  let release
+  acp.request = async (method, params) => {
+    const result = await request(method, params)
+    if (params?.prompt?.[0]?.text === "long task") await new Promise((resolve) => { release = resolve })
+    return result
+  }
+  const provider = { id: "undo", requiredCommands: ["undo"], actions: [{ id: "undo", command: "undo", enabledByDefault: true }] }
+  const service = new AcpService(acp, { actionProviders: [provider] })
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  await service.prompt("session-1", "long task")
+  await pause()
+  service.abort("session-1")
+  const dropped = assert.rejects(service.invokeAction("session-1", "undo"), /cancelled before it ran/)
+  await pause()
+  service.abort("session-1")
+  release()
+  await dropped
+  assert.deepEqual(acp.prompts, ["long task"])
+
+  await service.invokeAction("session-1", "undo")
+  assert.deepEqual(acp.prompts, ["long task", "/undo"])
+})
+
 test("loads an external session from the extension-selected tree leaf", async () => {
   const acp = new ExtensionActionAcp()
   let selectedLeaf

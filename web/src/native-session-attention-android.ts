@@ -5,6 +5,26 @@ export type AndroidAttentionActivation = {
   machineID: string
   agentID: string
   sessionID: string
+  /** The saved connection that posted the notification. */
+  connectionID?: string
+}
+
+/**
+ * The connection that posted the notification wins over another daemon reporting the same machine
+ * ID. Until that connection shows the harness or is known to be offline, nothing is returned, so
+ * the tap stays pending.
+ */
+export function findAndroidActivationTarget<Target extends { connectionID: string; machineID: string; agent: { id: string } }>(
+  activation: AndroidAttentionActivation,
+  targets: Iterable<Target>,
+  sources: readonly { machine: { id: string }; state: string }[]
+): Target | undefined {
+  const matches = [...targets].filter((target) =>
+    target.machineID === activation.machineID && target.agent.id === activation.agentID)
+  const own = matches.find((target) => target.connectionID === activation.connectionID)
+  if (own) return own
+  if (sources.some((source) => source.machine.id === activation.connectionID && source.state !== "offline")) return undefined
+  return matches[0]
 }
 
 const MAX_ID_LENGTH = 512
@@ -35,7 +55,10 @@ export function parseAndroidAttentionActivation(url: string): AndroidAttentionAc
   const machineID = cleanID(parsed.searchParams.get("machineID"))
   const agentID = cleanID(parsed.searchParams.get("agentID"))
   const sessionID = cleanID(parsed.searchParams.get("sessionID"))
-  return machineID && agentID && sessionID ? { machineID, agentID, sessionID } : null
+  const connectionID = cleanID(parsed.searchParams.get("connectionID"))
+  return machineID && agentID && sessionID
+    ? { machineID, agentID, sessionID, ...(connectionID ? { connectionID } : {}) }
+    : null
 }
 
 /**

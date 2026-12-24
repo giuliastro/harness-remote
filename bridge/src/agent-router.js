@@ -451,6 +451,23 @@ export function createAgentRoutingServer({
       return
     }
 
+    // Phone notifications need every directory; OpenCode answers for one per call.
+    const everyDirectory = request.method === "GET" && new URLSearchParams(route.search).get("all") === "1"
+    if (everyDirectory && (route.path === "/permission" || route.path === "/question") && entry.host.pendingRequests) {
+      try {
+        writeJSON(response, 200, await entry.host.pendingRequests(route.path.slice(1)))
+      } catch (error) {
+        writeJSON(response, 502, { error: error instanceof Error ? error.message : String(error) })
+      }
+      return
+    }
+    // Without a live event stream this falls through to OpenCode's own single-directory map.
+    const statuses = everyDirectory && route.path === "/session/status" ? entry.host.sessionStatuses?.() : undefined
+    if (statuses) {
+      writeJSON(response, 200, statuses)
+      return
+    }
+
     if (request.method === "GET" && STREAMING_PATHS.has(route.path)) {
       const key = `${route.agentID}:${route.path}${route.search}`
       let fanout = eventFanouts.get(key)

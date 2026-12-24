@@ -12,12 +12,13 @@ function handoffSentKey(target: NativeSessionSurfaceTarget): string {
   return `${HANDOFF_SENT_PREFIX}:${encodeURIComponent(target.machineID)}:${encodeURIComponent(target.agentID)}:${encodeURIComponent(target.sessionID)}`
 }
 
-function parseStatus(data: unknown): CrossMachineFirstPromptStatus {
-  if (data && typeof data === "object") {
-    const value = (data as { status?: unknown }).status
+function parseStatus(data: unknown, httpStatus: number): CrossMachineFirstPromptStatus {
+  if (data && typeof data === "object" && "status" in data) {
+    const value = data.status
     if (value === "accepted" || value === "pending" || value === "uncertain") return value
   }
-  return "accepted"
+  // The daemon sends 202 only for an unconfirmed delivery, so losing its body must not read as accepted.
+  return httpStatus === 202 ? "uncertain" : "accepted"
 }
 
 function errorDetail(body: unknown, status: number): string {
@@ -87,7 +88,7 @@ export async function sendCrossMachineFirstPrompt({
   if (isDesktopPlatform()) {
     const result = await desktopRequestResult(target.config, { path, method: "POST", body })
     if (!result.ok) throw new Error(result.error.message)
-    status = parseStatus(result.response.data)
+    status = parseStatus(result.response.data, result.response.status)
   } else {
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -112,7 +113,7 @@ export async function sendCrossMachineFirstPrompt({
         throw new Error(`Cannot reach ${target.config.host}:${target.config.port}. First prompt delivery status is unknown; retry will use the same request id.`)
       }
       if (response.status >= 400) throw new Error(errorDetail(response.data, response.status))
-      status = parseStatus(response.data)
+      status = parseStatus(response.data, response.status)
     } else {
       let response: Response
       try {
@@ -126,7 +127,7 @@ export async function sendCrossMachineFirstPrompt({
         data = raw ? JSON.parse(raw) : undefined
       } catch {}
       if (!response.ok) throw new Error(errorDetail(data, response.status))
-      status = parseStatus(data)
+      status = parseStatus(data, response.status)
     }
   }
 

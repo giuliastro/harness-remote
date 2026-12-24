@@ -562,6 +562,60 @@ test("Claude replies streamed back to back become separate paragraphs, keyed by 
   await waitFor(() => piService.status("s1").type === "idle", "the turn never settled")
 })
 
+/** Steering stays unanswered until the test answers it, so a Stop can land in between. */
+class HeldSteeringAcp extends RecordingSteeringAcp {
+  notified = []
+  constructor() { super({ holdPrompt: true }) }
+  notify(method) { this.notified.push(method) }
+  async request(method, params) {
+    if (method !== "_session/steering") return super.request(method, params)
+    this.calls.push([method, params])
+    return new Promise((resolve, reject) => {
+      this.answerSteer = resolve
+      this.failSteer = reject
+    })
+  }
+}
+
+for (const [name, answer] of [
+  ["fails", (acp) => acp.failSteer(new Error("steering is not supported here"))],
+  ["answers promptRequired", (acp) => acp.answerSteer({ outcome: "promptRequired" })]
+]) {
+  test(`Stop while a steering request ${name} starts neither that prompt nor the one behind it`, async () => {
+    const acp = new HeldSteeringAcp()
+    const service = new AcpService(acp, { midTurnPrompt: "steer" })
+    await service.prompt("s1", "first")
+    const second = assert.rejects(service.prompt("s1", "second"), /cancelled before it ran/)
+    const third = assert.rejects(service.prompt("s1", "third"), /cancelled before it ran/)
+    await waitFor(() => acp.answerSteer && acp.releasePrompt, "steering never sent")
+    service.abort("s1")
+    answer(acp)
+    await Promise.all([second, third])
+    acp.releasePrompt()
+    await settleTick()
+    assert.equal(acp.calls.filter(([method]) => method === "session/prompt").length, 1)
+    assert.equal(await userMessageCount(service), 2, "the pushed row clients already show stays")
+    const [row, marker] = (await service.messages("s1")).slice(-2)
+    assert.equal(row.parts[0].text, "second")
+    assert.equal(marker.info.interrupted, true)
+    assert.equal(service.status("s1").type, "idle")
+  })
+}
+
+test("Stop while a steering request is pending cancels the turn the adapter then starts", async () => {
+  const acp = new HeldSteeringAcp()
+  const service = new AcpService(acp, { midTurnPrompt: "steer" })
+  await service.prompt("s1", "first")
+  const second = service.prompt("s1", "second")
+  await waitFor(() => acp.answerSteer && acp.releasePrompt, "steering never sent")
+  service.abort("s1")
+  acp.answerSteer({ outcome: "startedNewTurn" })
+  assert.equal((await second).disposition, "steered")
+  assert.equal(acp.notified.filter((method) => method === "session/cancel").length, 2)
+  assert.equal(service.status("s1").type, "idle")
+  acp.releasePrompt()
+})
+
 test("a prompt sent while the next turn waits for a stopped one queues instead of steering", async () => {
   const acp = new RecordingSteeringAcp({ holdPrompt: true, steer: "injected" })
   const service = new AcpService(acp, { midTurnPrompt: "steer" })

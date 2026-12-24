@@ -1,7 +1,13 @@
 package ai.harness.remote;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /** Extract only the permission/question transitions the native notification layer needs. */
 final class AttentionEventParser {
@@ -106,6 +112,85 @@ final class AttentionEventParser {
             question,
             fallbackKey
         );
+    }
+
+    /**
+     * Events that call for reading the pending lists because they carry no request: an ACP permission
+     * change, and OpenCode's greeting, which also reaches an open stream when OpenCode restarts.
+     */
+    static boolean isReloadEvent(String raw) {
+        if (raw == null || !(raw.contains("\"permission.") || raw.contains("\"server.connected\""))) return false;
+        JSONObject payload = eventPayload(raw);
+        if (payload == null) return false;
+        String type = payload.optString("type", "").trim();
+        return type.startsWith("permission.") || "server.connected".equals(type);
+    }
+
+    /** What one GET /permission or /question returned. */
+    static final class PendingList {
+        final List<AttentionRequest> requests;
+        // The directories the list is complete for. A plain array names none.
+        final Set<String> directories;
+        // Some directory could not be read, so the list should be asked for again.
+        final boolean incomplete;
+        // Nothing is pending outside this list, in any directory.
+        final boolean complete;
+
+        private PendingList(
+            List<AttentionRequest> requests,
+            Set<String> directories,
+            boolean incomplete,
+            boolean complete
+        ) {
+            this.requests = requests;
+            this.directories = directories;
+            this.incomplete = incomplete;
+            this.complete = complete;
+        }
+    }
+
+    /**
+     * A listed entry has the shape of the matching asked event's properties. The body is an array, or
+     * {directories, items} from a daemon that asked every OpenCode directory. Null means unreadable,
+     * which must not be mistaken for "nothing is pending".
+     */
+    static PendingList parsePending(
+        String machineID,
+        String machineName,
+        String agentID,
+        String agentLabel,
+        AttentionRequest.Kind kind,
+        String body
+    ) {
+        try {
+            Set<String> directories = new HashSet<>();
+            boolean incomplete = false;
+            boolean complete = false;
+            JSONArray list;
+            if (body.trim().startsWith("{")) {
+                JSONObject answer = new JSONObject(body);
+                incomplete = answer.optBoolean("incomplete", false);
+                complete = answer.optBoolean("complete", false);
+                list = answer.getJSONArray("items");
+                JSONArray covered = answer.getJSONArray("directories");
+                for (int index = 0; index < covered.length(); index++) {
+                    String directory = cleanText(covered.getString(index), 1000);
+                    if (directory != null) directories.add(directory);
+                }
+            } else {
+                list = new JSONArray(body);
+            }
+            String type = kind == AttentionRequest.Kind.PERMISSION ? "permission.asked" : "question.asked";
+            List<AttentionRequest> pending = new ArrayList<>(list.length());
+            for (int index = 0; index < list.length(); index++) {
+                JSONObject event = new JSONObject().put("type", type).put("properties", list.opt(index));
+                AttentionRequest request = parse(machineID, machineName, agentID, agentLabel, true, true, event.toString());
+                if (request != null) pending.add(request);
+            }
+            return new PendingList(pending, directories, incomplete, complete);
+        } catch (JSONException invalid) {
+            return null;
+        }
     }
 
     private static JSONObject eventPayload(String raw) {
