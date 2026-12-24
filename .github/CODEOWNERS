@@ -1,0 +1,2 @@
+# Workflows hold the signing keys and npm publishing, and this file decides who reviews them.
+/.github/ @giuliastro

@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   tag:
-    if: startsWith(github.event.head_commit.message, 'Release Harness Remote ')
+    # Only the maintainer's own accounts cut releases: a release commit merged by anyone else
+    # builds nothing until one of them lands it.
+    if: >-
+      startsWith(github.event.head_commit.message, 'Release Harness Remote ')
+      && contains(fromJSON('["giuliastro", "gervaso-assistant"]'), github.actor)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout release commit
