@@ -20,6 +20,9 @@ concurrency:
 
 jobs:
   publish:
+    # Anyone with write access can publish a release or dispatch this workflow, so only the
+    # maintainer's accounts, or the tagged Android build (github-actions[bot]), publish to npm.
+    if: contains(fromJSON('["giuliastro", "gervaso-assistant", "github-actions[bot]"]'), github.actor)
     name: Test, pack and publish CLI
     runs-on: ubuntu-latest
     env:
