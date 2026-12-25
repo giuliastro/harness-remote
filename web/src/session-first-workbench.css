@@ -900,7 +900,6 @@
   cursor: pointer;
 }
 
-
 .hr-native-machine-list {
   display: grid;
   gap: 18px;
@@ -987,7 +986,6 @@
   background: var(--td3-red);
   box-shadow: 0 0 0 3px var(--td3-red-soft);
 }
-
 
 .hr-native-machine-identity > span {
   align-items: baseline;
@@ -1364,8 +1362,6 @@
   width: calc(100% - 36px);
   margin-left: 36px;
 }
-
-
 
 .hr-native-session-harness {
   width: 26px;
@@ -2508,7 +2504,6 @@
   font-style: normal;
 }
 
-
 .hr-native-session-observer .tdw-conversation-state {
   min-height: 28px;
   border-color: var(--td3-border-soft);
@@ -2541,40 +2536,13 @@
 
 /* Every element that belongs to the reading column shares one edge, including the optical shift.
    Listing them together is deliberate: a row that opts out of the shift lands on a different left
-   edge than the message above it, which is worse than no shift at all. */
-.hr-native-session-observer .uw-message,
+   edge than the message above it, which is worse than no shift at all. Messages take the same edge
+   in `chat.css`; change both together. */
 .hr-native-session-observer .tdw-conversation-event,
 .hr-native-session-observer .uw-history-loader,
 .hr-native-session-observer .uw-empty-panel {
   width: min(var(--hrsf-content-max), 100%);
   margin-inline: max(0px, calc((100% - var(--hrsf-content-max)) / 2 - var(--hrsf-optical-shift))) auto;
-}
-
-.hr-native-session-observer .uw-message {
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 10px;
-  margin-bottom: 18px;
-}
-
-.hr-native-session-observer .uw-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  font-size: 10px;
-  box-shadow: none;
-}
-
-.hr-native-session-observer .uw-avatar img {
-  width: 18px;
-  height: 18px;
-}
-
-.hr-native-session-observer .uw-message-body > header {
-  min-height: 23px;
-}
-
-.hr-native-session-observer .uw-message-body > header strong {
-  font-size: 11.5px;
 }
 
 /* The reading measure, and deliberately not in `ch`.
@@ -2598,69 +2566,13 @@
   --hr-chat-measure: 100%;
 }
 
-.hr-native-session-observer .uw-markdown {
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.hr-native-session-observer .uw-message-user .uw-message-body {
-  max-width: 100%;
-  padding: 8px 11px 9px;
-  border: 0;
-  border-left: 2px solid var(--td3-blue-text);
-  border-radius: 4px 9px 9px 4px;
-  background: var(--td3-blue-soft);
-}
-
 /* `taskdesk-conversation.css` states the rule this surface never implemented: only block prose is
    held to the reading measure, while tables, code blocks and diffs take the full body width. Nothing
    granted them that width, so a shrink-to-fit table rendered at 391px - narrower than the 588px
    paragraph above it, and the narrowest element on a 1485px pane. Each one is also its own scroll
    container, so a wide table never makes the page body scroll sideways. */
-.hr-native-session-observer .uw-markdown > table,
-.hr-native-session-observer .uw-markdown > .uw-code-block,
-.hr-native-session-observer .uw-markdown > pre {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.hr-native-session-observer .uw-markdown > table {
-  display: block;
-  overflow-x: auto;
-  border-collapse: collapse;
-  border-spacing: 0;
-  font-size: 13.5px;
-}
-
-.hr-native-session-observer .uw-markdown > table th,
-.hr-native-session-observer .uw-markdown > table td {
-  padding: 7px 11px;
-  border-bottom: 1px solid var(--td3-border-soft);
-  text-align: left;
-  vertical-align: top;
-}
-
-.hr-native-session-observer .uw-markdown > table th {
-  color: var(--td3-text-2);
-  background: var(--td3-raise-1);
-  border-bottom: 1px solid var(--td3-border);
-  font-size: 11.5px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
 /* Figures line up only when their digits share an advance, which is the whole reason a coding
    agent's output ends up in a table in the first place. */
-.hr-native-session-observer .uw-markdown > table td {
-  color: var(--td3-text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.hr-native-session-observer .uw-markdown > table tr:last-child td {
-  border-bottom: 0;
-}
-
 .hr-native-session-observer .uw-composer-shell {
   /* The same horizontal inset and the same optical shift the transcript rows use, so the composer's
      edges land exactly on the message rows' edges. The composer's containing block is the pane
@@ -2695,28 +2607,13 @@
    It is deliberately only a colour and a slow pulse: this is the same line, in the same place, that
    will read the agent's name when the turn ends, and a badge or a spinner beside it would be the
    second marker for one turn that this whole row exists to avoid. */
-.hr-native-session-observer .uw-message-body > header strong.uw-message-working {
-  color: var(--td3-blue-text);
-  animation: hrsf-working-pulse 1.9s ease-in-out infinite;
-}
-
 @keyframes hrsf-working-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: .58; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hr-native-session-observer .uw-message-body > header strong.uw-message-working {
-    animation: none;
-  }
-}
-
 /* The reply before it has produced anything is only that one row, so the body must not keep the gap
    it leaves for content that is not there yet. */
-.hr-native-session-observer .uw-message-pending .uw-message-body > header {
-  margin-bottom: 0;
-}
-
 @media (max-width: 780px), (pointer: coarse) and (min-width: 600px) and (max-height: 640px) {
   /* The rail is a full-screen sheet here rather than a column beside the chat, so there is nothing
      for the reading column to be offset against and the shift has to go back to zero. */
@@ -2928,21 +2825,6 @@
     padding: 10px 8px 14px !important;
   }
 
-  .hr-native-session-observer .uw-message {
-    grid-template-columns: 28px minmax(0, 1fr) !important;
-    gap: 8px !important;
-    margin-bottom: 15px !important;
-  }
-
-  .hr-native-session-observer .uw-markdown {
-    font-size: 14px !important;
-    line-height: 1.55 !important;
-  }
-
-  .hr-native-session-observer .uw-message-user .uw-message-body {
-    padding: 8px 10px;
-  }
-
   .hr-native-session-observer .uw-composer-shell {
     width: calc(100% - 12px) !important;
     margin: 0 6px max(6px, env(safe-area-inset-bottom)) !important;
@@ -2980,13 +2862,6 @@
     padding-block: 6px 8px !important;
   }
 
-  .hr-native-session-observer .uw-message {
-    margin-bottom: 10px !important;
-  }
-
-  .hr-native-session-observer .uw-markdown {
-    font-size: 13px !important;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3013,29 +2888,6 @@
      here turned opening a long Session into a visible sweep from its first turn to its last, and
      made streaming lag behind the reply. The jump buttons ask for smooth explicitly instead. */
   scroll-behavior: auto;
-}
-
-.uw-message {
-  width: min(760px, 100%);
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
-  gap: 10px;
-  margin: 0 auto 18px;
-}
-
-.uw-avatar {
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-}
-
-.uw-message-body {
-  min-width: 0;
 }
 
 .uw-composer-shell {
@@ -3091,7 +2943,6 @@
   align-items: center;
   gap: 8px;
 }
-
 
 .uw-button {
   min-height: 38px;

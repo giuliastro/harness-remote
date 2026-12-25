@@ -1,0 +1,557 @@
+/* The conversation: messages, their identity row, Markdown, code blocks, copy controls, attachments
+ * and the turn's closing notes. Rendered by `components/taskdesk-conversation.tsx` and
+ * `components/taskdesk-message-content.tsx`; a turn's Activity has its own sheet
+ * (`activity-timeline.css`), loaded right after this one so it can refine what it embeds.
+ *
+ * These rules used to be spread over seven sheets that overrode each other - the agent's text size
+ * alone was set in eight places, four of them `!important`. This is the result of that cascade,
+ * written once. Two things keep it that way:
+ *
+ * - The conversation always lives in `.tdw-work-thread-conversation`. A rule scoped by it says so;
+ *   a rule that was app-wide before keeps its old weight through `:where()`, so the Activity sheet
+ *   still refines it.
+ * - The sizes are tokens on the conversation, set per screen class below. A new rule reads them
+ *   instead of restating a pixel value.
+ *
+ * Screen classes, as the app has always split them:
+ *   phone      (max-width: 780px), or a coarse pointer at most 640px tall
+ *   short tab  a coarse pointer at least 600px wide and at most 640px tall (subset of "phone")
+ */
+
+.tdw-work-thread-conversation {
+  --chat-text-size: 14px;
+  --chat-text-leading: 1.5;
+  --chat-avatar: 28px;
+  --chat-message-gap: 10px;
+  --chat-message-space: 12px;
+  --chat-copy-size: 28px;
+}
+
+@media (max-width: 780px), (pointer: coarse) and (max-height: 640px) {
+  .tdw-work-thread-conversation {
+    --chat-text-size: 13.5px;
+    --chat-text-leading: 1.58;
+    --chat-message-gap: 7px;
+    --chat-message-space: 13px;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 600px) and (max-height: 640px) {
+  .tdw-work-thread-conversation {
+    --chat-text-size: 12.5px;
+    --chat-text-leading: 1.5;
+    --chat-message-space: 9px;
+  }
+}
+
+@media (max-width: 780px), (pointer: coarse) and (min-width: 600px) and (max-height: 640px) {
+  .tdw-work-thread-conversation {
+    --chat-copy-size: 40px;
+  }
+}
+
+/* ------------------------------------------------------------------ message */
+
+.tdw-work-thread-conversation .uw-message {
+  width: min(var(--hrsf-content-max), 100%);
+  display: grid;
+  grid-template-columns: var(--chat-avatar) minmax(0, 1fr);
+  gap: var(--chat-message-gap);
+  margin: 0 auto var(--chat-message-space);
+  margin-inline: max(0px, calc((100% - var(--hrsf-content-max)) / 2 - var(--hrsf-optical-shift))) auto;
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+  animation: bui-message-in .34s var(--bui-ease) both;
+}
+
+.tdw-work-thread-conversation .uw-message-body {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tdw-work-thread-conversation .uw-message-parts {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.tdw-work-thread-conversation .uw-message-content-group {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ------------------------------------------------------------------- avatar */
+
+:where(.tdw-work-thread-conversation) .uw-avatar {
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  letter-spacing: .02em;
+}
+
+.tdw-work-thread-conversation .uw-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  box-shadow: none;
+}
+
+.tdw-work-thread-conversation .uw-avatar img {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+}
+
+:where(.tdw-work-thread-conversation) .uw-avatar-agent img {
+  display: block;
+  border-radius: 5px;
+}
+
+.tdw-work-thread-conversation .uw-avatar-agent {
+  color: var(--td3-blue-text);
+  border-color: var(--td3-blue-border-soft);
+  background: var(--td3-blue-soft);
+}
+
+:where(.tdw-work-thread-conversation) .uw-avatar-user {
+  color: var(--td3-on-accent);
+}
+
+/* ------------------------------------------------------------- identity row */
+
+.tdw-work-thread-conversation .uw-message-body > header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 22px;
+  margin-bottom: 1px;
+}
+
+.tdw-work-thread-conversation .uw-message-body > header strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -.005em;
+}
+
+.tdw-work-thread-conversation .uw-message-body > header time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tdw-work-thread-conversation .uw-message-body > header strong.uw-message-working {
+  color: var(--td3-blue-text);
+  animation: hrsf-working-pulse 1.9s ease-in-out infinite;
+}
+
+.tdw-work-thread-conversation .uw-message-pending .uw-message-body > header {
+  margin-bottom: 0;
+}
+
+/* ------------------------------------------------------------- your message */
+
+.tdw-work-thread-conversation .uw-message-user > .uw-avatar {
+  display: none;
+}
+
+.tdw-work-thread-conversation .uw-message-user > .uw-message-body {
+  grid-column: 1 / -1;
+}
+
+.tdw-work-thread-conversation .uw-message-user .uw-message-body {
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 8px 11px 9px;
+  border: 0;
+  border-left: 2px solid var(--td3-blue-text);
+  border-radius: 4px 9px 9px 4px;
+  background: var(--td3-blue-soft);
+}
+
+.tdw-work-thread-conversation .uw-message-user .uw-message-body > header {
+  min-height: 22px;
+  padding-right: 32px;
+}
+
+.tdw-work-thread-conversation .uw-message-user .uw-markdown {
+  max-width: 100%;
+  color: var(--td3-text);
+}
+
+@media (max-width: 780px), (pointer: coarse) and (min-width: 600px) and (max-height: 640px) {
+  .tdw-work-thread-conversation .uw-message-user .uw-message-body {
+    padding: 8px 10px;
+  }
+}
+
+@media (pointer: coarse) {
+  .tdw-work-thread-conversation .uw-message-user .uw-message-body > header {
+    min-height: 28px;
+    padding-right: 38px;
+  }
+}
+
+/* ----------------------------------------------------------------- Markdown */
+
+/* `!important` only because the agent's text size has always won over the sizes Activity sets for
+   the notes and thoughts it embeds, on phones; dropping it is a visible change of its own. */
+.tdw-work-thread-conversation .uw-markdown {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--td3-text-2);
+  font-size: var(--chat-text-size);
+  line-height: var(--chat-text-leading);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 780px), (pointer: coarse) and (max-height: 640px) {
+  .tdw-work-thread-conversation .uw-markdown {
+    font-size: var(--chat-text-size) !important;
+    line-height: var(--chat-text-leading) !important;
+  }
+}
+
+:where(.tdw-work-thread-conversation) .uw-markdown > :first-child {
+  margin-top: 1px;
+}
+
+:where(.tdw-work-thread-conversation) .uw-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.tdw-work-thread-conversation .uw-message-content-group > .uw-markdown > :first-child {
+  margin-top: 0;
+}
+
+.tdw-work-thread-conversation .uw-message-content-group > .uw-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* Prose keeps a readable line length; code and tables may use the full column. */
+.tdw-work-thread-conversation .uw-markdown > :is(p, ul, ol, blockquote, h1, h2, h3) {
+  max-width: var(--hr-chat-measure);
+}
+
+.tdw-work-thread-conversation .uw-markdown p {
+  margin: 6px 0;
+}
+
+:where(.tdw-work-thread-conversation) .uw-markdown :is(h1, h2, h3) {
+  color: var(--td3-text);
+  line-height: 1.35;
+}
+
+.tdw-work-thread-conversation .uw-markdown h1 { font-size: 1.38em; }
+.tdw-work-thread-conversation .uw-markdown h2 { font-size: 1.22em; }
+.tdw-work-thread-conversation .uw-markdown h3 { font-size: 1.08em; }
+
+.tdw-work-thread-conversation .uw-markdown :is(ul, ol) {
+  padding-left: 1.45em;
+}
+
+.tdw-work-thread-conversation .uw-markdown code {
+  padding: 1px 4px;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 5px;
+  color: var(--td3-text-2);
+  background: var(--td3-raise-2);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: .88em;
+}
+
+.tdw-work-thread-conversation .uw-markdown pre {
+  max-width: 100%;
+  margin: 9px 0;
+  padding: 13px 14px;
+  overflow: auto;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 11px;
+  background: var(--td3-panel);
+  line-height: 1.48;
+}
+
+/* Code inside a block drops the inline chip; this must outweigh the inline rule above. */
+.tdw-work-thread-conversation .uw-markdown pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.tdw-work-thread-conversation .uw-markdown > :is(table, .uw-code-block, pre) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.tdw-work-thread-conversation .uw-markdown > table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 13.5px;
+}
+
+.tdw-work-thread-conversation .uw-markdown > table :is(th, td) {
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--td3-border-soft);
+  color: var(--td3-text-2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.tdw-work-thread-conversation .uw-markdown > table th {
+  border-bottom-color: var(--td3-border);
+  background: var(--td3-raise-1);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tdw-work-thread-conversation .uw-markdown > table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.tdw-work-thread-conversation .uw-markdown > table tr:last-child td {
+  border-bottom: 0;
+}
+
+/* ------------------------------------------------------- code, copy control */
+
+.tdw-work-thread-conversation .uw-code-block {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tdw-work-thread-conversation .uw-code-block > .uw-copy-button {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 2;
+}
+
+.tdw-work-thread-conversation .uw-copy-button {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 8px;
+  color: var(--td3-muted);
+  background: var(--td3-raise-1);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color var(--motion-fast, .16s) var(--bui-ease), background var(--motion-fast, .16s) var(--bui-ease);
+}
+
+.tdw-work-thread-conversation .uw-copy-button:is(:hover, :focus-visible) {
+  border-color: var(--td3-border);
+  color: var(--td3-text);
+  background: var(--td3-raise-2);
+}
+
+.tdw-work-thread-conversation .uw-copy-button.copied {
+  border-color: var(--td3-green-soft);
+  color: var(--td3-green-text);
+  background: var(--td3-green-soft);
+}
+
+.tdw-work-thread-conversation .uw-message-user .uw-copy-button {
+  width: 22px;
+  height: 22px;
+}
+
+@media (pointer: coarse) {
+  .tdw-work-thread-conversation .uw-message-user .uw-copy-button {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+@media (max-width: 780px), (pointer: coarse) and (min-width: 600px) and (max-height: 640px) {
+  .tdw-work-thread-conversation .uw-copy-button,
+  .tdw-work-thread-conversation .uw-message-user .uw-copy-button {
+    width: var(--chat-copy-size);
+    min-width: var(--chat-copy-size);
+    height: var(--chat-copy-size);
+    min-height: var(--chat-copy-size);
+    border-radius: 10px;
+  }
+}
+
+/* The message's own copy control floats at the top right of its body, shown on hover or focus;
+   on touch it stays faintly visible, since there is no hover to reveal it. */
+.tdw-work-thread-conversation .uw-message-actions {
+  display: flex;
+  justify-content: flex-end;
+  position: absolute;
+  top: -3px;
+  right: 0;
+  margin: 0;
+  opacity: 0;
+  transition: opacity .15s var(--bui-ease);
+}
+
+.tdw-work-thread-conversation .uw-message-content-group:not(:last-of-type) .uw-message-actions {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .tdw-work-thread-conversation .uw-message-actions {
+    opacity: .55;
+  }
+}
+
+.tdw-work-thread-conversation .uw-message:is(:hover, :focus-within) .uw-message-actions {
+  opacity: 1;
+}
+
+.tdw-work-thread-conversation .uw-message-agent .uw-message-actions {
+  top: -2px;
+}
+
+.tdw-work-thread-conversation .uw-message-user .uw-message-actions {
+  top: 7px;
+  right: 10px;
+}
+
+@media (max-width: 780px), (pointer: coarse) and (min-width: 600px) and (max-height: 640px) {
+  .tdw-work-thread-conversation .uw-message-actions {
+    margin-top: 6px;
+  }
+}
+
+/* -------------------------------------------------------------- attachments */
+
+.tdw-work-thread-conversation .uw-message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tdw-work-thread-conversation .uw-message-attachment {
+  min-width: 0;
+  max-width: min(320px, 100%);
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid var(--td3-border);
+  border-radius: 10px;
+  background: var(--td3-raise-1);
+}
+
+.tdw-work-thread-conversation .uw-message-attachment :is(img, .uw-message-attachment-icon) {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+}
+
+.tdw-work-thread-conversation .uw-message-attachment img {
+  display: block;
+  object-fit: cover;
+  border: 1px solid var(--td3-border-soft);
+}
+
+.tdw-work-thread-conversation .uw-message-attachment-icon {
+  display: grid;
+  place-items: center;
+  color: var(--td3-muted);
+  background: var(--td3-raise-2);
+}
+
+.tdw-work-thread-conversation .uw-message-attachment > span:last-child {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.tdw-work-thread-conversation .uw-message-attachment strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--td3-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.tdw-work-thread-conversation .uw-message-attachment small {
+  color: var(--td3-muted);
+  font-size: 10px;
+}
+
+/* ---------------------------------------------------- how the turn ended */
+
+:where(.tdw-work-thread-conversation) .uw-message-turn-error {
+  margin-top: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--td3-red-border);
+  border-radius: 10px;
+  background: var(--td3-red-soft);
+  color: var(--td3-red-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tdw-work-thread-conversation .uw-message-turn-error {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+:where(.tdw-work-thread-conversation) .uw-message-turn-error strong {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+
+:where(.tdw-work-thread-conversation) .uw-message-turn-stopped {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--td3-border-soft);
+  color: var(--td3-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+
+/* ------------------------------------------------------------------- motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .tdw-work-thread-conversation .uw-message {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .tdw-work-thread-conversation .uw-message-working {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .tdw-work-thread-conversation .uw-message-body > header strong.uw-message-working {
+    animation: none;
+  }
+
+  .tdw-work-thread-conversation .uw-copy-button {
+    transition: none;
+  }
+
+  .tdw-work-thread-conversation .uw-message-actions {
+    transition: none;
+    opacity: 1;
+  }
+}

@@ -7,60 +7,6 @@
  * cross-group spacing live here when they are properties of the shared renderer.
  */
 
-.uw-message-body > header {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 25px;
-}
-
-.uw-markdown {
-  color: var(--td3-text-2);
-}
-
-.uw-markdown > :first-child {
-  margin-top: 1px;
-}
-
-.uw-markdown > :last-child {
-  margin-bottom: 0;
-}
-
-.uw-markdown p {
-  margin: 5px 0;
-}
-
-.uw-markdown h1,
-.uw-markdown h2,
-.uw-markdown h3 {
-  color: var(--td3-text);
-  line-height: 1.35;
-}
-
-.uw-markdown code {
-  padding: 1px 4px;
-  border: 1px solid var(--td3-border-soft);
-  border-radius: 5px;
-  color: var(--td3-text-2);
-  background: var(--td3-raise-2);
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-}
-
-.uw-markdown pre {
-  max-width: 100%;
-  overflow-x: auto;
-  padding: 10px;
-  border: 1px solid var(--td3-border-soft);
-  border-radius: 9px;
-  background: var(--td3-panel);
-}
-
-.uw-markdown pre code {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
 /* A new/unknown protocol part must degrade into a contained neutral chip, never
  * raw unstyled text that can widen or visually break the conversation. */
 .uw-unsupported-part {
@@ -80,13 +26,6 @@
 
 /* Provider errors can contain long model IDs, endpoints and URLs. Keep the red
  * error treatment inside the same reading column on both desktop and mobile. */
-.tdw-work-thread-conversation .uw-message-turn-error {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
 /* Balanced Session reading column
    A persistent navigation rail changes the visual weight of the window, so perfectly centering the
    conversation inside the detail pane can read a little too far right. The opposite extreme from
