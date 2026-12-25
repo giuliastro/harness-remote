@@ -714,6 +714,12 @@
     min-height: 34px;
   }
 
+  /* A chip is how a reader opens a group of steps; on a touch screen it gets a finger-sized target. */
+  .hr-activity .hr-act-chip {
+    min-height: 36px;
+    padding: 0 14px 0 10px;
+  }
+
 }
 
 @media (max-width: 600px) {
