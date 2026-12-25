@@ -239,6 +239,13 @@
   margin: 6px 0;
 }
 
+/* `styles.css` mutes every bare <p> app-wide. In a message the paragraph is the message: it takes
+   the message's colour, as its list items always did, instead of reading a step dimmer than the
+   bullets under it. Activity sets the same rule for the notes it embeds. */
+.tdw-work-thread-conversation .uw-markdown :is(p, li) {
+  color: inherit;
+}
+
 :where(.tdw-work-thread-conversation) .uw-markdown :is(h1, h2, h3) {
   color: var(--td3-text);
   line-height: 1.35;
