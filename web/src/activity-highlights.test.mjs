@@ -1,0 +1,42 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { ActivitySection } from "./components/activity-timeline.tsx"
+
+const prefs = { live: "highlights", finished: "highlights", reasoning: "live" }
+const reasoning = (id, text, time = { start: 1_000, end: 9_000 }) => ({ id, type: "reasoning", text, time })
+const note = (id, text) => ({ id, type: "text", text })
+const tool = (id, name, status = "completed", input = {}) => ({ id, type: "tool", tool: name, state: { status, input } })
+const render = (parts, status, extra = {}) => renderToStaticMarkup(createElement(ActivitySection, { group: { kind: "activity", parts, status }, preferences: prefs, ...extra }))
+
+test("a finished turn keeps its notes, shows lone thoughts as their titled line and folds tool runs into counted chips", () => {
+  const html = render([
+    reasoning("r1", "**Inspecting the renderer**\n\nbody"),
+    note("n1", "Checking the stylesheet."),
+    tool("t1", "read", "completed", { filePath: "a.ts" }),
+    tool("t2", "bash", "completed", { command: "npm test" })
+  ], "completed")
+  assert.match(html, /Checking the stylesheet\./)
+  assert.match(html, /hr-act-thought-preview is-heading">Inspecting the renderer</)
+  assert.match(html, /class="hr-act-chip"[^>]*>.*1 command · 1 read/)
+  assert.doesNotMatch(html, /hr-activity-counts/, "the chips already count the steps")
+})
+
+test("a live turn shows the thought it is on after the last note, open, and spins only a chip with a running call", () => {
+  const html = render([
+    note("n1", "Running the tests."),
+    tool("t1", "bash", "completed", { command: "npm test" }),
+    reasoning("r1", "**Reading the failure**\n\nThe snapshot changed.", { start: 2_000 })
+  ], "running")
+  assert.match(html, /hr-act-thought is-running is-open/)
+  assert.match(html, /The snapshot changed\./)
+  assert.doesNotMatch(html, /hr-act-chip"[^>]*><span class="hr-act-spinner"/, "the finished command does not spin")
+  const runningTool = render([note("n1", "Running the tests."), tool("t1", "bash", "running", { command: "npm test" })], "running")
+  assert.match(runningTool, /hr-act-chip"[^>]*><span class="hr-act-spinner"/)
+})
+
+test("a live Working header with only the answer after it says the agent is writing", () => {
+  const html = render([], "running", { following: [note("answer", "Partial answer")] })
+  assert.match(html, /hr-activity-step">[^<]*Writing/)
+})

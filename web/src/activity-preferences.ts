@@ -21,19 +21,24 @@ export type ActivityPreferences = {
   reasoning: ReasoningMode
 }
 
-export const LIVE_ACTIVITY_MODES: LiveActivityMode[] = ["latest", "highlights", "expanded", "collapsed"]
-export const FINISHED_ACTIVITY_MODES: FinishedActivityMode[] = ["collapsed", "highlights", "expanded"]
+export const LIVE_ACTIVITY_MODES: LiveActivityMode[] = ["highlights", "latest", "expanded", "collapsed"]
+export const FINISHED_ACTIVITY_MODES: FinishedActivityMode[] = ["highlights", "collapsed", "expanded"]
 export const REASONING_MODES: ReasoningMode[] = ["live", "collapsed", "expanded", "hidden"]
 
+/**
+ * The agent's own notes stay on screen at both moments, with its tool calls folded into one line
+ * between them: what happened reads as prose, and the evidence is one tap away.
+ */
 export const DEFAULT_ACTIVITY_PREFERENCES: ActivityPreferences = {
-  live: "latest",
-  finished: "collapsed",
+  live: "highlights",
+  finished: "highlights",
   reasoning: "live"
 }
 
 export const ACTIVITY_PREFERENCES_STORAGE_KEY = "harness-remote.activity"
-/** Bumped when a saved choice needs reading differently. Version 2 added `reasoning: "live"`. */
-const ACTIVITY_PREFERENCES_VERSION = 2
+/** Bumped when a saved choice needs reading differently. Version 2 added `reasoning: "live"`;
+ *  version 3 moved the defaults to the agent's notes (`highlights`). */
+const ACTIVITY_PREFERENCES_VERSION = 3
 
 function pick<T extends string>(value: unknown, allowed: T[], fallback: T): T {
   return allowed.includes(value as T) ? value as T : fallback
@@ -45,10 +50,14 @@ export function loadActivityPreferences(): ActivityPreferences {
     // Before version 2, "collapsed" was the default and the live view still streamed the newest
     // thought in a clipped box, so readers saw reasoning while it happened. "live" is what that
     // choice looked like; a version-2 "collapsed" is a deliberate choice and stays.
-    const legacyCollapsed = saved.v !== ACTIVITY_PREFERENCES_VERSION && saved.reasoning === "collapsed"
+    const version = typeof saved.v === "number" ? saved.v : 1
+    const legacyCollapsed = version < 2 && saved.reasoning === "collapsed"
+    // Saved before version 3 with both moments still on the old defaults: the reader never chose
+    // them, Settings just wrote every field when another one changed. They get today's defaults.
+    const legacyDefaults = version < 3 && saved.live === "latest" && saved.finished === "collapsed"
     return {
-      live: pick(saved.live, LIVE_ACTIVITY_MODES, DEFAULT_ACTIVITY_PREFERENCES.live),
-      finished: pick(saved.finished, FINISHED_ACTIVITY_MODES, DEFAULT_ACTIVITY_PREFERENCES.finished),
+      live: legacyDefaults ? DEFAULT_ACTIVITY_PREFERENCES.live : pick(saved.live, LIVE_ACTIVITY_MODES, DEFAULT_ACTIVITY_PREFERENCES.live),
+      finished: legacyDefaults ? DEFAULT_ACTIVITY_PREFERENCES.finished : pick(saved.finished, FINISHED_ACTIVITY_MODES, DEFAULT_ACTIVITY_PREFERENCES.finished),
       reasoning: legacyCollapsed ? "live" : pick(saved.reasoning, REASONING_MODES, DEFAULT_ACTIVITY_PREFERENCES.reasoning)
     }
   } catch {

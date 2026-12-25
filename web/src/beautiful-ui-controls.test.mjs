@@ -120,7 +120,7 @@ test("an open Activity header stays in view and turns its chevron", () => {
 
 test("the stuck Activity header rises over the transcript's top padding", () => {
   assert.match(activityCss, /\.hr-activity\.is-open > \.hr-activity-frame > \.hr-activity-head \{[^}]*?top: calc\(-1 \* var\(--hr-transcript-pad-top, 0px\)\);/, "the stuck header must rise by the transcript's top padding")
-  assert.match(activityCss, /\.hr-activity\.is-open > \.hr-activity-frame > \.hr-activity-head \{[^}]*?background: linear-gradient\(var\(--td3-raise-1\), var\(--td3-raise-1\)\), var\(--td3-bg\);/, "the stuck header must be opaque, or rows show through it")
+  assert.match(activityCss, /\.hr-activity\.is-open > \.hr-activity-frame > \.hr-activity-head \{[^}]*?background: var\(--td3-bg\);/, "the stuck header must be opaque, or rows show through it")
   // Each winning padding publishes the part the header must cover, or rows peek above it.
   for (const [file, rule] of [
     ["session-first-workbench.css", /\n\.hr-native-session-observer \.uw-transcript \{\s*padding:\s*(\d+px)[^;]*;\s*--hr-transcript-pad-top:\s*\1;/],

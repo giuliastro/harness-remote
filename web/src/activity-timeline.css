@@ -1,6 +1,10 @@
 /* A turn's Activity: one summary line, and below it as much of the agent's work as the reader asked
  * for. Rendered by `components/activity-timeline.tsx`.
  *
+ * It is part of the reply's flow, not a card beside it: no frame, just a header line and, under it,
+ * a thin rule that ties the steps, notes and thoughts to that header - the same flow while the turn
+ * runs and once it is done, so finishing changes what is folded and never where anything is.
+ *
  * The hierarchy this sheet exists to express, from loudest to quietest:
  *   1. the agent's notes - its own account of what it is doing, set as prose;
  *   2. the summary line - what happened, in one row, always visible;
@@ -17,10 +21,7 @@
   width: min(760px, 100%);
   min-width: 0;
   max-width: 100%;
-  margin: 10px 0 4px;
-  border: 1px solid var(--td3-border-soft);
-  border-radius: 12px;
-  background: var(--td3-raise-1);
+  margin: 6px 0 2px;
   color: var(--td3-text-2);
 }
 
@@ -35,8 +36,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding-right: 6px;
-  border-radius: 11px;
+  border-radius: 8px;
 }
 
 /* Open, the header rides along at the top of the transcript: a long section would otherwise put its
@@ -46,9 +46,9 @@
   position: sticky;
   top: calc(-1 * var(--hr-transcript-pad-top, 0px));
   z-index: 3;
-  border-bottom: 1px solid var(--td3-border-soft);
-  border-radius: 11px 11px 0 0;
-  background: linear-gradient(var(--td3-raise-1), var(--td3-raise-1)), var(--td3-bg);
+  border-radius: 0;
+  background: var(--td3-bg);
+  box-shadow: 0 1px 0 var(--td3-border-soft);
 }
 
 .hr-activity-toggle {
@@ -57,10 +57,10 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
-  min-height: 38px;
-  padding: 0 6px 0 11px;
+  min-height: 32px;
+  padding: 0 6px 0 0;
   border: 0;
-  border-radius: inherit;
+  border-radius: 8px;
   color: inherit;
   background: transparent;
   font: inherit;
@@ -70,6 +70,12 @@
 
 .hr-activity-toggle:disabled {
   cursor: default;
+}
+
+.hr-activity-toggle:hover:not(:disabled) .hr-activity-title {
+  text-decoration: underline;
+  text-decoration-color: var(--td3-border);
+  text-underline-offset: 3px;
 }
 
 .hr-activity-toggle:focus-visible,
@@ -149,13 +155,12 @@
 .hr-activity-foot {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  width: 100%;
-  min-height: 32px;
+  min-height: 28px;
+  margin-left: 18px;
+  padding: 0 8px;
   border: 0;
-  border-top: 1px solid var(--td3-border-soft);
-  border-radius: 0 0 11px 11px;
+  border-radius: 7px;
   color: var(--td3-muted);
   background: transparent;
   font: inherit;
@@ -274,12 +279,25 @@
 
 /* ---------------------------------------------------------------- timeline */
 
+/* The rule under the header's status glyph that holds a turn's work together. The glyph is 18px
+   wide, so a 2px rule 8px in sits on its centre line. */
+.hr-act-timeline,
+.hr-act-highlights,
+.hr-act-latest {
+  margin-left: 8px;
+  border-left: 2px solid var(--td3-border-soft);
+}
+
+.hr-activity.is-running :is(.hr-act-timeline, .hr-act-highlights, .hr-act-latest) {
+  border-left-color: var(--td3-blue-border-soft);
+}
+
 .hr-act-timeline {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  padding: 8px 8px 10px;
+  padding: 4px 0 6px 8px;
 }
 
 /* The agent's notes are full-contrast prose, set apart from the final answer by size. */
@@ -614,7 +632,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
-  padding: 2px 8px 10px;
+  padding: 4px 0 6px 8px;
 }
 
 .hr-act-chip {
@@ -623,7 +641,7 @@
   align-items: center;
   gap: 6px;
   min-height: 24px;
-  margin-left: 9px;
+  margin-left: 4px;
   padding: 0 10px 0 6px;
   border: 1px solid var(--td3-border-soft);
   border-radius: 999px;
@@ -646,7 +664,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
-  padding: 0 8px 8px;
+  padding: 4px 0 6px 8px;
 }
 
 /* ------------------------------------------------------------------- touch */

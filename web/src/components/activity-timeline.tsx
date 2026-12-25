@@ -371,35 +371,57 @@ function Timeline({ items, preferences, command }: { items: ActivityItem[]; pref
 /**
  * The agent's notes in order, with everything it did between two notes reduced to one chip. This is
  * the view for "tell me what happened" without the "show me how": the notes are the agent's own
- * account, and the chip is where the evidence is one tap away.
+ * account, and the chip is where the evidence is one tap away. While the turn runs, the thought it
+ * is on now is shown as itself after the last note - that is what the agent is doing at this moment.
  */
-function Highlights({ items, running, onOpen }: { items: ActivityItem[]; running: boolean; onOpen: () => void }) {
+function Highlights({ items, running, mode, onOpen }: { items: ActivityItem[]; running: boolean; mode: ReasoningMode; onOpen: () => void }) {
   const t = useTranslator()
-  if (!items.some((item) => item.kind === "note")) return null
+  let liveThought = -1
+  if (running) {
+    for (let index = items.length - 1; index >= 0 && items[index].kind !== "note"; index -= 1) {
+      const item = items[index]
+      if (item.kind === "thought" && thoughtText(item.parts)) { liveThought = index; break }
+    }
+  }
+  if (!items.some((item) => item.kind === "note") && liveThought < 0) return null
   const blocks: ReactNode[] = []
   let pending: ActivityItem[] = []
-  const flush = (last: boolean) => {
+  const flush = () => {
     if (!pending.length) return
-    const steps = pending.reduce((count, item) => count + (item.kind === "steps" ? item.parts.length : 0), 0)
+    // Thinking alone between two notes reads better as the thought's own line - its title says
+    // what it was about - than as a chip that only says "Thought".
+    if (pending.length === 1 && pending[0].kind === "thought") {
+      const thought = pending[0]
+      blocks.push(<ThoughtRow parts={thought.parts} mode={mode} command={null} key={thought.id} />)
+      pending = []
+      return
+    }
+    const tools = pending.flatMap((item) => item.kind === "steps" ? item.parts : [])
+    // The chip spins only while one of its own calls runs: a turn that has moved on to writing
+    // its answer is not still running the command before it.
+    const spinning = running && tools.some((part) => toolStatus(part) === "running")
     const thoughts = pending.filter((item) => item.kind === "thought").length
-    const label = [steps ? plural(t, "act.steps", steps) : "", thoughts ? t("act.thought") : ""].filter(Boolean).join(" · ")
+    const label = [tools.length ? summaryText(t, tools) : "", thoughts ? t("act.thought") : ""].filter(Boolean).join(" · ")
     blocks.push(
       <button type="button" className="hr-act-chip" onClick={onOpen} key={`chip:${pending[0].id}`}>
-        {last && running ? <span className="hr-act-spinner" aria-hidden="true" /> : <Chevron />}
+        {spinning ? <span className="hr-act-spinner" aria-hidden="true" /> : <Chevron />}
         <span>{label || t("act.steps.one")}</span>
       </button>
     )
     pending = []
   }
-  for (const item of items) {
+  items.forEach((item, index) => {
     if (item.kind === "note") {
-      flush(false)
+      flush()
       blocks.push(<Note part={item.part} key={item.id} />)
+    } else if (index === liveThought && item.kind === "thought") {
+      flush()
+      blocks.push(<ThoughtRow parts={item.parts} mode={mode} command={null} key={item.id} />)
     } else {
       pending.push(item)
     }
-  }
-  flush(true)
+  })
+  flush()
   return <div className="hr-act-highlights">{blocks}</div>
 }
 
@@ -472,6 +494,9 @@ export function ActivitySection({ group, preferences, following, since }: {
     ? preferences.live === "latest" || preferences.live === "highlights" ? preferences.live : "none"
     : preferences.finished === "highlights" ? "highlights" : "none"
   const latest = collapsedView === "latest" ? latestActivityTail(items) : []
+  // Collapsed on the agent's notes, the chips between them already count every step: the header
+  // keeps the duration and drops a second copy of the same counts.
+  const countsInChips = !open && collapsedView === "highlights" && items.some((item) => item.kind === "note")
   const expandable = items.length > 0
   const detailed = items.some((item) => item.kind === "steps" || item.kind === "thought")
 
@@ -500,7 +525,7 @@ export function ActivitySection({ group, preferences, following, since }: {
           <StatusGlyph status={group.status} />
           <span className="hr-activity-title">{title}</span>
           {stepText ? <span className="hr-activity-step">{stepText}</span> : null}
-          {!stepText && counts ? <span className="hr-activity-counts">{counts}</span> : null}
+          {!stepText && counts && !countsInChips ? <span className="hr-activity-counts">{counts}</span> : null}
           <span className="hr-activity-fill" />
           {elapsed ? <span className="hr-act-duration">{elapsed}</span> : null}
           {expandable ? <Chevron /> : null}
@@ -524,7 +549,7 @@ export function ActivitySection({ group, preferences, following, since }: {
         </button>
       ) : null}
       {open ? null : collapsedView === "highlights" ? (
-        <Highlights items={items} running={running} onOpen={() => toggle(true)} />
+        <Highlights items={items} running={running} mode={preferences.reasoning} onOpen={() => toggle(true)} />
       ) : (
         <LatestTail items={latest} mode={preferences.reasoning} />
       )}
