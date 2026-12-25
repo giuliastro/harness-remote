@@ -6,6 +6,7 @@ import { AlertIcon, ChatIcon, CloseIcon, JumpToBottomIcon, JumpToTopIcon, Loadin
 import "../taskdesk-conversation.css"
 import "../taskdesk-history-loader.css"
 import { TaskDeskMessageContent } from "./taskdesk-message-content"
+import { LiveTurnStatus } from "./activity-timeline"
 import { harnessIconUrl } from "../harness-icons"
 
 
@@ -230,6 +231,13 @@ const ConversationTranscript = memo(function ConversationTranscript({
   const initialAnchorRef = useRef(false)
   const [jumpAffordances, setJumpAffordances] = useState<JumpAffordances>({ top: false, bottom: false })
   loadOlderRef.current = onLoadOlder
+  const live = !loading && ready && (sending || waiting)
+  const lastMessage = messages[messages.length - 1]
+  const liveParts = live && lastMessage?.info.role === "assistant" ? lastMessage.parts : []
+  let turnStartedAt: number | undefined
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].info.role === "user") { turnStartedAt = messages[index].info.time.created || undefined; break }
+  }
 
   function refreshJumpAffordances(element: HTMLElement) {
     const next = jumpAffordancesFor(element)
@@ -462,17 +470,30 @@ const ConversationTranscript = memo(function ConversationTranscript({
         {/* Loading history is a read, not a new reply. Wait for the transcript before deciding
             whether the live turn needs a placeholder or already has its own assistant bubble. */}
         {!loading && ready && (sending || (waiting && showWaitingIndicator)) ? <ThinkingIndicator agentLabel={agentLabel} agentBackend={agentBackend} workingLabel={workingLabel} /> : null}
+        {/* The status line floats over the transcript's bottom edge; this keeps the last line clear of
+            it. It is always there, so a turn starting or ending never moves the transcript. */}
+        <div className="uw-transcript-status-room" aria-hidden="true" />
         <div className="uw-transcript-reply-room" ref={spacerRef} aria-hidden="true" />
       </div>
 
-      {jumpAffordances.top || jumpAffordances.bottom ? (
+      <LiveTurnStatus
+        live={live}
+        parts={liveParts}
+        agentLabel={agentLabel}
+        since={turnStartedAt}
+        awayFromTail={jumpAffordances.bottom}
+        onJump={jumpToBottom}
+      />
+
+      {/* While a turn runs, its status line is the way back down; one control, not two. */}
+      {jumpAffordances.top || (jumpAffordances.bottom && !live) ? (
         <div className="uw-transcript-jumps" aria-label="Conversation navigation">
           {jumpAffordances.top ? (
             <button type="button" className="uw-transcript-jump" onClick={jumpToTop} title="Jump to top" aria-label="Jump to top">
               <JumpToTopIcon size={18} />
             </button>
           ) : null}
-          {jumpAffordances.bottom ? (
+          {jumpAffordances.bottom && !live ? (
             <button type="button" className="uw-transcript-jump" onClick={jumpToBottom} title="Jump to bottom" aria-label="Jump to bottom">
               <JumpToBottomIcon size={18} />
             </button>

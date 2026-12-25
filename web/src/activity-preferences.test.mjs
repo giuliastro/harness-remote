@@ -11,12 +11,12 @@ const { ACTIVITY_PREFERENCES_STORAGE_KEY, loadActivityPreferences } = await impo
 
 test("defaults keep the agent's notes on screen and open a thought while it streams", () => {
   store.clear()
-  assert.deepEqual(loadActivityPreferences(), { live: "highlights", finished: "highlights", reasoning: "live" })
+  assert.deepEqual(loadActivityPreferences(), { live: "highlights", finished: "collapsed", reasoning: "live" })
 })
 
 test("old defaults written by Settings move to the new ones; real choices stay", () => {
   store.set(ACTIVITY_PREFERENCES_STORAGE_KEY, JSON.stringify({ live: "latest", finished: "collapsed", reasoning: "expanded", v: 2 }))
-  assert.deepEqual(loadActivityPreferences(), { live: "highlights", finished: "highlights", reasoning: "expanded" })
+  assert.deepEqual(loadActivityPreferences(), { live: "highlights", finished: "collapsed", reasoning: "expanded" })
   store.set(ACTIVITY_PREFERENCES_STORAGE_KEY, JSON.stringify({ live: "latest", finished: "expanded", reasoning: "live", v: 2 }))
   assert.deepEqual(loadActivityPreferences(), { live: "latest", finished: "expanded", reasoning: "live" })
   store.set(ACTIVITY_PREFERENCES_STORAGE_KEY, JSON.stringify({ live: "latest", finished: "collapsed", reasoning: "live", v: 3 }))

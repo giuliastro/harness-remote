@@ -1,9 +1,11 @@
 /* A turn's Activity: one summary line, and below it as much of the agent's work as the reader asked
  * for. Rendered by `components/activity-timeline.tsx`.
  *
- * It is part of the reply's flow, not a card beside it: no frame, just a header line and, under it,
- * a thin rule that ties the steps, notes and thoughts to that header - the same flow while the turn
- * runs and once it is done, so finishing changes what is folded and never where anything is.
+ * It is part of the reply's flow, not a card beside it: no frame and no rule, just a header line with
+ * the steps, notes and thoughts set in under its title - the same flow while the turn runs and once
+ * it is done, so finishing changes what is folded and never where anything is. Whether the agent is
+ * still working is said once, by the status line over the bottom of the transcript (end of file),
+ * which stays on screen however far the reader scrolls.
  *
  * The hierarchy this sheet exists to express, from loudest to quietest:
  *   1. the agent's notes - its own account of what it is doing, set as prose;
@@ -82,7 +84,6 @@
 .hr-act-tool-row:focus-visible,
 .hr-act-thought-row:focus-visible,
 .hr-activity .hr-act-chip:focus-visible,
-.hr-activity .hr-activity-all:focus-visible,
 .hr-activity .hr-activity-foot:focus-visible,
 .hr-activity .hr-act-more:focus-visible {
   outline: 2px solid var(--td3-focus);
@@ -132,24 +133,17 @@
   color: var(--td3-blue-text);
 }
 
-.hr-activity .hr-activity-all {
+/* Open, the header names its own way out. */
+.hr-activity-hint {
   flex: none;
-  min-height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--td3-border-soft);
-  border-radius: 7px;
   color: var(--td3-muted);
-  background: transparent;
-  font: inherit;
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
-  cursor: pointer;
 }
 
-.hr-activity .hr-activity-all:hover {
+.hr-activity-toggle:hover .hr-activity-hint {
   color: var(--td3-text);
-  border-color: var(--td3-border);
 }
 
 .hr-activity .hr-activity-foot {
@@ -157,7 +151,7 @@
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  margin-left: 18px;
+  margin-left: 21px;
   padding: 0 8px;
   border: 0;
   border-radius: 7px;
@@ -237,6 +231,7 @@
 
 .hr-activity.is-open > .hr-activity-frame > .hr-activity-head .hr-act-chevron,
 .hr-act-tool.is-open > .hr-act-tool-row .hr-act-chevron,
+.hr-act-group.is-open > .hr-act-chip .hr-act-chevron,
 .hr-act-thought.is-open > .hr-act-thought-row .hr-act-chevron {
   transform: rotate(180deg);
 }
@@ -282,17 +277,13 @@
 
 /* ---------------------------------------------------------------- timeline */
 
-/* The rule under the header's status glyph that holds a turn's work together. The glyph is 18px
-   wide, so a 2px rule 8px in sits on its centre line. */
+/* What sits under the header starts where its title does: the 18px status glyph plus the 9px gap,
+   less the 6px a row keeps inside its own hover background. The indent alone ties the work to its
+   header; no rule is drawn. */
 .hr-act-timeline,
 .hr-act-highlights,
 .hr-act-latest {
-  margin-left: 8px;
-  border-left: 2px solid var(--td3-border-soft);
-}
-
-.hr-activity.is-running :is(.hr-act-timeline, .hr-act-highlights, .hr-act-latest) {
-  border-left-color: var(--td3-blue-border-soft);
+  margin-left: 21px;
 }
 
 .hr-act-timeline {
@@ -300,13 +291,13 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
-  padding: 4px 0 6px 8px;
+  padding: 2px 0 6px;
 }
 
 /* The agent's notes are full-contrast prose, set apart from the final answer by size. */
 .hr-act-note {
   min-width: 0;
-  margin: 4px;
+  margin: 4px 6px;
 }
 
 .hr-activity .hr-act-note .uw-markdown {
@@ -380,6 +371,10 @@
   cursor: default;
 }
 
+.hr-act-tool.is-open > .hr-act-tool-row {
+  background: var(--td3-control-hover);
+}
+
 .hr-act-tool-label {
   display: flex;
   flex: 1;
@@ -424,11 +419,17 @@
   text-overflow: ellipsis;
 }
 
+/* An opened call never takes over the transcript: command and output share one pane of bounded
+   height that scrolls inside itself, directly under the row that opened it - the same row closes it. */
 .hr-act-tool-body {
   display: grid;
   gap: 6px;
   min-width: 0;
+  max-height: min(48vh, 420px);
   margin: 2px 4px 8px 32px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .hr-act-tool-body .uw-code-block {
@@ -438,7 +439,6 @@
 
 .hr-activity .hr-act-pre {
   max-width: 100%;
-  max-height: 320px;
   margin: 0;
   padding: 9px 11px;
   overflow: auto;
@@ -566,26 +566,23 @@
   justify-items: start;
   gap: 4px;
   min-width: 0;
-  margin: 2px 4px 8px 32px;
+  margin: 2px 4px 8px 26px;
 }
 
-/* Long reasoning scrolls inside its own window; the window is a limit, never a clip. Its left rule
-   ties it to the row above, so a scrolled window still reads as part of that thought. */
+/* Long reasoning scrolls inside its own window; the window is a limit, never a clip. A quiet sunken
+   panel sets it apart from the agent's notes and the answer without drawing a rule. */
 .hr-act-thought-scroll {
   width: 100%;
   min-width: 0;
-  padding-left: 11px;
-  border-left: 2px solid var(--td3-border-soft);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--td3-sunken-soft);
 }
 
 .hr-act-thought-scroll.is-capped {
   max-height: min(42vh, 24em);
   overflow-y: auto;
   scrollbar-width: thin;
-}
-
-.hr-act-thought.is-running .hr-act-thought-scroll {
-  border-left-color: var(--td3-blue-border-soft);
 }
 
 /* Once scrolled, the top edge fades: the window has more above, and says so. */
@@ -606,7 +603,7 @@
 
 .hr-activity .hr-act-thought-more {
   min-height: 24px;
-  margin-left: 11px;
+  margin-left: 4px;
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
@@ -635,7 +632,22 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
-  padding: 4px 0 6px 8px;
+  padding: 2px 0 6px;
+}
+
+.hr-act-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+/* A chip's own steps, opened in place under it. */
+.hr-act-group-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0 2px;
 }
 
 .hr-activity .hr-act-chip {
@@ -645,9 +657,9 @@
   gap: 6px;
   max-width: 100%;
   min-width: 0;
-  min-height: 24px;
+  min-height: 26px;
   margin-left: 4px;
-  padding: 0 10px 0 6px;
+  padding: 0 11px 0 7px;
   border: 1px solid var(--td3-border-soft);
   border-radius: 999px;
   color: var(--td3-muted);
@@ -665,9 +677,14 @@
   text-overflow: ellipsis;
 }
 
-.hr-activity .hr-act-chip:hover {
+.hr-activity .hr-act-chip:hover,
+.hr-act-group.is-open > .hr-act-chip {
   color: var(--td3-text);
   border-color: var(--td3-border);
+}
+
+.hr-act-group.is-open > .hr-act-chip {
+  background: var(--td3-control-hover);
 }
 
 
@@ -677,7 +694,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
-  padding: 4px 0 6px 8px;
+  padding: 2px 0 6px;
 }
 
 /* ------------------------------------------------------------------- touch */
@@ -697,14 +714,17 @@
     min-height: 34px;
   }
 
-  .hr-activity .hr-activity-all {
-    min-height: 34px;
-  }
 }
 
 @media (max-width: 600px) {
   .hr-activity-counts {
     display: none;
+  }
+
+  .hr-act-timeline,
+  .hr-act-highlights,
+  .hr-act-latest {
+    margin-left: 4px;
   }
 
   .hr-act-tool-body,
@@ -715,6 +735,131 @@
   .hr-act-tool-error {
     margin-left: 10px;
   }
+}
+
+/* ------------------------------------------------------------- status line */
+
+/* Whether the agent is working, always on screen: it floats over the transcript's bottom edge, just
+   above the composer, on the message column. The transcript keeps a matching room at its end
+   (.uw-transcript-status-room) so the newest line is never under it. */
+.uw-transcript-status-room {
+  flex: none;
+  height: 44px;
+  pointer-events: none;
+}
+
+.hr-turn-status {
+  position: absolute;
+  z-index: 13;
+  bottom: 8px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: max-content;
+  max-width: min(720px, calc(100% - 24px));
+  min-height: 34px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--td3-border);
+  border-radius: 999px;
+  color: var(--td3-text-2);
+  background: color-mix(in srgb, var(--td3-panel-2) 94%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+  backdrop-filter: blur(10px);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  transform: translateX(-50%);
+  cursor: pointer;
+  animation: hr-turn-status-in .18s ease-out;
+}
+
+.tdw-shell .hr-turn-status {
+  font-size: 12.5px;
+}
+
+.hr-turn-status.is-live {
+  border-color: var(--td3-blue-border-soft);
+}
+
+.hr-turn-status.is-done {
+  border-color: var(--td3-border-soft);
+  cursor: default;
+}
+
+.hr-turn-status:hover {
+  border-color: var(--td3-blue-border);
+}
+
+.hr-turn-status:focus-visible {
+  outline: 2px solid var(--td3-focus);
+  outline-offset: 2px;
+}
+
+.hr-turn-status-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.hr-turn-status-text > strong {
+  flex: none;
+  color: var(--td3-text);
+  font-weight: 650;
+}
+
+.hr-turn-status-step {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--td3-muted);
+  text-overflow: ellipsis;
+}
+
+.hr-turn-status-step::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--td3-muted-2);
+}
+
+.hr-turn-status.is-live .hr-act-duration {
+  color: var(--td3-blue-text);
+}
+
+.hr-turn-status-check {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--td3-green-text);
+  background: var(--td3-green-soft);
+}
+
+.hr-turn-status-jump {
+  display: inline-grid;
+  place-items: center;
+  color: var(--td3-blue-text);
+}
+
+@media (max-width: 600px) {
+  .hr-turn-status {
+    max-width: calc(100% - 16px);
+    bottom: 6px;
+  }
+}
+
+@media (pointer: coarse) {
+  .hr-turn-status {
+    min-height: 40px;
+  }
+}
+
+@keyframes hr-turn-status-in {
+  from { opacity: 0; transform: translate(-50%, 6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
 }
 
 /* ------------------------------------------------------------------ motion */
@@ -730,7 +875,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .hr-activity.is-running .hr-activity-title,
-  .hr-act-spinner {
+  .hr-act-spinner,
+  .hr-turn-status {
     animation: none;
   }
 

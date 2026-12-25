@@ -22,22 +22,23 @@ export type ActivityPreferences = {
 }
 
 export const LIVE_ACTIVITY_MODES: LiveActivityMode[] = ["highlights", "latest", "expanded", "collapsed"]
-export const FINISHED_ACTIVITY_MODES: FinishedActivityMode[] = ["highlights", "collapsed", "expanded"]
+export const FINISHED_ACTIVITY_MODES: FinishedActivityMode[] = ["collapsed", "highlights", "expanded"]
 export const REASONING_MODES: ReasoningMode[] = ["live", "collapsed", "expanded", "hidden"]
 
 /**
- * The agent's own notes stay on screen at both moments, with its tool calls folded into one line
- * between them: what happened reads as prose, and the evidence is one tap away.
+ * While the agent works, its own notes stay on screen with its tool calls folded into chips between
+ * them: what is happening reads as prose, and the evidence is one tap away. Once it has answered,
+ * the work folds to one summary line above the answer, which is what the reader came for.
  */
 export const DEFAULT_ACTIVITY_PREFERENCES: ActivityPreferences = {
   live: "highlights",
-  finished: "highlights",
+  finished: "collapsed",
   reasoning: "live"
 }
 
 export const ACTIVITY_PREFERENCES_STORAGE_KEY = "harness-remote.activity"
 /** Bumped when a saved choice needs reading differently. Version 2 added `reasoning: "live"`;
- *  version 3 moved the defaults to the agent's notes (`highlights`). */
+ *  version 3 moved the live default to the agent's notes (`highlights`). */
 const ACTIVITY_PREFERENCES_VERSION = 3
 
 function pick<T extends string>(value: unknown, allowed: T[], fallback: T): T {
@@ -53,7 +54,8 @@ export function loadActivityPreferences(): ActivityPreferences {
     const version = typeof saved.v === "number" ? saved.v : 1
     const legacyCollapsed = version < 2 && saved.reasoning === "collapsed"
     // Saved before version 3 with both moments still on the old defaults: the reader never chose
-    // them, Settings just wrote every field when another one changed. They get today's defaults.
+    // them, Settings just wrote every field when another one changed. They get today's live default
+    // (the finished one did not change).
     const legacyDefaults = version < 3 && saved.live === "latest" && saved.finished === "collapsed"
     return {
       live: legacyDefaults ? DEFAULT_ACTIVITY_PREFERENCES.live : pick(saved.live, LIVE_ACTIVITY_MODES, DEFAULT_ACTIVITY_PREFERENCES.live),

@@ -613,6 +613,10 @@ export type TranslationKey =
   | 'act.expandAll'
   | 'act.collapseAll'
   | 'act.collapse'
+  | 'act.hide'
+  | 'act.agentWorking'
+  | 'act.agentDone'
+  | 'act.jumpToReply'
   | 'act.showEarlier'
   | 'act.showEarlier.one'
   | 'act.steps'
@@ -1463,6 +1467,10 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.expandAll': 'Expand all',
     'act.collapseAll': 'Collapse all',
     'act.collapse': 'Collapse activity',
+    'act.hide': 'Collapse',
+    'act.agentWorking': '{agent} is working',
+    'act.agentDone': '{agent} has finished',
+    'act.jumpToReply': 'Jump to the live reply',
     'act.showEarlier': 'Show {count} earlier steps',
     'act.showEarlier.one': 'Show 1 earlier step',
     'act.steps': '{count} steps',
@@ -2313,6 +2321,10 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.expandAll': 'Espandi tutto',
     'act.collapseAll': 'Comprimi tutto',
     'act.collapse': 'Comprimi attività',
+    'act.hide': 'Comprimi',
+    'act.agentWorking': '{agent} sta lavorando',
+    'act.agentDone': '{agent} ha finito',
+    'act.jumpToReply': 'Vai alla risposta in corso',
     'act.showEarlier': 'Mostra {count} passaggi precedenti',
     'act.showEarlier.one': 'Mostra 1 passaggio precedente',
     'act.steps': '{count} passaggi',
@@ -3163,6 +3175,10 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.expandAll': '全部展開',
     'act.collapseAll': '全部收合',
     'act.collapse': '收合活動',
+    'act.hide': '收合',
+    'act.agentWorking': '{agent} 正在工作',
+    'act.agentDone': '{agent} 已完成',
+    'act.jumpToReply': '跳到進行中的回覆',
     'act.showEarlier': '顯示前 {count} 個步驟',
     'act.showEarlier.one': '顯示前 1 個步驟',
     'act.steps': '{count} 個步驟',
@@ -4013,6 +4029,10 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.expandAll': '全部展开',
     'act.collapseAll': '全部收起',
     'act.collapse': '收起活动',
+    'act.hide': '收起',
+    'act.agentWorking': '{agent} 正在工作',
+    'act.agentDone': '{agent} 已完成',
+    'act.jumpToReply': '跳到进行中的回复',
     'act.showEarlier': '显示前 {count} 个步骤',
     'act.showEarlier.one': '显示前 1 个步骤',
     'act.steps': '{count} 个步骤',
@@ -4863,6 +4883,10 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.expandAll': 'Expandir tudo',
     'act.collapseAll': 'Recolher tudo',
     'act.collapse': 'Recolher atividade',
+    'act.hide': 'Recolher',
+    'act.agentWorking': '{agent} está trabalhando',
+    'act.agentDone': '{agent} terminou',
+    'act.jumpToReply': 'Ir para a resposta em andamento',
     'act.showEarlier': 'Mostrar {count} etapas anteriores',
     'act.showEarlier.one': 'Mostrar 1 etapa anterior',
     'act.steps': '{count} etapas',

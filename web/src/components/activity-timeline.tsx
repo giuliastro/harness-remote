@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
-  buildActivityTimeline, currentStep, describeTool, formatSpan, isThoughtRunning, latestActivityTail, reasoningHeading,
+  buildActivityTimeline, currentStep, type CurrentStep, describeTool, formatSpan, isThoughtRunning, latestActivityTail, reasoningHeading,
   spanMs, startedAt, summarizeActivity, textValue, thoughtText, toolKind, toolStatus, type ActivityItem, type ToolKind
 } from "../activity-model"
 import type { ActivityPreferences, ReasoningMode } from "../activity-preferences"
@@ -51,6 +51,17 @@ function humanizeToolName(name: string): string {
 function toolVerb(t: Translator, kind: ToolKind, live: boolean, name: string): string {
   if (kind === "tool") return humanizeToolName(name)
   return t(`act.verb.${kind}.${live ? "live" : "done"}`)
+}
+
+/** What a live turn is doing now, in the few words a status line has room for. */
+function describeStep(t: Translator, step: CurrentStep | null): string {
+  if (!step) return ""
+  if (step.kind === "thinking") return step.heading || t("act.thinking")
+  if (step.kind === "writing") return t("act.writing")
+  const description = describeTool(step.part)
+  if (description.titleOnly) return description.name
+  const verb = toolVerb(t, toolKind(step.part), true, description.name)
+  return description.target ? `${verb} ${description.target}` : verb
 }
 
 function firstLine(value: unknown): string {
@@ -369,13 +380,41 @@ function Timeline({ items, preferences, command }: { items: ActivityItem[]; pref
 }
 
 /**
+ * Everything the agent did between two notes, as one chip. The chip opens its own steps in place,
+ * right under it, and the same chip closes them: opening one group never unfolds the whole turn.
+ */
+function ChipGroup({ items, running, mode }: { items: ActivityItem[]; running: boolean; mode: ReasoningMode }) {
+  const t = useTranslator()
+  const [open, setOpen] = useState(false)
+  const tools = items.flatMap((item) => item.kind === "steps" ? item.parts : [])
+  // The chip spins only while one of its own calls runs: a turn that has moved on to writing its
+  // answer is not still running the command before it.
+  const spinning = running && tools.some((part) => toolStatus(part) === "running")
+  const thoughts = items.filter((item) => item.kind === "thought").length
+  const label = [tools.length ? summaryText(t, tools) : "", thoughts ? t("act.thought") : ""].filter(Boolean).join(" · ")
+  return (
+    <div className={`hr-act-group${open ? " is-open" : ""}`}>
+      <button type="button" className="hr-act-chip" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        {spinning ? <span className="hr-act-spinner" aria-hidden="true" /> : <Chevron />}
+        <span>{label || t("act.steps.one")}</span>
+      </button>
+      {open ? (
+        <div className="hr-act-group-body">
+          {items.map((item) => item.kind === "steps" ? <StepList parts={item.parts} command={null} key={item.id} />
+            : item.kind === "thought" ? <ThoughtRow parts={item.parts} mode={mode} command={null} key={item.id} /> : null)}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
  * The agent's notes in order, with everything it did between two notes reduced to one chip. This is
  * the view for "tell me what happened" without the "show me how": the notes are the agent's own
  * account, and the chip is where the evidence is one tap away. While the turn runs, the thought it
  * is on now is shown as itself after the last note - that is what the agent is doing at this moment.
  */
-function Highlights({ items, running, mode, onOpen }: { items: ActivityItem[]; running: boolean; mode: ReasoningMode; onOpen: () => void }) {
-  const t = useTranslator()
+function Highlights({ items, running, mode }: { items: ActivityItem[]; running: boolean; mode: ReasoningMode }) {
   let liveThought = -1
   if (running) {
     for (let index = items.length - 1; index >= 0 && items[index].kind !== "note"; index -= 1) {
@@ -396,18 +435,7 @@ function Highlights({ items, running, mode, onOpen }: { items: ActivityItem[]; r
       pending = []
       return
     }
-    const tools = pending.flatMap((item) => item.kind === "steps" ? item.parts : [])
-    // The chip spins only while one of its own calls runs: a turn that has moved on to writing
-    // its answer is not still running the command before it.
-    const spinning = running && tools.some((part) => toolStatus(part) === "running")
-    const thoughts = pending.filter((item) => item.kind === "thought").length
-    const label = [tools.length ? summaryText(t, tools) : "", thoughts ? t("act.thought") : ""].filter(Boolean).join(" · ")
-    blocks.push(
-      <button type="button" className="hr-act-chip" onClick={onOpen} key={`chip:${pending[0].id}`}>
-        {spinning ? <span className="hr-act-spinner" aria-hidden="true" /> : <Chevron />}
-        <span>{label || t("act.steps.one")}</span>
-      </button>
-    )
+    blocks.push(<ChipGroup items={pending} running={running} mode={mode} key={`chip:${pending[0].id}`} />)
     pending = []
   }
   items.forEach((item, index) => {
@@ -457,7 +485,6 @@ export function ActivitySection({ group, preferences, following, since }: {
   const failed = group.status === "error"
   const defaultOpen = running ? preferences.live === "expanded" : failed || preferences.finished === "expanded"
   const [open, setOpen] = useState(defaultOpen)
-  const [command, setCommand] = useState<DetailCommand>(null)
   const touched = useRef(false)
   const headRef = useRef<HTMLDivElement>(null)
   const preferencesKey = `${preferences.live}|${preferences.finished}`
@@ -478,15 +505,7 @@ export function ActivitySection({ group, preferences, following, since }: {
   const duration = formatSpan(summarizeActivity(group.parts).durationMs)
   const counts = summaryText(t, group.parts)
   const step = running ? currentStep(following?.length ? [...group.parts, ...following] : group.parts) : null
-  const stepText = !step ? ""
-    : step.kind === "thinking" ? step.heading || t("act.thinking")
-      : step.kind === "writing" ? t("act.writing")
-        : (() => {
-            const description = describeTool(step.part)
-            if (description.titleOnly) return description.name
-            const verb = toolVerb(t, toolKind(step.part), true, description.name)
-            return description.target ? `${verb} ${description.target}` : verb
-          })()
+  const stepText = describeStep(t, step)
   const title = running ? t("act.working")
     : failed ? t("act.failed")
       : duration ? t("act.workedFor", { duration }) : t("act.worked")
@@ -498,7 +517,6 @@ export function ActivitySection({ group, preferences, following, since }: {
   // keeps the duration and drops a second copy of the same counts.
   const countsInChips = !open && collapsedView === "highlights" && items.some((item) => item.kind === "note")
   const expandable = items.length > 0
-  const detailed = items.some((item) => item.kind === "steps" || item.kind === "thought")
 
   function toggle(next = !open) {
     touched.current = true
@@ -528,19 +546,12 @@ export function ActivitySection({ group, preferences, following, since }: {
           {!stepText && counts && !countsInChips ? <span className="hr-activity-counts">{counts}</span> : null}
           <span className="hr-activity-fill" />
           {elapsed ? <span className="hr-act-duration">{elapsed}</span> : null}
+          {/* Open, the header says how to close it in words: a chevron alone did not. */}
+          {open ? <span className="hr-activity-hint">{t("act.hide")}</span> : null}
           {expandable ? <Chevron /> : null}
         </button>
-        {open && detailed ? (
-          <button
-            type="button"
-            className="hr-activity-all"
-            onClick={() => setCommand((current) => ({ open: !current?.open, version: (current?.version ?? 0) + 1 }))}
-          >
-            {command?.open ? t("act.collapseAll") : t("act.expandAll")}
-          </button>
-        ) : null}
       </div>
-      {open ? <Timeline items={items} preferences={preferences} command={command} /> : null}
+      {open ? <Timeline items={items} preferences={preferences} command={null} /> : null}
       </div>
       {open && items.length > 3 ? (
         <button type="button" className="hr-activity-foot" onClick={() => toggle(false)}>
@@ -549,10 +560,68 @@ export function ActivitySection({ group, preferences, following, since }: {
         </button>
       ) : null}
       {open ? null : collapsedView === "highlights" ? (
-        <Highlights items={items} running={running} mode={preferences.reasoning} onOpen={() => toggle(true)} />
+        <Highlights items={items} running={running} mode={preferences.reasoning} />
       ) : (
         <LatestTail items={latest} mode={preferences.reasoning} />
       )}
     </section>
+  )
+}
+
+/** How long the status line stays to say the turn has finished, before it steps aside. */
+const TURN_DONE_FLASH_MS = 3_000
+
+/**
+ * The one place that always says whether the agent is still working, however far the reader has
+ * scrolled. It floats over the bottom of the transcript, just above the composer: the agent, what it
+ * is doing right now and for how long. Between two steps - a command just finished, the next not
+ * started - it still reads as working, which the turn's own header, scrolled away, could not say.
+ * Off the live tail, it is also the way back to it. When the turn ends it says so briefly and goes.
+ */
+export function LiveTurnStatus({ live, parts, agentLabel, since, awayFromTail, onJump }: {
+  live: boolean
+  /** The live reply's parts, when it has a message yet. */
+  parts: MessagePart[]
+  agentLabel: string
+  since?: number
+  awayFromTail: boolean
+  onJump: () => void
+}) {
+  const t = useTranslator()
+  const [done, setDone] = useState(false)
+  const wasLive = useRef(live)
+  const startedRef = useRef<number | undefined>(undefined)
+  if (live && startedRef.current === undefined) startedRef.current = Date.now()
+  if (!live) startedRef.current = undefined
+  useEffect(() => {
+    if (wasLive.current && !live) {
+      setDone(true)
+      const timer = window.setTimeout(() => setDone(false), TURN_DONE_FLASH_MS)
+      wasLive.current = live
+      return () => window.clearTimeout(timer)
+    }
+    if (live) setDone(false)
+    wasLive.current = live
+    return undefined
+  }, [live])
+  const elapsed = useElapsed(since ?? startedRef.current, live)
+  if (!live && !done) return null
+  const step = live ? describeStep(t, currentStep(parts)) : ""
+  return (
+    <button
+      type="button"
+      className={`hr-turn-status${live ? " is-live" : " is-done"}${awayFromTail ? " is-away" : ""}`}
+      onClick={onJump}
+      aria-live="polite"
+      title={awayFromTail ? t("act.jumpToReply") : undefined}
+    >
+      {live ? <span className="hr-act-spinner" aria-hidden="true" /> : <span className="hr-turn-status-check" aria-hidden="true"><CheckIcon size={12} /></span>}
+      <span className="hr-turn-status-text">
+        <strong>{live ? t("act.agentWorking", { agent: agentLabel }) : t("act.agentDone", { agent: agentLabel })}</strong>
+        {step ? <span className="hr-turn-status-step">{step}</span> : null}
+      </span>
+      {elapsed ? <span className="hr-act-duration">{elapsed}</span> : null}
+      {awayFromTail ? <span className="hr-turn-status-jump" aria-hidden="true"><ChevronDownIcon size={14} /></span> : null}
+    </button>
   )
 }
