@@ -14,8 +14,6 @@ const NEAR_BOTTOM_PX = 96
 const COMPOSER_MAX_HEIGHT_PX = 180
 const JUMP_AFFORDANCE_MAX_THRESHOLD = 320
 const JUMP_AFFORDANCE_MIN_RANGE = 240
-/** Where the live tail sits while a turn runs, as a fraction of the transcript height from the top. */
-const LIVE_TAIL_POSITION = 0.5
 // The conversation is client-only, but it is also rendered to static markup in the UI tests and can
 // be reached by a server-rendered shell. useLayoutEffect is the behaviour we need before paint; on
 // the server it has no layout to read, so fall back to the passive effect there.
@@ -90,13 +88,25 @@ function hasTouchFirstPointer(): boolean {
 }
 
 /**
- * Size the room kept under a live turn so that, followed to the bottom, its newest line sits at
- * LIVE_TAIL_POSITION of the transcript instead of against the composer. What the agent writes next
- * then appears in open space, as in Claude and Codex.
+ * Size the room kept under the latest turn: just enough that, followed to the bottom, the user's
+ * latest message sits at the top of the transcript and the reply fills the open space under it.
+ *
+ * The room shrinks by exactly what the reply adds, so while it fits on screen the scroll height and
+ * the view stay put and the text grows downwards. Once the reply is taller than the screen the room
+ * is gone and the tail follows down to the composer, using the whole height. A fixed room (half the
+ * screen) used to keep the newest line mid-screen for the whole turn and after it, leaving the
+ * bottom half empty and pushing the start of a finished reply off the top.
  */
 function sizeLiveRoom(transcript: HTMLElement, spacer: HTMLElement) {
-  const paddingBottom = Number.parseFloat(window.getComputedStyle(transcript).paddingBottom) || 0
-  const room = Math.max(0, Math.round(transcript.clientHeight * (1 - LIVE_TAIL_POSITION) - paddingBottom))
+  const prompt = Array.from(transcript.querySelectorAll<HTMLElement>(".uw-message-user")).pop()
+  if (!prompt) {
+    spacer.style.height = "0px"
+    return
+  }
+  const style = window.getComputedStyle(transcript)
+  const padding = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0)
+  const turnHeight = spacer.getBoundingClientRect().top - prompt.getBoundingClientRect().top
+  const room = Math.max(0, Math.round(transcript.clientHeight - padding - turnHeight))
   spacer.style.height = `${room}px`
 }
 
@@ -282,15 +292,16 @@ const ConversationTranscript = memo(function ConversationTranscript({
     initialAnchorRef.current = true
     nearBottomRef.current = true
     // A Session that is already working opens with its live room as well, so the first paint is
-    // the same composition (tail halfway up, room underneath) it keeps while the turn streams.
+    // the same composition (the prompt on top, the reply filling the room under it) it keeps while
+    // the turn streams.
     if (sending || waiting) openLiveRoom(transcript)
     else if (liveRoomRef.current && spacerRef.current) sizeLiveRoom(transcript, spacerRef.current)
     transcript.scrollTop = transcript.scrollHeight
     refreshJumpAffordances(transcript)
   }, [loading, ready, messages, sending, waiting])
 
-  // A live turn - just sent, or already working when the Session opened - leaves its tail halfway up
-  // the transcript, with room below for what comes next. Declared before the follow effect so the
+  // A live turn - just sent, or already working when the Session opened - lifts its prompt to the top of
+  // the transcript, with room below for the reply. Declared before the follow effect so the
   // room exists when that effect pins the tail. Opening the room adds space below the content and
   // moves nothing by itself.
   useEffect(() => {
