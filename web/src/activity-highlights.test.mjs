@@ -2,7 +2,12 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { LANGUAGE_STORAGE_KEY } from "./appPreferences.ts"
 import { ActivitySection } from "./components/activity-timeline.tsx"
+
+// The labels are asserted in English. An earlier test in the same run may have installed a
+// localStorage, and without a saved language the translator follows the machine's locale.
+if (globalThis.localStorage) globalThis.localStorage.setItem(LANGUAGE_STORAGE_KEY, "en")
 
 const prefs = { live: "highlights", finished: "highlights", reasoning: "live" }
 const reasoning = (id, text, time = { start: 1_000, end: 9_000 }) => ({ id, type: "reasoning", text, time })
