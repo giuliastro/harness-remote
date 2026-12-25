@@ -81,10 +81,10 @@
 .hr-activity-toggle:focus-visible,
 .hr-act-tool-row:focus-visible,
 .hr-act-thought-row:focus-visible,
-.hr-act-chip:focus-visible,
-.hr-activity-all:focus-visible,
-.hr-activity-foot:focus-visible,
-.hr-act-more:focus-visible {
+.hr-activity .hr-act-chip:focus-visible,
+.hr-activity .hr-activity-all:focus-visible,
+.hr-activity .hr-activity-foot:focus-visible,
+.hr-activity .hr-act-more:focus-visible {
   outline: 2px solid var(--td3-focus);
   outline-offset: -2px;
 }
@@ -132,7 +132,7 @@
   color: var(--td3-blue-text);
 }
 
-.hr-activity-all {
+.hr-activity .hr-activity-all {
   flex: none;
   min-height: 26px;
   padding: 0 9px;
@@ -147,12 +147,12 @@
   cursor: pointer;
 }
 
-.hr-activity-all:hover {
+.hr-activity .hr-activity-all:hover {
   color: var(--td3-text);
   border-color: var(--td3-border);
 }
 
-.hr-activity-foot {
+.hr-activity .hr-activity-foot {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -169,14 +169,17 @@
   cursor: pointer;
 }
 
-.hr-activity-foot:hover {
+.hr-activity .hr-activity-foot:hover {
   color: var(--td3-text);
   background: var(--td3-control-hover);
 }
 
-.hr-activity-foot .hr-act-chevron {
+.hr-activity .hr-activity-foot .hr-act-chevron {
   transform: rotate(180deg);
 }
+
+/* The shell gives every button `font: inherit` at (0,1,1); a button here that sets its own size
+   says so through `.hr-activity` so that size survives. */
 
 /* ------------------------------------------------------ shared small parts */
 
@@ -472,7 +475,7 @@
   font-size: 11px;
 }
 
-.hr-act-more {
+.hr-activity .hr-act-more {
   justify-self: start;
   min-height: 26px;
   margin: 0 0 2px 32px;
@@ -486,7 +489,7 @@
   cursor: pointer;
 }
 
-.hr-act-more:hover {
+.hr-activity .hr-act-more:hover {
   color: var(--td3-text);
 }
 
@@ -601,7 +604,7 @@
   color: var(--td3-text-2);
 }
 
-.hr-act-thought-more {
+.hr-activity .hr-act-thought-more {
   min-height: 24px;
   margin-left: 11px;
   padding: 0 8px;
@@ -615,12 +618,12 @@
   cursor: pointer;
 }
 
-.hr-act-thought-more:hover {
+.hr-activity .hr-act-thought-more:hover {
   color: var(--td3-text);
   background: var(--td3-control-hover);
 }
 
-.hr-act-thought-more:focus-visible {
+.hr-activity .hr-act-thought-more:focus-visible {
   outline: 2px solid var(--td3-focus);
   outline-offset: -2px;
 }
@@ -635,11 +638,13 @@
   padding: 4px 0 6px 8px;
 }
 
-.hr-act-chip {
+.hr-activity .hr-act-chip {
   display: inline-flex;
   justify-self: start;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
   min-height: 24px;
   margin-left: 4px;
   padding: 0 10px 0 6px;
@@ -652,7 +657,15 @@
   cursor: pointer;
 }
 
-.hr-act-chip:hover {
+/* A long run of kinds ends in an ellipsis instead of pushing the chip past the column. */
+.hr-activity .hr-act-chip > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hr-activity .hr-act-chip:hover {
   color: var(--td3-text);
   border-color: var(--td3-border);
 }
@@ -676,15 +689,15 @@
 
   .hr-act-tool-row,
   .hr-act-thought-row,
-  .hr-activity-foot {
+  .hr-activity .hr-activity-foot {
     min-height: 40px;
   }
 
-  .hr-act-thought-more {
+  .hr-activity .hr-act-thought-more {
     min-height: 34px;
   }
 
-  .hr-activity-all {
+  .hr-activity .hr-activity-all {
     min-height: 34px;
   }
 }
