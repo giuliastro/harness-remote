@@ -5,8 +5,9 @@ export type ConversationPartGroup =
   | { kind: "activity"; parts: MessagePart[]; status: "running" | "completed" | "error" }
 
 export type ConversationGroupingOptions = {
-  forceActivity?: boolean
-  forceRunning?: boolean
+  /** The turn is still running: its Activity reads as Working whatever its parts say, and a turn
+   *  that has produced only text so far still gets a (Working) Activity header above it. */
+  live?: boolean
 }
 
 export function isConversationActivityPart(part: MessagePart): boolean {
@@ -35,10 +36,12 @@ function activityStatus(parts: MessagePart[], forceRunning = false): "running" |
 /**
  * Preserve native wire order while keeping the visible conversation turn-based.
  *
- * Once a turn is complete, every text fragment before the final reasoning/tool part is working
- * narration and stays inside Activity; only terminal text is normal assistant dialogue. While the
- * Run is still active, all assistant output is Activity because no text chunk can safely be called
- * the final answer yet. That prevents streamed narration from jumping in and out of normal chat.
+ * Every text fragment before the turn's last reasoning/tool part is working narration and stays
+ * inside Activity; only the text after it is normal assistant dialogue. The rule is the same while
+ * the turn runs and once it has finished, so nothing is moved when it ends: the answer streams in
+ * the body, where it will stay. If the agent goes back to work after writing, that text becomes
+ * narration, and it does so in place - it sat directly under the Activity section and becomes that
+ * section's newest note.
  */
 export function groupConversationParts(parts: MessagePart[], options: ConversationGroupingOptions = {}): ConversationPartGroup[] {
   const groups: ConversationPartGroup[] = []
@@ -49,17 +52,24 @@ export function groupConversationParts(parts: MessagePart[], options: Conversati
     const part = parts[index]
     const finalText = part.type === "text" && part.final === true
     const workingText = part.type === "text" && lastActivity >= 0 && index < lastActivity
-    const kind = !finalText && (options.forceActivity || isConversationActivityPart(part) || workingText) ? "activity" : "content"
+    const kind = !finalText && (isConversationActivityPart(part) || workingText) ? "activity" : "content"
     const previous = groups[groups.length - 1]
 
     if (previous?.kind === kind) {
       previous.parts.push(part)
-      if (previous.kind === "activity") previous.status = activityStatus(previous.parts, options.forceRunning)
+      if (previous.kind === "activity") previous.status = activityStatus(previous.parts, options.live)
       continue
     }
 
-    if (kind === "activity") groups.push({ kind, parts: [part], status: activityStatus([part], options.forceRunning) })
+    if (kind === "activity") groups.push({ kind, parts: [part], status: activityStatus([part], options.live) })
     else groups.push({ kind, parts: [part] })
+  }
+
+  // A live turn always carries a Working header: before its first tool or thought, the header is the
+  // only thing that says the reply is still being written.
+  const hasText = parts.some((part) => part.type === "text" && Boolean(part.text?.trim()))
+  if (options.live && hasText && !groups.some((group) => group.kind === "activity")) {
+    groups.unshift({ kind: "activity", parts: [], status: "running" })
   }
 
   return groups

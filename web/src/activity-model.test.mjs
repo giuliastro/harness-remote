@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import {
-  buildActivityTimeline, currentStep, describeTool, formatSpan, latestActivityUpdate, summarizeActivity, textValue, toolKind
+  buildActivityTimeline, currentStep, describeTool, formatSpan, latestActivityTail, reasoningHeading, summarizeActivity, textValue, toolKind
 } from "./activity-model.ts"
 
 const tool = (id, extra) => ({ id, type: "tool", ...extra })
@@ -86,21 +86,33 @@ test("the live step and latest readable update are read from the end of the turn
     tool("b", { tool: "bash", state: { status: "running", input: { command: "npm run build" } } })
   ]
   assert.equal(currentStep(parts)?.kind, "tool")
-  assert.equal(latestActivityUpdate(buildActivityTimeline(parts)), "Now the build.")
+  assert.deepEqual(latestActivityTail(buildActivityTimeline(parts)).map((item) => item.id), ["note:n2"])
   assert.equal(currentStep([...parts, reasoning("r", "hm", { start: 5 })])?.kind, "thinking")
   assert.equal(currentStep([tool("c", { tool: "bash", state: { status: "completed" } })]), null)
 })
 
-test("the collapsed live update includes PI reasoning and follows the newest narration or thought", () => {
+test("the collapsed live view shows the newest note and the thought that followed it", () => {
   const items = buildActivityTimeline([
     text("n1", "Checking the session."),
     reasoning("r1", "Inspecting the journal."),
     reasoning("r2", "Then resuming PI."),
     tool("t1", { tool: "read", state: { status: "running" } })
   ])
-  assert.equal(latestActivityUpdate(items), "Inspecting the journal.\n\nThen resuming PI.")
-  assert.equal(latestActivityUpdate(items.filter((item) => item.kind !== "thought")), "Checking the session.", "hidden reasoning stays hidden")
-  assert.equal(latestActivityUpdate(buildActivityTimeline([reasoning("r", "", { start: 1 })])), "", "empty thinking has no preview")
+  assert.deepEqual(latestActivityTail(items).map((item) => item.id), ["note:n1", "thought:r1"])
+  assert.deepEqual(latestActivityTail(items.filter((item) => item.kind !== "thought")).map((item) => item.id), ["note:n1"], "hidden reasoning stays hidden")
+  assert.deepEqual(latestActivityTail(buildActivityTimeline([reasoning("r", "", { start: 1 })])), [], "empty thinking has no preview")
+  assert.deepEqual(latestActivityTail(buildActivityTimeline([reasoning("r", "Only a thought.")])).map((item) => item.id), ["thought:r"])
+})
+
+test("reasoning titles label a thought: the newest while it runs, the first once it is done", () => {
+  const summary = "**Inspecting the journal**\n\nI will read it.\n\n**Resuming PI**\n\nThen restart."
+  assert.equal(reasoningHeading(summary), "Resuming PI")
+  assert.equal(reasoningHeading(summary, "first"), "Inspecting the journal")
+  assert.equal(reasoningHeading("## Planning the fix\nbody"), "Planning the fix")
+  assert.equal(reasoningHeading("No title, just **some bold** words."), "")
+  assert.equal(reasoningHeading("**Still stream"), "", "a title without its closing marker is not a title yet")
+  const step = currentStep([reasoning("a", "**Reading the code**\n\nfirst", { start: 1 }), reasoning("b", "more", { start: 2 })])
+  assert.deepEqual(step, { kind: "thinking", heading: "Reading the code" })
 })
 
 test("durations stay quiet below a second", () => {

@@ -93,7 +93,9 @@ function AttachmentPartCard({ part }: { part: MessagePart }) {
   )
 }
 
-function ContentGroup({ group }: { group: ContentGroupValue }) {
+/** `streaming`: the answer is still being written. Its copy control waits for the whole text; a copy
+ *  taken mid-stream would be a fragment that looks like the full reply. */
+function ContentGroup({ group, streaming = false }: { group: ContentGroupValue; streaming?: boolean }) {
   const text = group.parts
     .filter((part) => part.type === "text" && typeof part.text === "string" && part.text.trim())
     .map((part) => part.text!.trim())
@@ -101,15 +103,17 @@ function ContentGroup({ group }: { group: ContentGroupValue }) {
   const other = group.parts.filter((part) => part.type !== "text" && !isInternalProtocolPart(part))
 
   return (
-    <div className="uw-message-content-group">
+    <div className={`uw-message-content-group${streaming ? " is-streaming" : ""}`}>
       {text ? (
         <>
           <Markdown text={text} />
           {/* Below the message rather than floating over it: a hover-revealed control is unreachable
               on the touch devices this app is mostly used from. */}
-          <div className="uw-message-actions">
-            <CopyButton text={text} label="Copy message" />
-          </div>
+          {streaming ? null : (
+            <div className="uw-message-actions">
+              <CopyButton text={text} label="Copy message" />
+            </div>
+          )}
         </>
       ) : null}
       {other.length ? (
@@ -178,8 +182,8 @@ function assistantTurnCompleted(message: MessageEnvelope): boolean {
  * Render one logical conversation turn. Transport-level text chunks are joined into one Markdown
  * body, while reasoning, tools and working narration remain inside Activity. Internal OpenCode
  * step/snapshot/patch markers stay protocol data and never leak into the chat. While a Run is live,
- * the whole assistant payload stays inside Activity so streamed chunks never jump between working
- * state and final dialogue. A provider error can arrive one live-refresh frame before the owning
+ * the text after its last tool or thought streams in the body, where the answer will stay once the
+ * turn ends (see `groupConversationParts`). A provider error can arrive one live-refresh frame before the owning
  * Conversation flips from running to failed; that terminal error wins over the stale active bit.
  */
 export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }) {
@@ -199,10 +203,7 @@ export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }
     return !(reportedError && part.type === "text" && textMirrorsReportedError(part.text, reportedError))
   })
   const activityPreferences = useActivityPreferences()
-  const groups = groupConversationParts(visibleParts, {
-    forceActivity: liveAssistant,
-    forceRunning: liveAssistant
-  })
+  const groups = groupConversationParts(visibleParts, { live: liveAssistant })
   const turnError = liveAssistant || hasFinalText ? "" : reportedError
   const hasActivity = visibleParts.some((part) => part.type === "reasoning" || part.type === "tool")
   // A deliberate interruption is a fact about the turn, not a failure: one neutral line, in place,
@@ -220,9 +221,21 @@ export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }
   return (
     <div className="uw-message-parts">
       {groups.map((group, groupIndex) => {
-        const key = group.parts[0]?.id || `${message.info.id}:${groupIndex}`
-        if (group.kind === "content") return <ContentGroup group={group} key={key} />
-        return <ActivitySection group={group} preferences={activityPreferences} key={key} />
+        // Keyed by kind and ordinal, not by first part: a live turn's Activity starts as a bare
+        // Working header and gains parts later, and a new key would remount it and drop the
+        // reader's open/closed choice.
+        const key = `${group.kind}:${groups.slice(0, groupIndex).filter((other) => other.kind === group.kind).length}`
+        const last = groupIndex === groups.length - 1
+        if (group.kind === "content") return <ContentGroup group={group} streaming={liveAssistant && last} key={key} />
+        return (
+          <ActivitySection
+            group={group}
+            preferences={activityPreferences}
+            following={liveAssistant ? groups.slice(groupIndex + 1).flatMap((other) => other.parts) : undefined}
+            since={liveAssistant ? message.info.time?.created : undefined}
+            key={key}
+          />
+        )
       })}
       {turnError ? <div className="uw-message-turn-error" role="alert"><strong>Turn failed</strong><span>{turnError}</span></div> : null}
       {interruptedWithoutFinal ? <div className="uw-message-turn-error" role="alert"><strong>Response interrupted</strong><span>The coding agent stopped before producing a final answer.</span></div> : null}

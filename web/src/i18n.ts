@@ -608,6 +608,8 @@ export type TranslationKey =
   | 'act.writing'
   | 'act.thought'
   | 'act.thoughtFor'
+| 'act.showAll'
+| 'act.showLess'
   | 'act.expandAll'
   | 'act.collapseAll'
   | 'act.collapse'
@@ -677,7 +679,8 @@ export type TranslationKey =
   | 'settings.activityFinished.highlights'
   | 'settings.activityFinished.expanded'
   | 'settings.activityReasoning'
-  | 'settings.activityReasoning.collapsed'
+  | 'settings.activityReasoning.live'
+| 'settings.activityReasoning.collapsed'
   | 'settings.activityReasoning.expanded'
   | 'settings.activityReasoning.hidden'
   | 'ctx.undo'
@@ -1455,6 +1458,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.writing': 'Writing…',
     'act.thought': 'Thought',
     'act.thoughtFor': 'Thought for {duration}',
+    'act.showAll': 'Show all',
+    'act.showLess': 'Show less',
     'act.expandAll': 'Expand all',
     'act.collapseAll': 'Collapse all',
     'act.collapse': 'Collapse activity',
@@ -1524,6 +1529,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.activityFinished.highlights': 'Keep its updates, hide the steps',
     'settings.activityFinished.expanded': 'Keep every step open',
     'settings.activityReasoning': 'Reasoning',
+    'settings.activityReasoning.live': 'Open while it thinks, then one line',
     'settings.activityReasoning.collapsed': 'Collapsed to one line',
     'settings.activityReasoning.expanded': 'Expanded',
     'settings.activityReasoning.hidden': 'Hidden',
@@ -2302,6 +2308,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.writing': 'Sta scrivendo…',
     'act.thought': 'Ragionamento',
     'act.thoughtFor': 'Ha ragionato per {duration}',
+    'act.showAll': 'Mostra tutto',
+    'act.showLess': 'Mostra meno',
     'act.expandAll': 'Espandi tutto',
     'act.collapseAll': 'Comprimi tutto',
     'act.collapse': 'Comprimi attività',
@@ -2371,6 +2379,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.activityFinished.highlights': 'Tieni gli aggiornamenti, nascondi i passaggi',
     'settings.activityFinished.expanded': 'Lascia aperti tutti i passaggi',
     'settings.activityReasoning': 'Ragionamento',
+    'settings.activityReasoning.live': 'Aperto mentre ragiona, poi una riga',
     'settings.activityReasoning.collapsed': 'Compresso su una riga',
     'settings.activityReasoning.expanded': 'Espanso',
     'settings.activityReasoning.hidden': 'Nascosto',
@@ -3149,6 +3158,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.writing': '撰寫中…',
     'act.thought': '思考',
     'act.thoughtFor': '思考了 {duration}',
+    'act.showAll': '顯示全部',
+    'act.showLess': '顯示較少',
     'act.expandAll': '全部展開',
     'act.collapseAll': '全部收合',
     'act.collapse': '收合活動',
@@ -3218,6 +3229,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.activityFinished.highlights': '保留進度訊息，隱藏步驟',
     'settings.activityFinished.expanded': '保持所有步驟展開',
     'settings.activityReasoning': '推理',
+    'settings.activityReasoning.live': '思考時展開，完成後收合為一行',
     'settings.activityReasoning.collapsed': '收合為一行',
     'settings.activityReasoning.expanded': '展開',
     'settings.activityReasoning.hidden': '隱藏',
@@ -3996,6 +4008,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.writing': '撰写中…',
     'act.thought': '思考',
     'act.thoughtFor': '思考了 {duration}',
+    'act.showAll': '显示全部',
+    'act.showLess': '收起',
     'act.expandAll': '全部展开',
     'act.collapseAll': '全部收起',
     'act.collapse': '收起活动',
@@ -4065,6 +4079,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.activityFinished.highlights': '保留进度消息，隐藏步骤',
     'settings.activityFinished.expanded': '保持所有步骤展开',
     'settings.activityReasoning': '推理',
+    'settings.activityReasoning.live': '思考时展开，完成后收起为一行',
     'settings.activityReasoning.collapsed': '收起为一行',
     'settings.activityReasoning.expanded': '展开',
     'settings.activityReasoning.hidden': '隐藏',
@@ -4843,6 +4858,8 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.writing': 'Escrevendo…',
     'act.thought': 'Pensou',
     'act.thoughtFor': 'Pensou por {duration}',
+    'act.showAll': 'Mostrar tudo',
+    'act.showLess': 'Mostrar menos',
     'act.expandAll': 'Expandir tudo',
     'act.collapseAll': 'Recolher tudo',
     'act.collapse': 'Recolher atividade',
@@ -4912,6 +4929,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.activityFinished.highlights': 'Manter as atualizações, ocultar as etapas',
     'settings.activityFinished.expanded': 'Manter todas as etapas abertas',
     'settings.activityReasoning': 'Raciocínio',
+    'settings.activityReasoning.live': 'Aberto enquanto pensa, depois uma linha',
     'settings.activityReasoning.collapsed': 'Recolhido em uma linha',
     'settings.activityReasoning.expanded': 'Expandido',
     'settings.activityReasoning.hidden': 'Oculto',
