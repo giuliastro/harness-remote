@@ -139,9 +139,14 @@ test("selected ACP lifecycle edges always re-read the mounted transcript", () =>
   assert.match(liveRefresh, /event\.type === "session\.updated"[\s\S]*selectedEvent[\s\S]*throttle\("message", 120, onMessage\)[\s\S]*settleAfterLifecycle\(\)/)
 })
 
-test("a live turn keeps its tail halfway up the transcript, after a Send or on opening", () => {
-  assert.match(component, /const LIVE_TAIL_POSITION = 0\.5/)
+test("a live turn lifts its prompt to the top and lets the reply fill the room, after a Send or on opening", () => {
   assert.match(component, /function sizeLiveRoom\(transcript: HTMLElement, spacer: HTMLElement\)/)
+  // The room is what is left of the screen under the latest prompt, never a fixed fraction of it:
+  // a half-screen room kept the tail mid-screen and left the bottom half empty after the turn.
+  assert.doesNotMatch(component, /LIVE_TAIL_POSITION/)
+  assert.match(component, /querySelectorAll<HTMLElement>\("\.uw-message-user"\)\)\.pop\(\)/)
+  assert.match(component, /const turnHeight = spacer\.getBoundingClientRect\(\)\.top - prompt\.getBoundingClientRect\(\)\.top/)
+  assert.match(component, /Math\.max\(0, Math\.round\(transcript\.clientHeight - padding - turnHeight\)\)/)
   assert.match(component, /className="uw-transcript-reply-room" ref=\{spacerRef\}/)
   // Sending and an already-working Session both open the room; the user scrolling up still wins.
   assert.match(component, /liveRoomRef\.current \|\| !\(sending \|\| waiting\)\) return\s+openLiveRoom\(transcript\)\s+\}, \[loading, ready, sending, waiting\]\)/)
