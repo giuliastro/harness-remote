@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { api } from "../api"
-import { LoadingIcon, TrashIcon } from "../Icons"
+import { AlertIcon, ArchiveIcon, LoadingIcon, TrashIcon } from "../Icons"
 import type { NativeSessionSurfaceTarget } from "../native-session-discovery"
+import { setSessionArchived, useArchiveState } from "../session-archive"
 import { useDialogDismiss } from "../useDialogDismiss"
 import { useTranslator } from "../useTranslator"
 
@@ -21,14 +22,21 @@ type Props = {
   onDeleteStarted?: (key: string) => void
   onDeleteFailed?: (key: string) => void
   onDeleted: (key: string) => void
+  onArchived: (key: string) => void
 }
 
-export function NativeSessionActions({ target, onDeleteStarted, onDeleteFailed, onDeleted }: Props) {
+export function NativeSessionActions({ target, onDeleteStarted, onDeleteFailed, onDeleted, onArchived }: Props) {
   const t = useTranslator()
   const [mode, setMode] = useState<"delete" | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const deleteRef = useRef<HTMLDivElement>(null)
+  const machineArchive = useArchiveState().get(target.machineID)
+  const archived = Boolean(machineArchive?.has(target.key))
+  const [archiving, setArchiving] = useState(false)
+  const [archiveFailed, setArchiveFailed] = useState(false)
+  const openKey = useRef(target.key)
+  openKey.current = target.key
 
   // Switching Session must never leave a primed deletion pointing at the Session the user just
   // navigated to.
@@ -36,6 +44,8 @@ export function NativeSessionActions({ target, onDeleteStarted, onDeleteFailed, 
     setMode(null)
     setBusy(false)
     setError(null)
+    setArchiving(false)
+    setArchiveFailed(false)
   }, [target.key])
 
   const close = () => {
@@ -46,7 +56,25 @@ export function NativeSessionActions({ target, onDeleteStarted, onDeleteFailed, 
 
   useDialogDismiss(deleteRef, close, { enabled: mode === "delete" })
 
-  if (!target.deleteSupported) return null
+  if (!target.deleteSupported && !machineArchive) return null
+
+  async function toggleArchived() {
+    if (archiving) return
+    const key = target.key
+    setArchiving(true)
+    setArchiveFailed(false)
+    try {
+      const saved = setSessionArchived(target.config, target.machineID, target.agentID, target.sessionID, !archived)
+      if (!archived) onArchived(key)
+      await saved
+    } catch {
+      if (openKey.current === key) setArchiveFailed(true)
+    } finally {
+      if (openKey.current === key) setArchiving(false)
+    }
+  }
+
+  const archiveLabel = t(archiveFailed ? "sf.archiveFailed" : archived ? "sf.restoreSession" : "sf.archiveSession")
 
   function beginDelete() {
     if (busy) return
@@ -73,6 +101,18 @@ export function NativeSessionActions({ target, onDeleteStarted, onDeleteFailed, 
 
   return (
     <div className="hr-session-actions">
+      {machineArchive ? (
+        <button
+          type="button"
+          className={`tdw-icon-button${archiveFailed ? " hr-session-action-danger" : ""}`}
+          onClick={() => void toggleArchived()}
+          disabled={archiving}
+          aria-label={archiveLabel}
+          title={archiveLabel}
+        >
+          {archiving ? <LoadingIcon size={15} /> : archiveFailed ? <AlertIcon size={15} /> : <ArchiveIcon size={15} restore={archived} />}
+        </button>
+      ) : null}
       {target.deleteSupported ? (
         <button
           type="button"

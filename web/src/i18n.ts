@@ -179,6 +179,11 @@ export type TranslationKey =
   | 'settings.hideAdd'
   | 'settings.hidePlaceholder'
   | 'settings.hideRemove'
+  | 'sf.archiveSession'
+  | 'sf.restoreSession'
+  | 'sf.archiveFailed'
+  | 'sf.archivedList'
+  | 'sf.archivedBack'
   | 'sf.showHidden'
   | 'sf.hideHidden'
   | 'card.effort'
@@ -1047,6 +1052,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.hideAdd': 'Add',
     'settings.hidePlaceholder': 'Title text…',
     'settings.hideRemove': 'Remove rule',
+    'sf.archiveSession': 'Archive Session',
+    'sf.restoreSession': 'Restore Session',
+    'sf.archiveFailed': 'Archive failed. Try again',
+    'sf.archivedList': 'Archived ({count})',
+    'sf.archivedBack': 'Back to all Sessions',
     'sf.showHidden': 'Show hidden ({count})',
     'sf.hideHidden': 'Hide them again ({count})',
     'card.effort': 'Effort',
@@ -1894,6 +1904,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.hideAdd': 'Aggiungi',
     'settings.hidePlaceholder': 'Testo del titolo…',
     'settings.hideRemove': 'Rimuovi regola',
+    'sf.archiveSession': 'Archivia sessione',
+    'sf.restoreSession': 'Ripristina sessione',
+    'sf.archiveFailed': 'Archiviazione non riuscita. Riprova',
+    'sf.archivedList': 'Archiviate ({count})',
+    'sf.archivedBack': 'Torna a tutte le sessioni',
     'sf.showHidden': 'Mostra nascoste ({count})',
     'sf.hideHidden': 'Nascondi di nuovo ({count})',
     'card.effort': 'Impegno',
@@ -2719,6 +2734,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.hideAdd': '新增',
     'settings.hidePlaceholder': '標題文字…',
     'settings.hideRemove': '移除規則',
+    'sf.archiveSession': '封存工作階段',
+    'sf.restoreSession': '還原工作階段',
+    'sf.archiveFailed': '封存失敗，請重試',
+    'sf.archivedList': '已封存（{count}）',
+    'sf.archivedBack': '返回所有工作階段',
     'sf.showHidden': '顯示已隱藏（{count}）',
     'sf.hideHidden': '再次隱藏（{count}）',
     'card.effort': '推理強度',
@@ -3566,6 +3586,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.hideAdd': '添加',
     'settings.hidePlaceholder': '标题文字…',
     'settings.hideRemove': '移除规则',
+    'sf.archiveSession': '归档会话',
+    'sf.restoreSession': '恢复会话',
+    'sf.archiveFailed': '归档失败，请重试',
+    'sf.archivedList': '已归档（{count}）',
+    'sf.archivedBack': '返回所有会话',
     'sf.showHidden': '显示已隐藏（{count}）',
     'sf.hideHidden': '再次隐藏（{count}）',
     'card.effort': '推理强度',
@@ -4435,6 +4460,11 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.hideAdd': 'Adicionar',
     'settings.hidePlaceholder': 'Texto do título…',
     'settings.hideRemove': 'Remover regra',
+    'sf.archiveSession': 'Arquivar Sessão',
+    'sf.restoreSession': 'Restaurar Sessão',
+    'sf.archiveFailed': 'Falha ao arquivar. Tente novamente',
+    'sf.archivedList': 'Arquivadas ({count})',
+    'sf.archivedBack': 'Voltar para todas as Sessões',
     'sf.showHidden': 'Mostrar ocultas ({count})',
     'sf.hideHidden': 'Esconder de novo ({count})',
     'card.effort': 'Esforço',

@@ -274,15 +274,15 @@
 
 /* Expanding a Project reveals its first rows with a short fade — only the first few, so long lists
    never animate hundreds of rows. */
-:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-row:nth-child(-n+6) {
+:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-item:nth-child(-n+6) > .hr-native-session-row {
   animation: hr-fade-up .18s ease-out backwards;
 }
 
-:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-row:nth-child(2) { animation-delay: .02s; }
-:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-row:nth-child(3) { animation-delay: .04s; }
-:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-row:nth-child(4) { animation-delay: .06s; }
-:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-row:nth-child(5) { animation-delay: .08s; }
-:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-row:nth-child(6) { animation-delay: .1s; }
+:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-item:nth-child(2) > .hr-native-session-row { animation-delay: .02s; }
+:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-item:nth-child(3) > .hr-native-session-row { animation-delay: .04s; }
+:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-item:nth-child(4) > .hr-native-session-row { animation-delay: .06s; }
+:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-item:nth-child(5) > .hr-native-session-row { animation-delay: .08s; }
+:root[data-skin="compact"] .hr-native-home-list > .hr-native-session-item:nth-child(6) > .hr-native-session-row { animation-delay: .1s; }
 
 /* Project chevrons turn instead of jumping. */
 :root[data-skin="compact"] .hr-native-project-chevron svg {

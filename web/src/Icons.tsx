@@ -89,6 +89,16 @@ export const PlusIcon = ({ className = "", size = 20 }: { className?: string; si
   </svg>
 )
 
+/** A box with a lid; the arrow points out of it when the Session can be restored. */
+export const ArchiveIcon = ({ size = 20, restore = false }: { size?: number; restore?: boolean }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="4" rx="1" />
+    <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" />
+    {restore ? <path d="M12 17v-6M9.5 13.5 12 11l2.5 2.5" /> : <path d="M10 12h4" />}
+  </svg>
+)
+
 export const TrashIcon = ({ className = "", size = 20 }: { className?: string; size?: number }) => (
   <svg 
     width={size} 

@@ -670,6 +670,73 @@
   box-shadow: 0 0 0 2px var(--td3-blue-soft);
 }
 
+.hr-native-session-item {
+  position: relative;
+  min-width: 0;
+}
+
+/* The row itself is one button, so Archive sits beside it in space the row leaves free. */
+.hr-native-session-item.archivable > .hr-native-session-row {
+  padding-inline-end: 46px;
+}
+
+.hr-native-row-archive {
+  position: absolute;
+  /* Not centred with translateY: the shared button:active rule replaces it, and the button would
+     slide out from under the pointer in the middle of a click. */
+  inset-block: 0;
+  margin-block: auto;
+  inset-inline-end: 5px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--td3-text-2);
+  background: transparent;
+  cursor: pointer;
+}
+
+.hr-native-row-archive:hover,
+.hr-native-row-archive:focus-visible {
+  color: var(--td3-blue-text);
+  background: var(--td3-blue-soft);
+}
+
+.hr-native-row-archive.failed {
+  color: var(--td3-red-text);
+}
+
+@media (max-width: 780px), (pointer: coarse) {
+  .hr-native-session-item.archivable > .hr-native-session-row { padding-inline-end: 52px; }
+  .hr-native-row-archive { width: 44px; height: 44px; inset-inline-end: 3px; }
+}
+
+.hr-native-archive-toggle {
+  width: 100%;
+  min-height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--td3-border-soft);
+  border-radius: 8px;
+  color: var(--td3-text-2);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hr-native-archive-toggle.selected {
+  color: var(--td3-text);
+  border-color: var(--td3-blue-border);
+}
+
 .hr-native-filter-toggle {
   min-height: 32px;
   display: flex;

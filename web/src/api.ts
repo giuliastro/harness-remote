@@ -439,6 +439,15 @@ export const api = {
     return request<Session>(config, withDirectory(`/session/${id}`, directory), { method: "PATCH", body: { title } })
   },
 
+  // The archive belongs to the machine, so an open Session's agent-scoped address is dropped.
+  listArchivedSessions(config: ServerConfig) {
+    return request<unknown>({ ...config, agentId: undefined }, "/v1/session-archive")
+  },
+
+  setSessionArchived(config: ServerConfig, change: { agentID: string; sessionID: string; archived: boolean }) {
+    return request<unknown>({ ...config, agentId: undefined }, "/v1/session-archive", { method: "POST", body: change })
+  },
+
   deleteSession(config: ServerConfig, id: string, directory?: string) {
     return request<boolean>(config, withDirectory(`/session/${id}`, directory), { method: "DELETE" })
   },

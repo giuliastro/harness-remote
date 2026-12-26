@@ -341,7 +341,7 @@ assert.match(source, /scrollIntoView\(\{ block: "nearest"/, "the selected Sessio
 assert.match(source, /nextFinishedKeys\(finished, previous, current\)/, "Working to Ready must mark the Session until it is clicked")
 assert.match(source, /projectFederatedSession\(\{[\s\S]*?\}, liveStateForItem\(item\), unseenKeys\.has\(recordKey\(item\)\)\)/, "an unopened Ready result must be projected into the Attention bucket")
 assert.match(source, /onUnseenReadyCountChange\?\.\(visibleUnseenOnlyCount\)/, "the published unseen count must exclude hidden Sessions and those Attention already counts")
-assert.match(source, /countVisibleFinishedKeys\(unseenKeysOutsideAttention\(unseenKeys, attentionKeys\), hiddenKeys, showHidden\)/, "hidden finished Sessions must stay marked internally but leave the published count until shown again")
+assert.match(source, /countVisibleFinishedKeys\(\s*unseenKeysOutsideAttention\(unseenKeys, attentionKeys\),\s*new Set\(\[\.\.\.putAwayKeys, \.\.\.\(showHidden \? \[\] : hiddenKeys\)\]\),\s*false\s*\)/, "hidden finished Sessions must stay marked internally but leave the published count until shown again")
 assert.doesNotMatch(source, /onUnseenReadyCountChange\?\.\(unseenKeys\.size\)/, "the raw unseen set must not be published while hide rules can remove Sessions from the list")
 assert.match(source, /clearFinished\(targetKey\)\s+open\(item\)/, "clicking a finished Session must clear its mark")
 assert.match(source, /\["pointerdown", "pointermove", "keydown", "wheel", "touchstart"\][\s\S]*document\.visibilityState === "visible"\) clearFinished\(selectedKey\)/, "the open Session's mark must clear at the user's next interaction with a visible page")
