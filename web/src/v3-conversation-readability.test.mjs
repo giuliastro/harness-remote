@@ -16,7 +16,8 @@ const LIVE_STYLESHEETS = [
   "model-picker.css", "taskdesk-theme.css",
   "taskdesk-conversation.css",
   "taskdesk-mobile-navigation.css",
-  "taskdesk-focus-layout.css", "beautiful-ui-controls.css", "session-first-workbench.css"
+  "taskdesk-focus-layout.css", "beautiful-ui-controls.css", "session-first-workbench.css",
+  "chat.css", "activity-timeline.css"
 ]
 
 test("no live stylesheet declares text below the 10px legibility floor", () => {
@@ -47,18 +48,19 @@ test("both roles share one reading measure, and code and tables keep the full wi
   // row while the reply stopped at its measure, and the thread grew visibly lopsided the more screen
   // it was given. One measure for both roles is what Claude and ChatGPT do.
   const css = read("taskdesk-conversation.css")
+  const chat = read("chat.css")
   assert.match(css, /--hr-chat-measure: \d+ch;/)
-  assert.match(css, /\.tdw-work-thread-conversation \.uw-markdown > p,/)
 
-  const rule = css.match(/\.tdw-work-thread-conversation \.uw-markdown > p,[\s\S]*?\n\}/)?.[0] || ""
+  const rule = chat.match(/\.tdw-work-thread-conversation \.uw-markdown > :is\([^)]*\) \{[^}]*\}/)?.[0] || ""
+  assert.match(rule, /:is\(p, ul, ol, blockquote, h1, h2, h3\)/)
   assert.match(rule, /max-width: var\(--hr-chat-measure\)/)
   // Only block prose is listed: pre, table and the tool cards must keep the full width.
-  assert.doesNotMatch(rule, /> pre|> table/)
+  assert.doesNotMatch(rule, /pre|table/)
   // Role-agnostic: the selector must not single out either role.
   assert.doesNotMatch(rule, /uw-message-agent|uw-message-user/)
 
-  // And the bubble is bounded by the same measure plus its own padding and border.
-  assert.match(css, /\.uw-message-user \.uw-message-body \{\n\s*max-width: calc\(var\(--hr-chat-measure\) \+ \d+px\);/)
+  // And your message is bounded by the row it sits in.
+  assert.match(chat, /\.uw-message-user \.uw-message-body \{[^}]*width: fit-content;[^}]*max-width: 100%;/)
 
   // The measure has to stay inside the comfortable range the file documents. This face averages
   // ~6.79px per character at the transcript size, per the measurement recorded alongside the rule.
@@ -70,14 +72,15 @@ test("both roles share one reading measure, and code and tables keep the full wi
 test("surplus window width becomes margin instead of a wider prompt", () => {
   // The row is what the user bubble grew inside. Capping it is the second half of the fix: past this
   // width a larger monitor adds margin, not line length.
-  const fixes = read("taskdesk-conversation.css")
-  const row = fixes.match(/\.tdw-work-thread-conversation \.uw-message \{\n\s*width: min\((\d+)px, 100%\);/)
-  assert.ok(row, "the transcript row must carry an explicit maximum width")
-  assert.ok(Number(row[1]) <= 1040, `the row is still ${row[1]}px wide`)
+  const chat = read("chat.css")
+  const workbench = read("session-first-workbench.css")
+  assert.match(chat, /\.tdw-work-thread-conversation \.uw-message \{\s*width: min\(var\(--hrsf-content-max\), 100%\);/,
+    "the transcript row must carry an explicit maximum width")
+  const max = Number(workbench.match(/--hrsf-content-max: (\d+)px;/)[1])
+  assert.ok(max <= 1040, `the row is still ${max}px wide`)
   // The composer lines up with the column above it rather than running wider than the conversation.
-  const composer = fixes.match(/\.uw-composer-shell \{\n\s*width: min\((\d+)px, calc\(100% - 32px\)\);/)
-  assert.ok(composer, "the composer must track the same column")
-  assert.equal(composer[1], row[1])
+  assert.match(workbench, /\.hr-native-session-observer \.uw-composer-shell \{[^}]*width: min\(var\(--hrsf-content-max\),/,
+    "the composer must track the same column")
 })
 
 test("the activity status label is component copy, not CSS content", () => {
