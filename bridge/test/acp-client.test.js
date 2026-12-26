@@ -4,7 +4,8 @@ import test from "node:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { AcpClient, MAX_MESSAGE_CHARS } from "../src/acp-client.js"
+import { AcpClient, MAX_MESSAGE_CHARS, nativeSessionCwd } from "../src/acp-client.js"
+import { AcpService } from "../src/acp-service.js"
 import { harnessProfile } from "../src/harness-profiles.js"
 
 test("PI auto-approves supported ACP requests; other harnesses retain manual decisions", () => {
@@ -190,6 +191,45 @@ test("preserves ACP Session pagination and sends an opaque cursor unchanged", as
   })
   assert.deepEqual(listRequests, [{}, { cursor: "opaque+/cursor==" }])
   client.close()
+})
+
+test("a URI-style Windows cwd becomes a native path, and nothing else changes", () => {
+  assert.equal(nativeSessionCwd("/C:/Software/app", "win32"), "C:\\Software\\app")
+  assert.equal(nativeSessionCwd("/c:/Software/app", "win32"), "C:\\Software\\app")
+  assert.equal(nativeSessionCwd("/C:", "win32"), "C:\\")
+  assert.equal(nativeSessionCwd("C:\\Software\\app", "win32"), "C:\\Software\\app")
+  assert.equal(nativeSessionCwd("/home/user/app", "win32"), "/home/user/app")
+  assert.equal(nativeSessionCwd("/C:/Software/app", "linux"), "/C:/Software/app")
+  assert.equal(nativeSessionCwd(undefined, "win32"), undefined)
+})
+
+test("a pending permission stays visible in its project after the harness relists the Session cwd as a URI path", { skip: process.platform !== "win32" }, async () => {
+  const directory = "C:\\Software\\app"
+  let child
+  const client = new AcpClient({
+    spawnProcess: fakeSpawn((fake, request) => {
+      child = fake
+      respondToHandshake(fake, request)
+      if (request.method === "session/new") fake.respond({ jsonrpc: "2.0", id: request.id, result: { sessionId: "agy-1" } })
+      if (request.method === "session/list") {
+        fake.respond({ jsonrpc: "2.0", id: request.id, result: { sessions: [{ sessionId: "agy-1", cwd: "/C:/Software/app" }] } })
+      }
+    })
+  })
+  const service = new AcpService(client)
+  try {
+    await service.createSession({ directory })
+    service.rememberListedSessions(await client.listSessions())
+    child.respond({
+      jsonrpc: "2.0",
+      id: 90,
+      method: "session/request_permission",
+      params: { sessionId: "agy-1", toolCall: { toolCallId: "t", title: "Run" }, options: [{ optionId: "ok", kind: "allow_once" }] }
+    })
+    assert.deepEqual(service.permissions(directory).map(({ sessionID }) => sessionID), ["agy-1"])
+  } finally {
+    await client.close()
+  }
 })
 
 test("caches a Session page briefly and refetches it after a completed mutation", async () => {
