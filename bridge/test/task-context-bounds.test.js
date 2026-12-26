@@ -66,8 +66,34 @@ test("handoff packet uses recent bounded history instead of replaying the whole 
   })
 
   assert.match(handoff, /Run 40:/)
+  assert.match(handoff, /Run 35:/)
+  assert.doesNotMatch(handoff, /Run 34:/)
   assert.doesNotMatch(handoff, /Run 1:/)
-  assert.match(handoff, /28 earlier Task step\(s\) retained in Task history but omitted from this handoff/)
+  assert.match(handoff, /34 earlier Task step\(s\) retained in Task history but omitted from this handoff/)
   assert.match(handoff, /USER INSTRUCTION\nRun the focused regression suite/)
   assert.equal(handoff.length < 60_000, true)
+})
+
+test("handoff omission notice counts the shown step limit at boundaries", () => {
+  const formatRuns = (count) => {
+    const context = buildTaskContext(largeTask(count), {
+      workspace: { dirty: false, changeCount: 0, changedFiles: [] }
+    })
+    return formatTaskHandoff(context, {
+      targetAgentId: "pi",
+      role: "test",
+      instruction: "Check boundary"
+    })
+  }
+
+  const six = formatRuns(6)
+  assert.match(six, /Run 1:/)
+  assert.match(six, /Run 6:/)
+  assert.doesNotMatch(six, /earlier Task step\(s\) retained in Task history but omitted from this handoff/)
+
+  const seven = formatRuns(7)
+  assert.doesNotMatch(seven, /Run 1:/)
+  assert.match(seven, /Run 2:/)
+  assert.match(seven, /Run 7:/)
+  assert.match(seven, /1 earlier Task step\(s\) retained in Task history but omitted from this handoff/)
 })

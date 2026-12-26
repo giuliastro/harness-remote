@@ -158,13 +158,15 @@ export function formatTaskHandoff(context, { targetAgentId, role, instruction })
   }
   if (context.runSummaries?.length) {
     lines.push("", "RECENT TASK STEPS")
-    for (const run of context.runSummaries.slice(-HANDOFF_RECENT_RUNS)) {
+    const shownRuns = context.runSummaries.slice(-HANDOFF_RECENT_RUNS)
+    for (const run of shownRuns) {
       lines.push(`- Run ${run.sequence || "?"}: ${run.agentId || "unknown"} / ${run.role || "continue"} / ${run.status || "unknown"}`)
       if (run.outcome) lines.push(`  Result: ${boundedText(run.outcome, HANDOFF_OUTCOME_CHARS)}`)
       if (run.error) lines.push(`  Error: ${boundedText(run.error, MAX_ERROR_CHARS)}`)
     }
-    if (Number(context.runCount) > context.runSummaries.length) {
-      lines.push(`- ${Number(context.runCount) - context.runSummaries.length} earlier Task step(s) retained in Task history but omitted from this handoff`)
+    const omittedCount = Number(context.runCount) - shownRuns.length
+    if (omittedCount > 0) {
+      lines.push(`- ${omittedCount} earlier Task step(s) retained in Task history but omitted from this handoff`)
     }
   }
 
