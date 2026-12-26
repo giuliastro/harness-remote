@@ -74,6 +74,7 @@ test("DSH journal history keeps visible turns and joins tool results into Activi
     assert.equal(tool.callID, "call-1")
     assert.equal(tool.tool, "pwsh")
     assert.equal(tool.state.status, "completed")
+    assert.deepEqual(tool.state.input, { command: "dir" }, "the row names the command it ran")
     assert.equal(tool.state.output, "file.txt")
 
     const page = await loader.page(sessionID, { limit: 2 })

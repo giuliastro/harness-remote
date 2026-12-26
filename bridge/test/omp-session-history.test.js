@@ -284,7 +284,7 @@ test("tool calls and their results are rejoined into Activity", async () => {
           id: "e3",
           parentId: "e2",
           timestamp: "2026-08-26T10:00:03.000Z",
-          message: { role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: "file body" }], isError: false }
+          message: { role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: "file body" }], isError: false, details: { path: "a.ts", oldText: "x", newText: "y" } }
         },
         {
           type: "message",
@@ -306,6 +306,7 @@ test("tool calls and their results are rejoined into Activity", async () => {
       ["grep", "error", "no match"]
     ])
     assert.ok(activity[1].state.time.start && activity[1].state.time.end, "a finished call reports when it ran")
+    assert.deepEqual(activity[1].state.diffs, [{ path: "a.ts", before: "x", after: "y" }], "a change says which file it touched")
   } finally {
     await rm(root, { recursive: true, force: true })
   }

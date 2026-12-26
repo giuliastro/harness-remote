@@ -3,9 +3,13 @@ import { open, readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { scanLinesBackward } from "./backward-line-scan.js"
+import { toolOutput } from "./acp-tool-content.js"
 import { stripAmbientContext } from "./ambient-context.js"
 
 const MODEL_CONTEXT_LOOKBACK_BYTES = 4 * 1024 * 1024
+const TOOL_TEXT_LIMIT = 20_000
+/** A page is measured in messages; the calls between them ride along, up to this many for each. */
+const TOOLS_PER_PAGE_MESSAGE = 10
 
 function trimCarriageReturn(buffer) {
   return buffer.length > 0 && buffer[buffer.length - 1] === 0x0d ? buffer.subarray(0, -1) : buffer
@@ -34,10 +38,106 @@ function textFromCompletedItem(item) {
     : ""
 }
 
+/** `[pwsh.exe, -Command, "git status"]` is the shell Codex runs everything through, then the command. */
+function commandText(argv) {
+  if (typeof argv === "string") return argv
+  if (!Array.isArray(argv)) return ""
+  const viaShell = argv.length === 3 && /^(-l?c|-command|\/c)$/i.test(argv[1])
+  return viaShell ? argv[2] : argv.join(" ")
+}
+
+/** The before and after of each hunk, context included, as the live adapter sends them. */
+function diffsFromUnified(file, unified) {
+  const diffs = []
+  for (const line of String(unified ?? "").split(/\r?\n/)) {
+    if (line.startsWith("@@")) { diffs.push({ path: file, before: [], after: [] }); continue }
+    const hunk = diffs.at(-1)
+    if (!hunk || line.startsWith("\\")) continue
+    if (!line.startsWith("+")) hunk.before.push(line.slice(1))
+    if (!line.startsWith("-")) hunk.after.push(line.slice(1))
+  }
+  return diffs.map((hunk) => ({ path: hunk.path, before: hunk.before.join("\n").trimEnd(), after: hunk.after.join("\n").trimEnd() }))
+}
+
+function fileChangeDiffs(changes) {
+  return Object.entries(changes ?? {}).flatMap(([file, change]) => {
+    const content = typeof change?.content === "string" ? change.content.slice(0, TOOL_TEXT_LIMIT) : ""
+    if (change?.type === "add") return [{ path: file, before: "", after: content }]
+    if (change?.type === "delete") return [{ path: file, before: content, after: "" }]
+    const target = change?.move_path || file
+    const diffs = diffsFromUnified(target, change?.unified_diff)
+    return diffs.length ? diffs : [{ path: target, before: "", after: "" }]
+  })
+}
+
+/** The calls a rollout records, described with the names and kinds the live adapter uses for them. */
+const TOOL_ITEMS = {
+  CommandExecution: (item) => ({
+    tool: "exec_command", kind: "execute", title: commandText(item.command),
+    input: { command: commandText(item.command) }, output: item.aggregated_output
+  }),
+  FileChange: (item) => ({
+    tool: "Edit files", kind: "edit", title: "Edit files",
+    diffs: fileChangeDiffs(item.changes), output: item.status === "completed" ? "" : item.stderr || item.stdout
+  }),
+  McpToolCall: (item) => ({
+    tool: `${item.server}: ${item.tool}`, kind: "execute", title: `${item.server}: ${item.tool}`,
+    input: { server: item.server, tool: item.tool, arguments: item.arguments },
+    output: toolOutput({ rawOutput: { result: item.result, error: item.error } })
+  }),
+  SubAgentActivity: (item) => {
+    const name = String(item.agent_path ?? "").split("/").filter(Boolean).at(-1) ?? "subagent"
+    const verb = { started: "Start", interacted: "Interact with", interrupted: "Interrupt", completed: "Complete" }[item.kind]
+    return {
+      tool: `${verb ?? "Update"} subagent ${name}`, kind: "other", title: `${verb ?? "Update"} subagent ${name}`,
+      input: { agentThreadId: item.agent_thread_id, agentPath: item.agent_path, activityKind: item.kind }
+    }
+  },
+  CollabAgentToolCall: (item) => ({
+    tool: item.tool, kind: "other", title: item.tool,
+    input: { ...(item.prompt ? { prompt: item.prompt } : {}), receiverThreadIds: item.receiver_thread_ids }
+  }),
+  ImageView: (item) => ({ tool: "view_image", kind: "read", title: `View Image ${item.path}`, input: { path: item.path } }),
+  Extension: (item) => item.kind === "web.search"
+    ? { tool: "web_search", kind: "search", title: "Web search", input: { query: item.query } }
+    : undefined
+}
+
+function toolFromItem(sessionID, payload, record, offset) {
+  const item = payload.item
+  const call = Object.hasOwn(TOOL_ITEMS, item?.type) ? TOOL_ITEMS[item.type](item) : undefined
+  if (!call) return undefined
+  const messageID = `${sessionID}:byte:${offset}`
+  const recorded = Date.parse(record.timestamp ?? "")
+  const end = Number(payload.completed_at_ms) || (Number.isFinite(recorded) ? recorded : Date.now())
+  const start = Number(payload.started_at_ms) || end
+  const output = typeof call.output === "string" ? call.output.slice(0, TOOL_TEXT_LIMIT) : ""
+  return {
+    info: { id: messageID, role: "assistant", sessionID, time: { created: start } },
+    parts: [{
+      id: `${messageID}:tool:0`, messageID, type: "tool", tool: call.tool, callID: item.id ?? messageID, kind: call.kind,
+      state: {
+        status: item.status === "failed" || item.status === "declined" ? "error" : "completed",
+        ...(call.input ? { input: call.input } : {}),
+        title: call.title,
+        ...(output ? { output } : {}),
+        ...(call.diffs?.length ? { diffs: call.diffs } : {}),
+        time: { start, end }
+      }
+    }]
+  }
+}
+
+function isToolMessage(message) {
+  return message.parts[0]?.type === "tool"
+}
+
 function messageFromRecord(sessionID, record, offset) {
   if (record?.type !== "event_msg") return undefined
   const payload = record.payload
   const completedItem = payload?.type === "item_completed" ? payload.item : undefined
+  const tool = completedItem ? toolFromItem(sessionID, payload, record, offset) : undefined
+  if (tool) return tool
   // A `/goal` prompt is recorded as the goal it set, not as a user message.
   const goal = payload?.type === "thread_goal_updated" && payload.goal?.status === "active" && typeof payload.goal.objective === "string"
     ? payload.goal.objective : undefined
@@ -59,6 +159,8 @@ function messageFromRecord(sessionID, record, offset) {
   // lines, unlike the old ordinal-based id.
   const messageID = `${sessionID}:byte:${offset}`
   const created = Date.parse(record.timestamp ?? "")
+  const thoughtFor = type === "reasoning" && Number(payload.started_at_ms) && Number(payload.completed_at_ms)
+    ? { time: { start: Number(payload.started_at_ms), end: Number(payload.completed_at_ms) } } : {}
   return {
     info: {
       id: messageID,
@@ -67,7 +169,7 @@ function messageFromRecord(sessionID, record, offset) {
       time: { created: Number.isFinite(created) ? created : Date.now() }
     },
     parts: [{
-      id: `${messageID}:${type}:0`, messageID, type, text,
+      id: `${messageID}:${type}:0`, messageID, type, text, ...thoughtFor,
       ...(role === "assistant" && type === "text" && (completedItem?.phase ?? payload.phase) === "final_answer"
         ? { final: true } : {})
     }]
@@ -125,9 +227,12 @@ async function readCodexPage(file, sessionID, { limit = 100, before } = {}) {
     }
 
     const found = []
+    let spoken = 0
+    // One entry past the page is read to learn whether there is an older one.
+    const pageFull = () => spoken > boundedLimit || found.length > boundedLimit * (1 + TOOLS_PER_PAGE_MESSAGE)
     let currentModel
     const modelSearchFloor = Math.max(0, end - MODEL_CONTEXT_LOOKBACK_BYTES)
-    const needMore = (chunkEnd) => found.length <= boundedLimit
+    const needMore = (chunkEnd) => !pageFull()
       || (!before && !currentModel && chunkEnd > modelSearchFloor)
 
     for await (const { line, offset, chunkEnd } of scanLinesBackward(handle, { from: end })) {
@@ -136,15 +241,18 @@ async function readCodexPage(file, sessionID, { limit = 100, before } = {}) {
       // Only the newest-page read describes the Session's current model. Older page requests
       // deliberately omit model metadata so paging cannot rewind the picker to a historical turn.
       if (!before && !currentModel) currentModel = modelFromTurnContext(record)
-      if (found.length <= boundedLimit) {
+      if (!pageFull()) {
         const message = messageFromRecord(sessionID, record, offset)
-        if (message) found.push({ message, offset })
+        if (message) {
+          found.push({ message, offset })
+          if (!isToolMessage(message)) spoken += 1
+        }
       }
-      if (found.length > boundedLimit && (before || currentModel)) break
+      if (pageFull() && (before || currentModel)) break
     }
 
-    const hasMore = found.length > boundedLimit
-    const newest = found.slice(0, boundedLimit)
+    const hasMore = pageFull()
+    const newest = hasMore ? found.slice(0, -1) : found
     const messages = newest.map((entry) => entry.message).reverse()
     const nextBefore = hasMore && newest.length > 0 ? String(newest[newest.length - 1].offset) : null
     return {

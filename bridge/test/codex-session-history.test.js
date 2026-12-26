@@ -96,12 +96,14 @@ test("reads current Codex item-completed rollout events without exposing model i
       [
         ["user", "text", "Clona e testa i branch"],
         ["assistant", "reasoning", "**Inspecting the branches**\n\n**Planning the tests**"],
+        ["assistant", "tool", undefined],
         ["assistant", "text", "I test sono passati."]
       ]
     )
 
+    // Two messages, and the call between them, which does not use up the page.
     const page = await loader.page(sessionID, { limit: 2 })
-    assert.deepEqual(page.messages, messages.slice(-2))
+    assert.deepEqual(page.messages, messages.slice(-3))
     assert.equal(page.hasMore, true)
     assert.ok(page.before)
   } finally {
@@ -266,4 +268,30 @@ test("default history reader follows the native CODEX_HOME used by the adapter",
     })
     assert.equal(JSON.parse(result)[0].parts[0].text, "custom home history")
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test("a reopened Codex Session still shows what the agent did", async () => {
+  const item = (value, extra = {}) => ({ timestamp: "2026-12-26T10:00:00.000Z", type: "event_msg", payload: { type: "item_completed", item: value, started_at_ms: 1_000, completed_at_ms: 4_000, ...extra } })
+  const root = await writeRollout([
+    item({ type: "CommandExecution", id: "c", command: ["C:\\pwsh.exe", "-Command", "git status"], status: "failed", aggregated_output: "not a repo", exit_code: 128 }),
+    item({ type: "FileChange", id: "f", status: "completed", changes: {
+      "a.py": { type: "update", unified_diff: "@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n+    return a + b\n", move_path: null },
+      "b.py": { type: "add", content: "x = 1\n" }
+    } }),
+    item({ type: "McpToolCall", id: "m", server: "docs", tool: "search", arguments: { query: "tls" }, status: "completed", result: { content: [{ type: "text", text: "found" }] } }),
+    item({ type: "SubAgentActivity", id: "s", kind: "started", agent_thread_id: "t-1", agent_path: "/root/reviewer" })
+  ])
+  try {
+    const [command, change, mcp, agent] = (await createCodexHistoryLoader(root)(sessionID)).map((message) => message.parts[0])
+    assert.deepEqual([command.state.input.command, command.state.status, command.state.output], ["git status", "error", "not a repo"])
+    assert.deepEqual(command.state.time, { start: 1_000, end: 4_000 })
+    assert.deepEqual(change.state.diffs, [
+      { path: "a.py", before: "def add(a, b):\n    return a - b", after: "def add(a, b):\n    return a + b" },
+      { path: "b.py", before: "", after: "x = 1\n" }
+    ])
+    assert.equal(mcp.state.output, "found")
+    assert.deepEqual([agent.state.title, agent.state.input.agentThreadId], ["Start subagent reviewer", "t-1"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
