@@ -1,7 +1,7 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
-  buildActivityTimeline, currentStep, type CurrentStep, describeTool, formatSpan, isThoughtRunning, latestActivityTail, reasoningHeading,
-  spanMs, summarizeActivity, textValue, thoughtText, toolKind, toolStatus, type ActivityItem, type ToolKind
+  buildActivityTimeline, describeTool, formatSpan, reasoningHeading, spanMs, summarizeActivity, textValue, thoughtText,
+  toolKind, toolStatus, type ActivityItem, type LiveStep, type ToolKind
 } from "../activity-model"
 import type { ActivityPreferences, ReasoningMode } from "../activity-preferences"
 import type { ConversationPartGroup } from "../conversation-parts"
@@ -15,9 +15,6 @@ import { useTranslator } from "../useTranslator"
 import { CopyButton, Markdown } from "./message-markdown"
 
 type ActivityGroupValue = Extract<ConversationPartGroup, { kind: "activity" }>
-
-/** "Expand all" / "Collapse all" reaches every row through this: a new version is a new order. */
-type DetailCommand = { open: boolean; version: number } | null
 
 const OUTPUT_LIMIT = 4_000
 /** A run of calls longer than this keeps only its tail on screen until asked: the newest steps are
@@ -53,17 +50,6 @@ function toolVerb(t: Translator, kind: ToolKind, live: boolean, name: string): s
   return t(`act.verb.${kind}.${live ? "live" : "done"}`)
 }
 
-/** What a live turn is doing now, in the few words a status line has room for. */
-function describeStep(t: Translator, step: CurrentStep | null): string {
-  if (!step) return ""
-  if (step.kind === "thinking") return step.heading || t("act.thinking")
-  if (step.kind === "writing") return t("act.writing")
-  const description = describeTool(step.part)
-  if (description.titleOnly) return description.name
-  const verb = toolVerb(t, toolKind(step.part), true, description.name)
-  return description.target ? `${verb} ${description.target}` : verb
-}
-
 function firstLine(value: unknown): string {
   return (textValue(value).split(/\r?\n/).find((line) => line.trim()) ?? "").trim()
 }
@@ -81,25 +67,6 @@ function useElapsed(since: number | undefined, running: boolean): string {
   // A harness that reports seconds where the type says milliseconds would otherwise render a clock
   // reading in decades. Out of range means "no timestamp worth showing".
   return ms > 86_400_000 ? "" : formatSpan(Math.max(0, ms) < 2_000 ? undefined : ms)
-}
-
-function useDetailCommand(command: DetailCommand, apply: (open: boolean) => void): void {
-  const applyRef = useRef(apply)
-  applyRef.current = apply
-  useEffect(() => {
-    if (command) applyRef.current(command.open)
-  }, [command])
-}
-
-function StatusGlyph({ status }: { status: string }) {
-  return (
-    <span className={`hr-act-glyph is-${status}`} aria-hidden="true">
-      {status === "running" ? <span className="hr-act-spinner" />
-        : status === "error" ? <AlertIcon size={12} />
-          : status === "completed" ? <CheckIcon size={12} />
-            : <span className="hr-act-dot" />}
-    </span>
-  )
 }
 
 function Chevron() {
@@ -142,81 +109,97 @@ function EditDiff({ before, after }: { before: string; after: string }) {
   )
 }
 
-function ToolRow({ part, command }: { part: MessagePart; command: DetailCommand }) {
+/** A call in one line: what was done and to what. */
+function useToolLabel(part: MessagePart): { label: string; target: string } {
   const t = useTranslator()
-  const state = part.state
-  const status = toolStatus(part)
   const description = describeTool(part)
-  const [open, setOpen] = useState(false)
-  useDetailCommand(command, setOpen)
+  if (description.titleOnly) return { label: description.name, target: "" }
+  return {
+    label: toolVerb(t, description.kind, toolStatus(part) === "running", description.name),
+    target: description.target || ""
+  }
+}
 
-  const input = (state?.input && typeof state.input === "object" ? state.input : {}) as Record<string, unknown>
-  const error = textValue(state?.error)
-  const output = error || textValue(state?.output)
+/** What opening a call shows - its input, then its output - or null when there is nothing to open. */
+function toolDetails(part: MessagePart) {
+  const input = (part.state?.input && typeof part.state.input === "object" ? part.state.input : {}) as Record<string, unknown>
+  const description = describeTool(part)
+  const output = textValue(part.state?.error) || textValue(part.state?.output)
   const todos = description.kind === "todo" ? parseTodos(input.todos) : null
   const showInput = !description.command && !description.edit && !todos
     && ["tool", "task", "web", "search"].includes(description.kind) && Object.keys(input).length > 0
-  const hasBody = Boolean(output || todos || description.command || description.edit || showInput)
-  const errorLine = status === "error" ? firstLine(output) : ""
-  const duration = formatSpan(spanMs([part]))
-  const KindIcon = KIND_ICON[description.kind]
-  const label = description.titleOnly
-    ? description.name
-    : toolVerb(t, description.kind, status === "running", description.name)
+  if (!output && !todos && !description.command && !description.edit && !showInput) return null
+  return { input, description, output, todos, showInput }
+}
 
+function ToolBody({ part }: { part: MessagePart }) {
+  const t = useTranslator()
+  const details = toolDetails(part)
+  if (!details) return null
+  const { input, description, output, todos, showInput } = details
   return (
-    <div className={`hr-act-tool is-${status} kind-${description.kind}${open ? " is-open" : ""}`}>
-      <button
-        type="button"
-        className="hr-act-tool-row"
-        aria-expanded={hasBody ? open : undefined}
-        disabled={!hasBody}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span className="hr-act-kind" aria-hidden="true"><KindIcon size={13} /></span>
-        <span className="hr-act-tool-label">
-          <span className="hr-act-tool-verb">{label}</span>
-          {description.target && !description.titleOnly ? <code className="hr-act-tool-target">{description.target}</code> : null}
-        </span>
-        {status === "error" ? <span className="hr-act-badge is-error">{t("act.status.failed")}</span> : null}
-        {status === "incomplete" ? <span className="hr-act-badge">{t("act.status.incomplete")}</span> : null}
-        {duration ? <span className="hr-act-duration">{duration}</span> : null}
-        {status === "running" ? <StatusGlyph status="running" /> : null}
-        {hasBody ? <Chevron /> : <span className="hr-act-chevron" aria-hidden="true" />}
-      </button>
-      {errorLine && !open ? <div className="hr-act-tool-error">{errorLine}</div> : null}
-      {open ? (
-        <div className="hr-act-tool-body">
-          {description.command ? (
-            <div className="uw-code-block">
-              <CopyButton text={description.command} label="Copy command" />
-              <pre className="hr-act-pre hr-act-input">{description.command}</pre>
-            </div>
-          ) : null}
-          {description.edit ? <EditDiff before={description.edit.before} after={description.edit.after} /> : null}
-          {showInput ? <pre className="hr-act-pre hr-act-input">{JSON.stringify(input, null, 2).slice(0, 2_000)}</pre> : null}
-          {todos ? <TodoListView items={todos} /> : null}
-          {/* The truncated body is what is on screen, but the copy carries the whole output: a stack
-              trace clipped at 4000 characters is the half you cannot paste anywhere useful. */}
-          {output && !todos ? (
-            <div className="uw-code-block">
-              <CopyButton text={output} label="Copy output" />
-              <pre className={`hr-act-pre hr-act-output${status === "error" ? " is-error" : ""}`}>
-                {output.length > OUTPUT_LIMIT ? `${output.slice(0, OUTPUT_LIMIT)}\n…` : output}
-              </pre>
-              {output.length > OUTPUT_LIMIT ? <p className="hr-act-truncated">{t("act.outputTruncated", { count: OUTPUT_LIMIT.toLocaleString() })}</p> : null}
-            </div>
-          ) : null}
+    <div className="hr-act-tool-body">
+      {description.command ? (
+        <div className="uw-code-block">
+          <CopyButton text={description.command} label="Copy command" />
+          <pre className="hr-act-pre hr-act-input">{description.command}</pre>
+        </div>
+      ) : null}
+      {description.edit ? <EditDiff before={description.edit.before} after={description.edit.after} /> : null}
+      {showInput ? <pre className="hr-act-pre hr-act-input">{JSON.stringify(input, null, 2).slice(0, 2_000)}</pre> : null}
+      {todos ? <TodoListView items={todos} /> : null}
+      {/* The truncated body is what is on screen, but the copy carries the whole output: a stack
+          trace clipped at 4000 characters is the half you cannot paste anywhere useful. */}
+      {output && !todos ? (
+        <div className="uw-code-block">
+          <CopyButton text={output} label="Copy output" />
+          <pre className={`hr-act-pre hr-act-output${toolStatus(part) === "error" ? " is-error" : ""}`}>
+            {output.length > OUTPUT_LIMIT ? `${output.slice(0, OUTPUT_LIMIT)}\n…` : output}
+          </pre>
+          {output.length > OUTPUT_LIMIT ? <p className="hr-act-truncated">{t("act.outputTruncated", { count: OUTPUT_LIMIT.toLocaleString() })}</p> : null}
         </div>
       ) : null}
     </div>
   )
 }
 
-function StepList({ parts, command }: { parts: MessagePart[]; command: DetailCommand }) {
+function ToolRow({ part }: { part: MessagePart }) {
+  const t = useTranslator()
+  const status = toolStatus(part)
+  const { label, target } = useToolLabel(part)
+  const [open, setOpen] = useState(false)
+  const hasBody = Boolean(toolDetails(part))
+  const errorLine = status === "error" ? firstLine(textValue(part.state?.error) || textValue(part.state?.output)) : ""
+  const duration = formatSpan(spanMs([part]))
+  const kind = toolKind(part)
+  const KindIcon = KIND_ICON[kind]
+
+  return (
+    <div className={`hr-act-tool is-${status} kind-${kind}${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        className="hr-act-row hr-act-tool-row"
+        aria-expanded={hasBody ? open : undefined}
+        disabled={!hasBody}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="hr-act-kind" aria-hidden="true"><KindIcon size={13} /></span>
+        <span className="hr-act-row-label">{label}</span>
+        {target ? <code className="hr-act-row-detail">{target}</code> : null}
+        {status === "error" ? <span className="hr-act-badge is-error">{t("act.status.failed")}</span> : null}
+        {status === "incomplete" ? <span className="hr-act-badge">{t("act.status.incomplete")}</span> : null}
+        {duration ? <span className="hr-act-duration">{duration}</span> : null}
+        {hasBody ? <Chevron /> : null}
+      </button>
+      {errorLine && !open ? <div className="hr-act-tool-error">{errorLine}</div> : null}
+      {open ? <ToolBody part={part} /> : null}
+    </div>
+  )
+}
+
+function StepList({ parts }: { parts: MessagePart[] }) {
   const t = useTranslator()
   const [showAll, setShowAll] = useState(false)
-  useDetailCommand(command, (open) => { if (open) setShowAll(true) })
   const hidden = !showAll && parts.length > STEP_FOLD_THRESHOLD ? parts.length - STEP_FOLD_KEEP : 0
 
   return (
@@ -226,7 +209,7 @@ function StepList({ parts, command }: { parts: MessagePart[]; command: DetailCom
           {plural(t, "act.showEarlier", hidden)}
         </button>
       ) : null}
-      {parts.slice(hidden).map((part) => <ToolRow part={part} command={command} key={part.id} />)}
+      {parts.slice(hidden).map((part) => <ToolRow part={part} key={part.id} />)}
     </div>
   )
 }
@@ -283,181 +266,38 @@ function ThoughtBody({ text, streaming }: { text: string; streaming: boolean }) 
   )
 }
 
-/**
- * One stretch of reasoning. How it opens follows the reader's reasoning setting: `live` opens it
- * while it streams and folds it to one line when it ends, `expanded` keeps it open, `collapsed`
- * keeps it to one line. A thought the reader opened or closed by hand stays as they left it until
- * the setting itself changes.
- */
-function ThoughtRow({ parts, mode, command }: { parts: MessagePart[]; mode: ReasoningMode; command: DetailCommand }) {
+/** One finished stretch of reasoning: how long it took and what it was about, opened on demand. */
+function ThoughtRow({ parts, mode }: { parts: MessagePart[]; mode: ReasoningMode }) {
   const t = useTranslator()
-  const running = isThoughtRunning(parts)
   const text = thoughtText(parts)
-  const wantsOpen = mode === "expanded" || (mode === "live" && running)
-  const [open, setOpen] = useState(wantsOpen)
-  const touched = useRef(false)
-  const appliedMode = useRef(mode)
-  useEffect(() => {
-    if (appliedMode.current !== mode) {
-      appliedMode.current = mode
-      touched.current = false
-    }
-    if (!touched.current) setOpen(wantsOpen)
-  }, [wantsOpen, mode])
-  useDetailCommand(command, (next) => {
-    touched.current = true
-    setOpen(next)
-  })
+  const [open, setOpen] = useState(mode === "expanded")
+  useEffect(() => setOpen(mode === "expanded"), [mode])
   const duration = formatSpan(spanMs(parts))
-  const label = running ? t("act.thinking") : duration ? t("act.thoughtFor", { duration }) : t("act.thought")
-  // A title the model gave its reasoning is the best one-line summary: the newest while it thinks,
-  // the first once it is done. Without one, the stream's end is the news while it runs and its
-  // opening sentence says what it was about afterwards.
-  const heading = reasoningHeading(text, running ? "last" : "first")
-  const flat = text.replace(/\s+/g, " ").trim()
-  const preview = heading || (open || !flat ? "" : running ? `…${flat.slice(-140)}` : flat.slice(0, 140))
+  // A title the model gave its reasoning is the best summary; without one, its opening sentence is.
+  const preview = reasoningHeading(text, "first") || (open ? "" : text.replace(/\s+/g, " ").trim().slice(0, 140))
 
   return (
-    <div className={`hr-act-thought${running ? " is-running" : ""}${open ? " is-open" : ""}`}>
-      <button
-        type="button"
-        className="hr-act-thought-row"
-        aria-expanded={text ? open : undefined}
-        disabled={!text}
-        onClick={() => {
-          touched.current = true
-          setOpen((value) => !value)
-        }}
-      >
-        <span className="hr-act-kind" aria-hidden="true">{running ? <span className="hr-act-spinner" /> : <SparkIcon size={13} />}</span>
-        <span className="hr-act-thought-label">{label}</span>
-        {preview ? <span className={`hr-act-thought-preview${heading ? " is-heading" : ""}`}>{preview}</span> : <span />}
-        {text ? <Chevron /> : <span className="hr-act-chevron" aria-hidden="true" />}
+    <div className={`hr-act-thought${open ? " is-open" : ""}`}>
+      <button type="button" className="hr-act-row hr-act-thought-row" aria-expanded={text ? open : undefined} disabled={!text} onClick={() => setOpen((value) => !value)}>
+        <span className="hr-act-kind" aria-hidden="true"><SparkIcon size={13} /></span>
+        <span className="hr-act-row-label">{duration ? t("act.thoughtFor", { duration }) : t("act.thought")}</span>
+        {preview ? <span className="hr-act-row-detail">{preview}</span> : null}
+        {text ? <Chevron /> : null}
       </button>
-      {open && text ? <ThoughtBody text={text} streaming={running} /> : null}
+      {open && text ? <ThoughtBody text={text} streaming={false} /> : null}
     </div>
   )
 }
 
-/** Memoised on the text: the live clock re-renders the section every second, and re-parsing every
- *  note's Markdown on each tick is the cost a long turn would feel. */
+/** Memoised on the text: a live turn re-renders for every chunk, and re-parsing every earlier note's
+ *  Markdown on each one is the cost a long turn would feel. */
 const Note = memo(function Note({ part }: { part: MessagePart }) {
   return <div className="hr-act-note"><Markdown text={part.text || ""} /></div>
 }, (previous, next) => previous.part.text === next.part.text)
 
-/**
- * A collapsed live section's view: the agent's newest note in full and the thought it is on now.
- * Nothing here is clipped - a long thought scrolls inside its own window - so the newest update is
- * always readable from its first word.
- */
-function LatestTail({ items, mode }: { items: ActivityItem[]; mode: ReasoningMode }) {
-  if (!items.length) return null
-  return (
-    <div className="hr-act-latest">
-      {items.map((item) => item.kind === "note"
-        ? <Note part={item.part} key={item.id} />
-        : item.kind === "thought" ? <ThoughtRow parts={item.parts} mode={mode} command={null} key={item.id} /> : null)}
-    </div>
-  )
-}
-
-function visibleItems(parts: MessagePart[], preferences: ActivityPreferences): ActivityItem[] {
-  const items = buildActivityTimeline(parts)
-  return preferences.reasoning === "hidden" ? items.filter((item) => item.kind !== "thought") : items
-}
-
-function Timeline({ items, preferences, command }: { items: ActivityItem[]; preferences: ActivityPreferences; command: DetailCommand }) {
-  return (
-    <div className="hr-act-timeline">
-      {items.map((item) => {
-        if (item.kind === "note") return <Note part={item.part} key={item.id} />
-        if (item.kind === "thought") return <ThoughtRow parts={item.parts} mode={preferences.reasoning} command={command} key={item.id} />
-        if (item.kind === "steps") return <StepList parts={item.parts} command={command} key={item.id} />
-        return <UnsupportedPart part={item.part} key={item.id} />
-      })}
-    </div>
-  )
-}
-
-/**
- * Everything the agent did between two notes, as one chip. The chip opens its own steps in place,
- * right under it, and the same chip closes them: opening one group never unfolds the whole turn.
- */
-function ChipGroup({ items, running, mode }: { items: ActivityItem[]; running: boolean; mode: ReasoningMode }) {
-  const t = useTranslator()
-  const [open, setOpen] = useState(false)
-  const tools = items.flatMap((item) => item.kind === "steps" ? item.parts : [])
-  // The chip spins only while one of its own calls runs: a turn that has moved on to writing its
-  // answer is not still running the command before it.
-  const spinning = running && tools.some((part) => toolStatus(part) === "running")
-  const thoughts = items.filter((item) => item.kind === "thought").length
-  const label = [tools.length ? summaryText(t, tools) : "", thoughts ? t("act.thought") : ""].filter(Boolean).join(" · ")
-  return (
-    <div className={`hr-act-group${open ? " is-open" : ""}`}>
-      <button type="button" className="hr-act-chip" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        {spinning ? <span className="hr-act-spinner" aria-hidden="true" /> : <Chevron />}
-        <span>{label || t("act.steps.one")}</span>
-      </button>
-      {open ? (
-        <div className="hr-act-group-body">
-          {items.map((item) => item.kind === "steps" ? <StepList parts={item.parts} command={null} key={item.id} />
-            : item.kind === "thought" ? <ThoughtRow parts={item.parts} mode={mode} command={null} key={item.id} /> : null)}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-/**
- * The agent's notes in order, with everything it did between two notes reduced to one chip. This is
- * the view for "tell me what happened" without the "show me how": the notes are the agent's own
- * account, and the chip is where the evidence is one tap away. While the turn runs, the thought it
- * is on now is shown as itself after the last note - that is what the agent is doing at this moment.
- */
-function Highlights({ items, running, mode }: { items: ActivityItem[]; running: boolean; mode: ReasoningMode }) {
-  let liveThought = -1
-  if (running) {
-    for (let index = items.length - 1; index >= 0 && items[index].kind !== "note"; index -= 1) {
-      const item = items[index]
-      if (item.kind === "thought" && thoughtText(item.parts)) { liveThought = index; break }
-    }
-  }
-  if (!items.some((item) => item.kind === "note") && liveThought < 0) return null
-  const blocks: ReactNode[] = []
-  let pending: ActivityItem[] = []
-  const flush = () => {
-    if (!pending.length) return
-    // Thinking alone between two notes reads better as the thought's own line - its title says
-    // what it was about - than as a chip that only says "Thought".
-    if (pending.length === 1 && pending[0].kind === "thought") {
-      const thought = pending[0]
-      blocks.push(<ThoughtRow parts={thought.parts} mode={mode} command={null} key={thought.id} />)
-      pending = []
-      return
-    }
-    blocks.push(<ChipGroup items={pending} running={running} mode={mode} key={`chip:${pending[0].id}`} />)
-    pending = []
-  }
-  items.forEach((item, index) => {
-    if (item.kind === "note") {
-      flush()
-      blocks.push(<Note part={item.part} key={item.id} />)
-    } else if (index === liveThought && item.kind === "thought") {
-      flush()
-      blocks.push(<ThoughtRow parts={item.parts} mode={mode} command={null} key={item.id} />)
-    } else {
-      pending.push(item)
-    }
-  })
-  flush()
-  return <div className="hr-act-highlights">{blocks}</div>
-}
-
-/**
- * What the turn did, by kind. Failed calls are deliberately not counted here: an agent's failed grep
- * or red test run is part of how it works, and it recovers on its own. A failure that matters ends
- * the turn, and that is reported under the answer rather than in this line.
- */
+/** What the turn did, by kind. Failed calls are deliberately not counted apart: an agent's failed
+ *  grep or red test run is part of how it works. A failure that matters ends the turn, and that is
+ *  reported under the answer. */
 function summaryText(t: Translator, parts: MessagePart[]): string {
   const summary = summarizeActivity(parts)
   return COUNT_ORDER
@@ -466,119 +306,189 @@ function summaryText(t: Translator, parts: MessagePart[]): string {
     .join(" · ")
 }
 
-/**
- * One turn's Activity: a single header line that always says what happened, and below it as much
- * detail as the reader's settings ask for - from nothing, through the agent's own notes, to every
- * step. Open, the header sticks to the top of the transcript so collapsing is one click away however
- * far the steps have pushed it, and a second Collapse waits at the bottom.
- */
-export function ActivitySection({ group, preferences }: {
-  group: ActivityGroupValue
-  preferences: ActivityPreferences
-}) {
+function WorkItem({ item, mode }: { item: ActivityItem; mode: ReasoningMode }) {
+  if (item.kind === "note") return <Note part={item.part} />
+  if (item.kind === "thought") return <ThoughtRow parts={item.parts} mode={mode} />
+  if (item.kind === "steps") return <StepList parts={item.parts} />
+  return <UnsupportedPart part={item.part} />
+}
+
+/** Everything the agent did between two notes, as one row that opens its own steps under it. */
+function StepGroup({ items, mode }: { items: ActivityItem[]; mode: ReasoningMode }) {
   const t = useTranslator()
-  const running = group.status === "running"
-  const failed = group.status === "error"
-  const defaultOpen = running ? preferences.live === "expanded" : failed || preferences.finished === "expanded"
-  const [open, setOpen] = useState(defaultOpen)
-  const touched = useRef(false)
-  const headRef = useRef<HTMLDivElement>(null)
-  const preferencesKey = `${preferences.live}|${preferences.finished}`
-  const appliedPreferences = useRef(preferencesKey)
-
-  useEffect(() => {
-    // A Settings change is a new instruction for every section; a phase change (the turn finishing)
-    // is not, so a section the reader opened or closed by hand during the run stays as they left it.
-    if (appliedPreferences.current !== preferencesKey) {
-      appliedPreferences.current = preferencesKey
-      touched.current = false
-    }
-    if (!touched.current) setOpen(defaultOpen)
-  }, [defaultOpen, preferencesKey])
-
-  const items = visibleItems(group.parts, preferences)
-  const duration = formatSpan(summarizeActivity(group.parts).durationMs)
-  const counts = summaryText(t, group.parts)
-  const title = running ? t("act.working")
-    : failed ? t("act.failed")
-      : duration ? t("act.workedFor", { duration }) : t("act.worked")
-  const collapsedView = running
-    ? preferences.live === "latest" || preferences.live === "highlights" ? preferences.live : "none"
-    : preferences.finished === "highlights" ? "highlights" : "none"
-  const latest = collapsedView === "latest" ? latestActivityTail(items) : []
-  // Collapsed on the agent's notes, the chips between them already count every step: the header
-  // keeps the duration and drops a second copy of the same counts.
-  const countsInChips = !open && collapsedView === "highlights" && items.some((item) => item.kind === "note")
-  const expandable = items.length > 0
-
-  function toggle(next = !open) {
-    touched.current = true
-    setOpen(next)
-    if (!next) {
-      // Collapsing from the bottom of a long section would leave the reader staring at whatever
-      // came after it; bring the header back instead.
-      window.requestAnimationFrame(() => headRef.current?.scrollIntoView({ block: "nearest" }))
-    }
-  }
-
+  const [open, setOpen] = useState(false)
+  const tools = items.flatMap((item) => item.kind === "steps" ? item.parts : [])
+  const label = [summaryText(t, tools), items.some((item) => item.kind === "thought") ? t("act.thought") : ""].filter(Boolean).join(" · ")
   return (
-    <section className={`hr-activity is-${group.status}${open ? " is-open" : ""}`} aria-label={t("act.label")}>
-      {/* The sticky header's travel ends with this wrapper, so it never slides over the footer. */}
-      <div className="hr-activity-frame">
-      <div className="hr-activity-head" ref={headRef}>
-        <button
-          type="button"
-          className="hr-activity-toggle"
-          aria-expanded={expandable ? open : undefined}
-          disabled={!expandable}
-          onClick={() => toggle()}
-        >
-          {/* Live, the header stays still: the reply's last line is the one that moves. */}
-          <StatusGlyph status={running ? "live" : group.status} />
-          <span className="hr-activity-title">{title}</span>
-          {counts && !countsInChips ? <span className="hr-activity-counts">{counts}</span> : null}
-          <span className="hr-activity-fill" />
-          {/* Open, the header says how to close it in words: a chevron alone did not. */}
-          {open ? <span className="hr-activity-hint">{t("act.hide")}</span> : null}
-          {expandable ? <Chevron /> : null}
-        </button>
-      </div>
-      {open ? <Timeline items={items} preferences={preferences} command={null} /> : null}
-      </div>
-      {open && items.length > 3 ? (
-        <button type="button" className="hr-activity-foot" onClick={() => toggle(false)}>
-          <Chevron />
-          <span>{t("act.collapse")}</span>
-        </button>
-      ) : null}
-      {open ? null : collapsedView === "highlights" ? (
-        <Highlights items={items} running={running} mode={preferences.reasoning} />
-      ) : (
-        <LatestTail items={latest} mode={preferences.reasoning} />
-      )}
-    </section>
+    <div className={`hr-act-group${open ? " is-open" : ""}`}>
+      <button type="button" className="hr-act-row hr-act-group-row" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span className="hr-act-kind" aria-hidden="true"><TaskListIcon size={13} /></span>
+        <span className="hr-act-row-label">{label}</span>
+        <Chevron />
+      </button>
+      {open ? <div className="hr-act-group-body">{items.map((item) => <WorkItem item={item} mode={mode} key={item.id} />)}</div> : null}
+    </div>
   )
 }
 
 /**
- * The last line of a live reply: what the agent is doing now and for how long. It follows the newest
- * text wherever that is, as Claude Code and Codex do, so the place the reader is already looking at
- * is the one that says the turn is still going - also between two steps, when a command has finished
- * and the next has not started. It leaves with the turn.
+ * The work of a turn, in order. `groups` keeps the agent's notes as prose and folds what it did
+ * between two of them into one row; a single call or thought is its own row, since a group of one
+ * would only hide its name. `steps` lists every call. The same list is drawn while the turn runs and
+ * when its summary is opened afterwards.
  */
-export function LiveTurnLine({ parts, since }: {
-  /** The live reply's parts, when it has a message yet. */
-  parts: MessagePart[]
-  since?: number
+function WorkList({ items, detail, mode, live = false }: { items: ActivityItem[]; detail: "groups" | "steps"; mode: ReasoningMode; live?: boolean }) {
+  // An agent that writes no notes leaves one group. Live, that is one row counting up instead of a
+  // wall of steps; opened from the summary, which already gave the counts, it shows what is in it.
+  const flat = detail === "steps" || (!live && !items.some((item) => item.kind === "note"))
+  const blocks: ReactNode[] = []
+  let pending: ActivityItem[] = []
+  const flush = () => {
+    if (!pending.length) return
+    const count = pending.reduce((total, item) => total + (item.kind === "steps" ? item.parts.length : 1), 0)
+    blocks.push(count === 1
+      ? <WorkItem item={pending[0]} mode={mode} key={pending[0].id} />
+      : <StepGroup items={pending} mode={mode} key={`group:${pending[0].id}`} />)
+    pending = []
+  }
+  for (const item of items) {
+    if (!flat && (item.kind === "steps" || item.kind === "thought")) { pending.push(item); continue }
+    flush()
+    blocks.push(<WorkItem item={item} mode={mode} key={item.id} />)
+  }
+  flush()
+  return <div className="hr-act-timeline">{blocks}</div>
+}
+
+/**
+ * One turn's work. While the turn runs it is the bare list of what is already done; the step in
+ * progress is not in it, but on the reply's last line (`LiveRow`). When the turn ends the list folds
+ * into one summary row above the answer, and opening that row shows the same list again.
+ */
+export function ActivitySection({ group, preferences, turnMs }: {
+  group: ActivityGroupValue
+  preferences: ActivityPreferences
+  /** How long the whole turn took, when known: the time its last line counted up to. */
+  turnMs?: number
 }) {
   const t = useTranslator()
+  const running = group.status === "running"
+  const failed = group.status === "error"
+  const defaultOpen = failed || preferences.finished !== "collapsed"
+  const [open, setOpen] = useState(defaultOpen)
+  const headRef = useRef<HTMLDivElement>(null)
+  useEffect(() => setOpen(defaultOpen), [defaultOpen])
+
+  const all = buildActivityTimeline(group.parts)
+  const items = preferences.reasoning === "hidden" ? all.filter((item) => item.kind !== "thought") : all
+
+  if (running) {
+    const shown = preferences.live === "collapsed" ? []
+      : preferences.live === "latest" ? items.filter((item) => item.kind === "note").slice(-1)
+        : items
+    if (!shown.length) return null
+    return (
+      <section className="hr-activity is-running" aria-label={t("act.label")}>
+        <WorkList live items={shown} detail={preferences.live === "expanded" ? "steps" : "groups"} mode={preferences.reasoning} />
+      </section>
+    )
+  }
+
+  const duration = formatSpan(turnMs ?? summarizeActivity(group.parts).durationMs)
+  const counts = summaryText(t, group.parts)
+  const title = failed ? t("act.failed") : duration ? t("act.workedFor", { duration }) : t("act.worked")
+  const expandable = items.length > 0
+
+  function toggle() {
+    const next = !open
+    setOpen(next)
+    // Collapsing from the stuck header of a long section would leave the reader staring at whatever
+    // came after it; bring the header back instead.
+    if (!next) window.requestAnimationFrame(() => headRef.current?.scrollIntoView({ block: "nearest" }))
+  }
+
+  return (
+    <section className={`hr-activity is-${group.status}${open ? " is-open" : ""}`} aria-label={t("act.label")}>
+      {/* The sticky header's travel ends with this wrapper, so it never slides over the answer. */}
+      <div className="hr-activity-frame">
+      <div className="hr-activity-head" ref={headRef}>
+        <button type="button" className="hr-act-row hr-activity-toggle" aria-expanded={expandable ? open : undefined} disabled={!expandable} onClick={toggle}>
+          <span className="hr-act-kind" aria-hidden="true">{failed ? <AlertIcon size={13} /> : <CheckIcon size={13} />}</span>
+          <span className="hr-act-row-label">{title}</span>
+          {counts ? <span className="hr-act-row-detail">{counts}</span> : null}
+          {expandable ? <Chevron /> : null}
+          {open && expandable ? <span className="hr-activity-hint">{t("act.hide")}</span> : null}
+        </button>
+      </div>
+      {open && expandable ? <WorkList items={items} detail={preferences.finished === "expanded" ? "steps" : "groups"} mode={preferences.reasoning} /> : null}
+      </div>
+    </section>
+  )
+}
+
+/** What the conversation knows about the turn in progress and a message alone does not. */
+export type LiveTurn = {
+  /** When the prompt was sent: the turn has one clock, and it starts there. */
+  since?: number
+  /** The agent has stopped to ask the user something. */
+  attention?: boolean
+  /** When the prompt a reply answers was sent. Stable, so a streaming turn re-renders no old reply. */
+  promptSentAt?: (messageID: string) => number | undefined
+}
+export const LiveTurnContext = createContext<LiveTurn>({})
+
+function LiveClock({ since }: { since?: number }) {
   const [mountedAt] = useState(() => Date.now())
   const elapsed = useElapsed(since ?? mountedAt, true)
+  return elapsed ? <span className="hr-act-duration">{elapsed}</span> : null
+}
+
+/**
+ * The last line of a live reply, from the moment the prompt is sent until the turn ends: the one
+ * place that says what is happening now, and the only thing on screen that moves. The step it names
+ * is shown nowhere else until it is done, when it takes its place in the work above. It opens like
+ * every other row: reasoning streams under it, a running command shows what was asked of it.
+ */
+export function LiveRow({ step = null, starting = false, reasoning }: { step?: LiveStep | null; starting?: boolean; reasoning: ReasoningMode }) {
+  const t = useTranslator()
+  const { since, attention } = useContext(LiveTurnContext)
+  const thinking = step?.kind === "thinking"
+  const text = thinking && reasoning !== "hidden" ? thoughtText(step.parts) : ""
+  const tools = step?.kind === "tools" ? step.parts : []
+  const tool = tools[tools.length - 1]
+  // A choice made by hand belongs to the step it was made on; the next step starts from the setting.
+  const stepKey = step?.parts[0]?.id ?? ""
+  const [chosen, setChosen] = useState<{ key: string; open: boolean } | null>(null)
+  const hasBody = Boolean(text) || tools.some((part) => toolDetails(part))
+  const open = hasBody && (chosen?.key === stepKey ? chosen.open : thinking && (reasoning === "live" || reasoning === "expanded"))
+  const toolDescription = tool ? describeTool(tool) : null
+  const label = attention ? t("act.waitingForYou")
+    : starting ? t("act.starting")
+      : thinking ? t("act.thinking")
+        : step?.kind === "writing" ? t("act.writing")
+          : toolDescription ? (toolDescription.titleOnly ? toolDescription.name : toolVerb(t, toolDescription.kind, true, toolDescription.name))
+            : t("act.working")
+  const detail = attention ? ""
+    : toolDescription ? `${toolDescription.titleOnly ? "" : toolDescription.target || ""}${tools.length > 1 ? ` +${tools.length - 1}` : ""}`.trim()
+      : thinking && !open && reasoning !== "hidden" ? reasoningHeading(text, "last") : ""
+
   return (
-    <div className="hr-live-line">
-      <span className="hr-act-spinner" aria-hidden="true" />
-      <span className="hr-live-line-step">{describeStep(t, currentStep(parts)) || t("act.working")}</span>
-      {elapsed ? <span className="hr-act-duration">{elapsed}</span> : null}
+    <div className={`hr-live${attention ? " is-attention" : ""}${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        className="hr-act-row hr-live-row"
+        aria-expanded={hasBody ? open : undefined}
+        disabled={!hasBody}
+        onClick={() => setChosen({ key: stepKey, open: !open })}
+      >
+        <span className="hr-act-kind" aria-hidden="true">{attention ? <span className="hr-act-dot" /> : <span className="hr-act-spinner" />}</span>
+        <span className="hr-act-row-label" role="status">{label}</span>
+        {detail ? <span className={`hr-act-row-detail${tool ? " is-code" : ""}`}>{detail}</span> : null}
+        <LiveClock since={since} />
+        {hasBody ? <Chevron /> : null}
+      </button>
+      {open && text ? <ThoughtBody text={text} streaming key={stepKey} /> : null}
+      {open && tools.length ? tools.map((part) => <ToolBody part={part} key={part.id} />) : null}
     </div>
   )
 }

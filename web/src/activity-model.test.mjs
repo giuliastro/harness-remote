@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import {
-  buildActivityTimeline, currentStep, describeTool, formatSpan, latestActivityTail, reasoningHeading, summarizeActivity, textValue, toolKind
+  buildActivityTimeline, describeTool, formatSpan, liveStep, reasoningHeading, summarizeActivity, textValue, toolKind
 } from "./activity-model.ts"
 
 const tool = (id, extra) => ({ id, type: "tool", ...extra })
@@ -78,30 +78,21 @@ test("the summary counts steps by kind, failed ones included, and spans the turn
   assert.equal(summary.durationMs, 8_500)
 })
 
-test("the live step and latest readable update are read from the end of the turn", () => {
-  const parts = [
-    text("n1", "First."),
-    tool("a", { tool: "bash", state: { status: "completed" } }),
-    text("n2", "Now the build."),
-    tool("b", { tool: "bash", state: { status: "running", input: { command: "npm run build" } } })
-  ]
-  assert.equal(currentStep(parts)?.kind, "tool")
-  assert.deepEqual(latestActivityTail(buildActivityTimeline(parts)).map((item) => item.id), ["note:n2"])
-  assert.equal(currentStep([...parts, reasoning("r", "hm", { start: 5 })])?.kind, "thinking")
-  assert.equal(currentStep([tool("c", { tool: "bash", state: { status: "completed" } })]), null)
+test("the live step is whatever is still open at the end of the turn, with the parts it is made of", () => {
+  const done = tool("a", { tool: "bash", state: { status: "completed" } })
+  const running = tool("b", { tool: "bash", state: { status: "running", input: { command: "npm run build" } } })
+  assert.deepEqual(liveStep([text("n1", "First."), done, text("n2", "Now the build."), running]), { kind: "tools", parts: [running] })
+  // Parallel calls: one that is still running counts even when the last one has already finished.
+  assert.deepEqual(liveStep([running, done]), { kind: "tools", parts: [running] })
+  const thought = [reasoning("r1", "hm", { start: 5, end: 6 }), reasoning("r2", "so", { start: 6 })]
+  assert.deepEqual(liveStep([done, ...thought]), { kind: "thinking", parts: thought })
+  assert.equal(liveStep([done, text("t", "The answer")])?.kind, "writing")
 })
 
-test("the collapsed live view shows the newest note and the thought that followed it", () => {
-  const items = buildActivityTimeline([
-    text("n1", "Checking the session."),
-    reasoning("r1", "Inspecting the journal."),
-    reasoning("r2", "Then resuming PI."),
-    tool("t1", { tool: "read", state: { status: "running" } })
-  ])
-  assert.deepEqual(latestActivityTail(items).map((item) => item.id), ["note:n1", "thought:r1"])
-  assert.deepEqual(latestActivityTail(items.filter((item) => item.kind !== "thought")).map((item) => item.id), ["note:n1"], "hidden reasoning stays hidden")
-  assert.deepEqual(latestActivityTail(buildActivityTimeline([reasoning("r", "", { start: 1 })])), [], "empty thinking has no preview")
-  assert.deepEqual(latestActivityTail(buildActivityTimeline([reasoning("r", "Only a thought.")])).map((item) => item.id), ["thought:r"])
+test("between two steps nothing is in progress", () => {
+  assert.equal(liveStep([]), null)
+  assert.equal(liveStep([tool("c", { tool: "bash", state: { status: "completed" } })]), null)
+  assert.equal(liveStep([reasoning("r", "done", { start: 1, end: 2 })]), null)
 })
 
 test("reasoning titles label a thought: the newest while it runs, the first once it is done", () => {
@@ -111,8 +102,6 @@ test("reasoning titles label a thought: the newest while it runs, the first once
   assert.equal(reasoningHeading("## Planning the fix\nbody"), "Planning the fix")
   assert.equal(reasoningHeading("No title, just **some bold** words."), "")
   assert.equal(reasoningHeading("**Still stream"), "", "a title without its closing marker is not a title yet")
-  const step = currentStep([reasoning("a", "**Reading the code**\n\nfirst", { start: 1 }), reasoning("b", "more", { start: 2 })])
-  assert.deepEqual(step, { kind: "thinking", heading: "Reading the code" })
 })
 
 test("durations stay quiet below a second", () => {
@@ -139,7 +128,7 @@ test("a structured harness failure becomes its message instead of reaching a str
 
 test("the Activity tool row coerces a harness error before rendering it", () => {
   const source = readFileSync(new URL("./components/activity-timeline.tsx", import.meta.url), "utf8")
-  assert.match(source, /const error = textValue\(state\?\.error\)/)
-  assert.match(source, /const output = error \|\| textValue\(state\?\.output\)/)
-  assert.doesNotMatch(source, /const output = state\?\.error \|\| state\?\.output/)
+  assert.match(source, /textValue\(part\.state\?\.error\)/)
+  assert.match(source, /const output = textValue\(part\.state\?\.error\) \|\| textValue\(part\.state\?\.output\)/)
+  assert.doesNotMatch(source, /= (part\.)?state\?\.error \|\| /)
 })

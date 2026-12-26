@@ -1,67 +1,54 @@
-/* A turn's Activity: one summary line, and below it as much of the agent's work as the reader asked
- * for. Rendered by `components/activity-timeline.tsx`.
+/* A reply, from the prompt to the answer. Rendered by `components/activity-timeline.tsx`.
  *
- * It is part of the reply's flow, not a card beside it: no frame and no rule, just a header line with
- * the steps, notes and thoughts set in under its title - the same flow while the turn runs and once
- * it is done, so finishing changes what is folded and never where anything is. Whether the agent is
- * still working is said by the reply's last line (end of file), which follows the newest text.
+ * Three things, each said in one place:
+ *   - who      the identity row, which never changes while the turn runs;
+ *   - what     the work already done, in order and still: the agent's notes set as the reply's own
+ *              prose, and one row for each thing - or run of things - it did between them;
+ *   - now      the last line (`.hr-live`), the only thing that moves. The step it names is nowhere
+ *              else on screen until it is finished and takes its place in the work above.
  *
- * The hierarchy this sheet exists to express, from loudest to quietest:
- *   1. the agent's notes - its own account of what it is doing, set as prose;
- *   2. the summary line - what happened, in one row, always visible;
- *   3. tool rows - one line each, quiet unless they failed or are still running;
- *   4. reasoning - open while it streams (in a scrollable window, never clipped), one muted line
- *      once it is done.
- *
- * Colour means status only (working / done / failed), never the kind of tool: the kind is the glyph.
- * Every colour is a `--td3-*` token so Light and Dark both hold. Loaded after the older conversation
- * sheets; it styles only `hr-act*` classes, so it neither depends on nor fights them.
+ * Every row has one anatomy - icon, what, detail, time, chevron - and opens the same way: click it,
+ * and what it holds appears under it. Colour means status only (now / failed); the kind of tool is
+ * the glyph. Every colour is a `--td3-*` token so Light and Dark both hold.
  */
 
-.hr-activity {
+.hr-activity,
+.hr-live {
   width: min(760px, 100%);
   min-width: 0;
   max-width: 100%;
-  margin: 6px 0 2px;
   color: var(--td3-text-2);
+}
+
+.hr-activity {
+  margin: 2px 0;
 }
 
 .hr-activity + .uw-message-content-group {
   margin-top: 12px;
 }
 
-/* ------------------------------------------------------------------ header */
-
-.hr-activity-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  border-radius: 8px;
+.hr-activity.is-running + .uw-message-content-group {
+  margin-top: 6px;
 }
 
-/* Open, the header rides along at the top of the transcript: a long section would otherwise put its
-   only collapse control a screen or more above the reader. Opaque, so rows do not show through.
-   Sticky stops at the padding edge, so it rises by the top padding the transcript publishes. */
-.hr-activity.is-open > .hr-activity-frame > .hr-activity-head {
-  position: sticky;
-  top: calc(-1 * var(--hr-transcript-pad-top, 0px));
-  z-index: 3;
-  border-radius: 0;
-  background: var(--td3-bg);
-  box-shadow: 0 1px 0 var(--td3-border-soft);
-}
+/* --------------------------------------------------------------------- row */
 
+/* The icon sits on the edge of the reply's text; only the hover wash reaches past it. */
+.hr-act-row,
 .hr-activity-toggle {
   display: flex;
-  flex: 1;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  box-sizing: border-box;
+  width: fit-content;
   min-width: 0;
-  min-height: 32px;
-  padding: 0 6px 0 0;
+  max-width: calc(100% + 6px);
+  min-height: 30px;
+  margin-left: -6px;
+  padding: 0 6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   color: inherit;
   background: transparent;
   font: inherit;
@@ -69,143 +56,78 @@
   cursor: pointer;
 }
 
-.hr-activity-toggle:disabled {
+.hr-act-row:disabled {
+  opacity: 1;
   cursor: default;
 }
 
-.hr-activity-toggle:hover:not(:disabled) .hr-activity-title {
-  text-decoration: underline;
-  text-decoration-color: var(--td3-border);
-  text-underline-offset: 3px;
+/* A touch screen keeps :hover on the last thing tapped, which would read as a selection. */
+@media (hover: hover) {
+  .hr-act-row:hover:not(:disabled) {
+    background: var(--td3-control-hover);
+  }
 }
 
-.hr-activity-toggle:focus-visible,
-.hr-act-tool-row:focus-visible,
-.hr-act-thought-row:focus-visible,
-.hr-activity .hr-act-chip:focus-visible,
-.hr-activity .hr-activity-foot:focus-visible,
-.hr-activity .hr-act-more:focus-visible {
+.hr-act-row:focus-visible,
+:is(.hr-activity, .hr-live) :is(.hr-act-more, .hr-act-thought-more):focus-visible {
   outline: 2px solid var(--td3-focus);
   outline-offset: -2px;
 }
 
-.hr-activity-title {
-  flex: none;
-  color: var(--td3-text);
-  font-size: 13px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.hr-activity-counts {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--td3-muted);
-  font-size: 12.5px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.hr-activity-counts::before {
-  content: "·";
-  margin-right: 9px;
-  color: var(--td3-muted-2);
-}
-
-.hr-activity-fill {
-  flex: 1;
-}
-
-/* Open, the header names its own way out. */
-.hr-activity-hint {
-  flex: none;
-  color: var(--td3-muted);
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.hr-activity-toggle:hover .hr-activity-hint {
-  color: var(--td3-text);
-}
-
-.hr-activity .hr-activity-foot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  margin-left: 21px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  color: var(--td3-muted);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.hr-activity .hr-activity-foot:hover {
-  color: var(--td3-text);
-  background: var(--td3-control-hover);
-}
-
-.hr-activity .hr-activity-foot .hr-act-chevron {
-  transform: rotate(180deg);
-}
-
-/* The shell gives every button `font: inherit` at (0,1,1); a button here that sets its own size
-   says so through `.hr-activity` so that size survives. */
-
-/* ------------------------------------------------------ shared small parts */
-
-.hr-act-glyph {
+.hr-act-kind {
   display: inline-grid;
   flex: none;
   place-items: center;
   width: 18px;
-  height: 18px;
-  border-radius: 50%;
   color: var(--td3-muted);
-  background: var(--td3-raise-3);
 }
 
-.hr-act-glyph.is-completed {
-  color: var(--td3-green-text);
-  background: var(--td3-green-soft);
+/* Only the kinds that change the machine get an accent: "this wrote something" is worth a glance,
+   "this read something" is not. */
+.hr-act-tool.kind-edit .hr-act-kind,
+.hr-act-tool.kind-run .hr-act-kind {
+  color: var(--td3-attention-text);
 }
 
-.hr-act-glyph.is-error {
-  color: var(--td3-red-text);
-  background: var(--td3-red-soft);
-}
-
-.hr-act-glyph.is-running {
-  background: transparent;
-}
-
-.hr-act-glyph.is-live {
-  color: var(--td3-blue-text);
-  background: var(--td3-blue-soft);
-}
-
-.hr-act-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.hr-act-spinner {
-  display: inline-block;
+.hr-act-row-label {
   flex: none;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--td3-blue-border-soft);
-  border-top-color: var(--td3-blue-text);
-  border-radius: 50%;
-  animation: hr-act-spin .8s linear infinite;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--td3-text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A group's label is a list of counts and may be longer than the column. */
+.hr-act-group-row > .hr-act-row-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.hr-act-row-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  color: var(--td3-muted);
+  background: none;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hr-act-row-detail.is-code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+}
+
+.hr-act-duration {
+  flex: none;
+  color: var(--td3-muted-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .hr-act-chevron {
@@ -218,18 +140,11 @@
 }
 
 .hr-activity.is-open > .hr-activity-frame > .hr-activity-head .hr-act-chevron,
+.hr-act-group.is-open > .hr-act-group-row .hr-act-chevron,
 .hr-act-tool.is-open > .hr-act-tool-row .hr-act-chevron,
-.hr-act-group.is-open > .hr-act-chip .hr-act-chevron,
-.hr-act-thought.is-open > .hr-act-thought-row .hr-act-chevron {
+.hr-act-thought.is-open > .hr-act-thought-row .hr-act-chevron,
+.hr-live.is-open > .hr-live-row .hr-act-chevron {
   transform: rotate(180deg);
-}
-
-.hr-act-duration {
-  flex: none;
-  color: var(--td3-muted-2);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .hr-act-badge {
@@ -248,70 +163,80 @@
   background: var(--td3-red-soft);
 }
 
-.hr-act-kind {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 18px;
+/* --------------------------------------------------------------- live line */
+
+.hr-live {
+  margin: 4px 0 2px;
+}
+
+.hr-live-row .hr-act-row-label {
+  color: var(--td3-text);
+}
+
+.hr-live-row .hr-act-duration {
   color: var(--td3-muted);
 }
 
-/* Only the kinds that change the machine get an accent: "this wrote something" is worth a glance,
-   "this read something" is not. */
-.hr-act-tool.kind-edit .hr-act-kind,
-.hr-act-tool.kind-run .hr-act-kind {
+.hr-act-spinner {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--td3-blue-border-soft);
+  border-top-color: var(--td3-blue-text);
+  border-radius: 50%;
+  animation: hr-act-spin .8s linear infinite;
+}
+
+/* Waiting on the user is not work: nothing spins, and the line says whose turn it is. */
+.hr-act-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--td3-yellow);
+}
+
+.hr-live.is-attention .hr-act-row-label {
   color: var(--td3-attention-text);
 }
 
-/* ---------------------------------------------------------------- timeline */
+/* ----------------------------------------------------------------- summary */
 
-/* What sits under the header starts where its title does: the 18px status glyph plus the 9px gap,
-   less the 6px a row keeps inside its own hover background. The indent alone ties the work to its
-   header; no rule is drawn. */
-.hr-act-timeline,
-.hr-act-highlights,
-.hr-act-latest {
-  margin-left: 21px;
+/* Open, the summary rides along at the top of the transcript, so what closes a long section is
+   always on screen. Opaque, so rows do not show through. Sticky stops at the padding edge, so it
+   rises by the top padding the transcript publishes. */
+.hr-activity.is-open > .hr-activity-frame > .hr-activity-head {
+  position: sticky;
+  top: calc(-1 * var(--hr-transcript-pad-top, 0px));
+  z-index: 3;
+  background: var(--td3-bg);
+  box-shadow: 0 1px 0 var(--td3-border-soft);
 }
+
+.hr-activity-hint {
+  flex: none;
+  color: var(--td3-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hr-activity.is-error > .hr-activity-frame > .hr-activity-head .hr-act-kind {
+  color: var(--td3-red-text);
+}
+
+/* ------------------------------------------------------------ list of work */
 
 .hr-act-timeline {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
-  padding: 2px 0 6px;
 }
 
-/* The agent's notes are full-contrast prose, set apart from the final answer by size. */
-.hr-act-note {
-  min-width: 0;
-  margin: 4px 6px;
-}
-
-.hr-activity .hr-act-note .uw-markdown {
-  color: var(--td3-text);
-  font-size: 14px;
-  line-height: 1.55;
-}
-
-@media (min-width: 781px) and (pointer: fine) {
-  .hr-activity .hr-act-note .uw-markdown {
-    font-size: 13.5px;
-    line-height: 1.5;
-  }
-}
-
-/* `styles.css` mutes every bare <p> app-wide; inside Activity the paragraph takes the block's colour. */
-.hr-activity .uw-markdown :is(p, li) {
-  color: inherit;
-}
-
-.hr-activity .hr-act-note .uw-markdown > :first-child {
-  margin-top: 0;
-}
-
-.hr-activity .hr-act-note .uw-markdown > :last-child {
-  margin-bottom: 0;
+.hr-activity.is-open > .hr-activity-frame > .hr-act-timeline {
+  padding: 6px 0 4px;
 }
 
 .hr-act-steps {
@@ -324,82 +249,65 @@
    can be thousands of characters long: without these the row widens the whole transcript. */
 .hr-act-timeline > *,
 .hr-act-steps > *,
-.hr-act-highlights > *,
+.hr-act-group-body > *,
 .hr-act-tool,
 .hr-act-thought {
   min-width: 0;
   max-width: 100%;
 }
 
-.hr-act-tool-row,
-.hr-act-thought-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
+/* A note is the agent speaking, set exactly like the answer: text it writes before going back to
+   work is a note a moment later, and must not change size or place when that happens. */
+.hr-act-note {
+  margin: 4px 0;
+}
+
+/* `styles.css` mutes every bare <p> app-wide; here the paragraph takes the block's colour. */
+:is(.hr-activity, .hr-live) .uw-markdown :is(p, li) {
+  color: inherit;
+}
+
+.hr-act-note .uw-markdown > :first-child {
+  margin-top: 0;
+}
+
+.hr-act-note .uw-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* What a row holds starts under its label: one step in, at every level. */
+.hr-act-group-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  min-height: 30px;
-  padding: 0 6px;
+  padding: 0 0 4px 26px;
+}
+
+:is(.hr-activity, .hr-live) .hr-act-more {
+  justify-self: start;
+  min-height: 28px;
+  padding: 0 8px 0 26px;
   border: 0;
   border-radius: 7px;
-  color: inherit;
+  color: var(--td3-muted);
   background: transparent;
   font: inherit;
-  text-align: left;
+  font-size: 12px;
   cursor: pointer;
 }
 
-.hr-act-tool-row:hover:not(:disabled),
-.hr-act-thought-row:hover:not(:disabled) {
-  background: var(--td3-control-hover);
+:is(.hr-activity, .hr-live) .hr-act-more:hover {
+  color: var(--td3-text);
 }
 
-.hr-act-tool-row:disabled,
-.hr-act-thought-row:disabled {
-  cursor: default;
-}
+/* -------------------------------------------------------------- tool calls */
 
-.hr-act-tool.is-open > .hr-act-tool-row {
-  background: var(--td3-control-hover);
-}
-
-.hr-act-tool-label {
-  display: flex;
-  flex: 1;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.hr-act-tool-verb {
-  flex: none;
-  color: var(--td3-text-2);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.hr-act-tool-target {
-  min-width: 0;
-  overflow: hidden;
-  padding: 0;
-  color: var(--td3-muted);
-  background: none;
-  font-size: 12px;
-  text-overflow: ellipsis;
-}
-
-.hr-act-tool.is-running .hr-act-tool-verb {
-  color: var(--td3-blue-text);
-}
-
-.hr-act-tool.is-error .hr-act-tool-verb {
+.hr-act-tool.is-error .hr-act-row-label {
   color: var(--td3-red-text);
 }
 
 .hr-act-tool-error {
-  margin: -2px 6px 4px 32px;
+  margin: -2px 0 4px 26px;
   overflow: hidden;
   color: var(--td3-red-text);
   font-size: 11.5px;
@@ -407,16 +315,16 @@
   text-overflow: ellipsis;
 }
 
-/* An opened call never takes over the transcript: command and output share one pane of bounded
-   height that scrolls inside itself, directly under the row that opened it - the same row closes it. */
+/* An opened call never takes over the transcript: input and output share one pane of bounded height
+   that scrolls inside itself, directly under the row that opens and closes it. */
 .hr-act-tool-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
   max-height: min(48vh, 420px);
-  margin: 2px 4px 8px 32px;
+  margin: 2px 0 8px 26px;
   overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
@@ -425,7 +333,7 @@
   min-width: 0;
 }
 
-.hr-activity .hr-act-pre {
+:is(.hr-activity, .hr-live) .hr-act-pre {
   max-width: 100%;
   margin: 0;
   padding: 9px 11px;
@@ -441,7 +349,7 @@
   word-break: break-word;
 }
 
-.hr-activity .hr-act-input {
+:is(.hr-activity, .hr-live) .hr-act-input {
   color: var(--td3-text);
 }
 
@@ -461,24 +369,6 @@
   margin: 4px 0 0;
   color: var(--td3-muted);
   font-size: 11px;
-}
-
-.hr-activity .hr-act-more {
-  justify-self: start;
-  min-height: 26px;
-  margin: 0 0 2px 32px;
-  padding: 0 9px;
-  border: 1px dashed var(--td3-border);
-  border-radius: 7px;
-  color: var(--td3-muted);
-  background: transparent;
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.hr-activity .hr-act-more:hover {
-  color: var(--td3-text);
 }
 
 .hr-act-todos {
@@ -518,57 +408,24 @@
 
 /* --------------------------------------------------------------- reasoning */
 
-.hr-act-thought-label {
-  flex: none;
-  color: var(--td3-muted);
-  font-size: 12.5px;
-  font-weight: 600;
-  font-style: italic;
-}
-
-.hr-act-thought-row > span:nth-child(3) {
-  flex: 1;
-  min-width: 0;
-}
-
-.hr-act-thought-preview {
-  overflow: hidden;
-  color: var(--td3-muted-2);
-  font-size: 12px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* A title the model gave its reasoning reads as a label, not as a clipped sentence. */
-.hr-act-thought-preview.is-heading {
-  color: var(--td3-text-2);
-  font-weight: 600;
-}
-
-.hr-act-thought.is-running .hr-act-thought-label {
-  color: var(--td3-blue-text);
-}
-
 .hr-act-thought-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 4px;
   min-width: 0;
-  margin: 2px 4px 8px 26px;
+  margin: 2px 0 8px 26px;
 }
 
-/* Long reasoning scrolls inside its own window; the window is a limit, never a clip. A quiet sunken
-   panel sets it apart from the agent's notes and the answer without drawing a rule. */
+/* Long reasoning scrolls inside its own window; the window is a limit, never a clip. */
 .hr-act-thought-scroll {
   width: 100%;
+  box-sizing: border-box;
   min-width: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--td3-sunken-soft);
 }
 
 .hr-act-thought-scroll.is-capped {
-  max-height: min(42vh, 24em);
+  max-height: min(36vh, 20em);
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -579,19 +436,19 @@
   mask-image: linear-gradient(to bottom, transparent 0, black 1.6em);
 }
 
-.hr-activity .hr-act-thought-body .uw-markdown {
+:is(.hr-activity, .hr-live) .hr-act-thought-body .uw-markdown {
   color: var(--td3-text-3);
   font-size: 13px;
   line-height: 1.55;
 }
 
-.hr-activity .hr-act-thought-body .uw-markdown strong {
+:is(.hr-activity, .hr-live) .hr-act-thought-body .uw-markdown strong {
   color: var(--td3-text-2);
 }
 
-.hr-activity .hr-act-thought-more {
+:is(.hr-activity, .hr-live) .hr-act-thought-more {
   min-height: 24px;
-  margin-left: 4px;
+  margin-left: -8px;
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
@@ -603,196 +460,45 @@
   cursor: pointer;
 }
 
-.hr-activity .hr-act-thought-more:hover {
+:is(.hr-activity, .hr-live) .hr-act-thought-more:hover {
   color: var(--td3-text);
   background: var(--td3-control-hover);
-}
-
-.hr-activity .hr-act-thought-more:focus-visible {
-  outline: 2px solid var(--td3-focus);
-  outline-offset: -2px;
-}
-
-/* --------------------------------------------- collapsed: highlights, latest */
-
-.hr-act-highlights {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-  min-width: 0;
-  padding: 2px 0 6px;
-}
-
-.hr-act-group {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-}
-
-/* A chip's own steps, opened in place under it. */
-.hr-act-group-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  min-width: 0;
-  padding: 4px 0 2px;
-}
-
-.hr-activity .hr-act-chip {
-  display: inline-flex;
-  justify-self: start;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 26px;
-  margin-left: 4px;
-  padding: 0 11px 0 7px;
-  border: 1px solid var(--td3-border-soft);
-  border-radius: 999px;
-  color: var(--td3-muted);
-  background: transparent;
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-/* A long run of kinds ends in an ellipsis instead of pushing the chip past the column. */
-.hr-activity .hr-act-chip > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.hr-activity .hr-act-chip:hover,
-.hr-act-group.is-open > .hr-act-chip {
-  color: var(--td3-text);
-  border-color: var(--td3-border);
-}
-
-.hr-act-group.is-open > .hr-act-chip {
-  background: var(--td3-control-hover);
-}
-
-
-/* The newest note and the thought in progress, in full, under a collapsed live header. */
-.hr-act-latest {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  min-width: 0;
-  padding: 2px 0 6px;
 }
 
 /* ------------------------------------------------------------------- touch */
 
 @media (pointer: coarse) {
-  .hr-activity-toggle {
-    min-height: 44px;
-  }
-
-  .hr-act-tool-row,
-  .hr-act-thought-row,
-  .hr-activity .hr-activity-foot {
+  .hr-act-row {
     min-height: 40px;
   }
 
-  .hr-activity .hr-act-thought-more {
-    min-height: 34px;
-  }
-
-  /* A chip is how a reader opens a group of steps; on a touch screen it gets a finger-sized target. */
-  .hr-activity .hr-act-chip {
+  :is(.hr-activity, .hr-live) :is(.hr-act-more, .hr-act-thought-more) {
     min-height: 36px;
-    padding: 0 14px 0 10px;
   }
-
 }
 
+/* Every pixel counts on a phone: what a row holds uses the full width under it. */
 @media (max-width: 600px) {
-  .hr-activity-counts {
-    display: none;
-  }
-
-  .hr-act-timeline,
-  .hr-act-highlights,
-  .hr-act-latest {
-    margin-left: 4px;
-  }
-
   .hr-act-tool-body,
-  .hr-act-thought-body {
-    margin-left: 10px;
-  }
-
+  .hr-act-thought-body,
   .hr-act-tool-error {
-    margin-left: 10px;
+    margin-left: 0;
   }
-}
 
-/* --------------------------------------------------------------- live line */
-
-/* The last line of a live reply, on the same column as its text. */
-.hr-live-line {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  box-sizing: border-box;
-  width: min(var(--hrsf-content-max), 100%);
-  min-width: 0;
-  min-height: 24px;
-  margin: -4px auto 14px;
-  margin-inline: max(0px, calc((100% - var(--hrsf-content-max)) / 2 - var(--hrsf-optical-shift))) auto;
-  padding-left: calc(var(--chat-avatar, 28px) + var(--chat-message-gap, 10px) + 3px);
-}
-
-.hr-live-line-step {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  background: linear-gradient(90deg, var(--td3-text-3) 20%, var(--td3-text) 42%, var(--td3-text-3) 64%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: hr-act-sweep 2.4s linear infinite;
-}
-
-/* Scrolled away from a live reply, the way back to it carries a dot: there is something going on. */
-.uw-transcript-jump.is-live {
-  position: relative;
-}
-
-.uw-transcript-jump.is-live::after {
-  content: "";
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--td3-blue);
+  .hr-act-group-body {
+    padding-left: 12px;
+  }
 }
 
 /* ------------------------------------------------------------------ motion */
-
-@keyframes hr-act-sweep {
-  from { background-position: 120% 0; }
-  to { background-position: -120% 0; }
-}
 
 @keyframes hr-act-spin {
   to { transform: rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hr-live-line-step,
   .hr-act-spinner {
-    animation: none;
+    animation-duration: 2.4s;
   }
 
   .hr-act-chevron {

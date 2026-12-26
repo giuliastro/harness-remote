@@ -6,7 +6,8 @@ import { AlertIcon, ChatIcon, CloseIcon, JumpToBottomIcon, JumpToTopIcon, Loadin
 import "../taskdesk-conversation.css"
 import "../taskdesk-history-loader.css"
 import { TaskDeskMessageContent } from "./taskdesk-message-content"
-import { LiveTurnLine } from "./activity-timeline"
+import { useActivityPreferences } from "../activity-preferences"
+import { LiveRow, LiveTurnContext } from "./activity-timeline"
 import { harnessIconUrl } from "../harness-icons"
 
 
@@ -50,7 +51,10 @@ type Props = {
   composerBusyLabel?: string
   onStop?: () => Promise<void> | void
   stopping?: boolean
-  workingLabel?: string
+  /** The reply was just asked for and has not begun: its last line reads "Starting", not "Working". */
+  starting?: boolean
+  /** The running turn has stopped to ask the user something. */
+  attention?: boolean
   showWaitingIndicator?: boolean
   placeholder?: string
   emptyText?: string
@@ -73,7 +77,7 @@ type Props = {
 
 type TranscriptProps = Pick<Props,
   "messages" | "agentLabel" | "agentBackend" | "loading" | "waiting" | "ready" | "hasMore" |
-  "loadingOlder" | "onLoadOlder" | "sending" | "workingLabel" | "showWaitingIndicator" | "emptyText" |
+  "loadingOlder" | "onLoadOlder" | "sending" | "starting" | "attention" | "showWaitingIndicator" | "emptyText" |
   "transcriptError" | "renderMessage"
 >
 
@@ -140,32 +144,20 @@ const MessageBubble = memo(function MessageBubble({ message, agentLabel, agentBa
 })
 
 /**
- * The reply, before it has any content.
- *
- * The wait used to be staged in its own containers: a "getting started" card appeared, was removed,
- * and an agent message of a different shape took its place - and then said the same thing a second
- * time in a status row underneath its own name. Two avatars, two names, one turn.
- *
- * There is one identity row per reply and the wait happens *in* it. The row is the agent's avatar
- * and the line beside it; while the turn is live that line reads "<agent> is getting started" and
- * then "<agent> is working", and when the turn ends it reads the agent's name. Content, reasoning
- * and tool cards fill in underneath the row that is already there. Nothing is added, removed or
- * duplicated as the turn progresses - one line changes what it says.
+ * The reply, before it has any content: the agent's name, and under it the same last line the reply
+ * keeps while it runs. Content then fills in between the two; nothing is swapped or renamed.
  */
-const ThinkingIndicator = memo(function ThinkingIndicator({ agentLabel, agentBackend, workingLabel }: { agentLabel: string; agentBackend?: string; workingLabel?: string }) {
+const PendingReply = memo(function PendingReply({ agentLabel, agentBackend, starting }: { agentLabel: string; agentBackend?: string; starting: boolean }) {
   const icon = harnessIconUrl(agentBackend)
+  const { reasoning } = useActivityPreferences()
   return (
     <article className="uw-message uw-message-agent uw-message-pending">
       <div className="uw-avatar uw-avatar-agent" aria-hidden="true">
         {icon ? <img src={icon} alt="" /> : agentLabel.slice(0, 2).toUpperCase()}
       </div>
       <div className="uw-message-body">
-        <header>
-          <strong className="uw-message-working" role="status" aria-live="polite">
-            {workingLabel || `${agentLabel} is working`}
-            <span className="bui-typing" aria-hidden="true"><i /><i /><i /></span>
-          </strong>
-        </header>
+        <header><strong>{agentLabel}</strong></header>
+        <LiveRow starting={starting} reasoning={reasoning} />
       </div>
     </article>
   )
@@ -181,7 +173,8 @@ function transcriptPropsEqual(previous: TranscriptProps, next: TranscriptProps):
     && previous.hasMore === next.hasMore
     && previous.loadingOlder === next.loadingOlder
     && previous.sending === next.sending
-    && previous.workingLabel === next.workingLabel
+    && previous.starting === next.starting
+    && previous.attention === next.attention
     && previous.showWaitingIndicator === next.showWaitingIndicator
     && previous.emptyText === next.emptyText
     && previous.transcriptError === next.transcriptError
@@ -205,7 +198,8 @@ const ConversationTranscript = memo(function ConversationTranscript({
   loadingOlder = false,
   onLoadOlder,
   sending = false,
-  workingLabel,
+  starting = false,
+  attention = false,
   showWaitingIndicator = true,
   emptyText = "This conversation has no messages yet.",
   transcriptError,
@@ -231,13 +225,6 @@ const ConversationTranscript = memo(function ConversationTranscript({
   const initialAnchorRef = useRef(false)
   const [jumpAffordances, setJumpAffordances] = useState<JumpAffordances>({ top: false, bottom: false })
   loadOlderRef.current = onLoadOlder
-  const live = !loading && ready && (sending || waiting)
-  const lastMessage = messages[messages.length - 1]
-  const liveReply = live && lastMessage?.info.role === "assistant" ? lastMessage : undefined
-  const liveParts = liveReply?.parts ?? []
-  // Before the reply has any content its identity row already says it is starting, and is itself the
-  // last line; a second one under it would say the same thing twice.
-  const showLiveLine = live && !sending && !showWaitingIndicator && (!liveReply || liveParts.length > 0)
   let turnStartedAt: number | undefined
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     if (messages[index].info.role === "user") { turnStartedAt = messages[index].info.time.created || undefined; break }
@@ -416,7 +403,21 @@ const ConversationTranscript = memo(function ConversationTranscript({
     current.scrollTo({ top: current.scrollHeight, behavior: "smooth" })
   }
 
+  const messagesRef = useRef(messages)
+  messagesRef.current = messages
+  const liveTurn = useMemo(() => ({
+    since: turnStartedAt,
+    attention,
+    promptSentAt(messageID: string) {
+      const all = messagesRef.current
+      let index = all.findIndex((message) => message.info.id === messageID)
+      while (index >= 0 && all[index].info.role !== "user") index -= 1
+      return index >= 0 ? all[index].info.time.created || undefined : undefined
+    }
+  }), [turnStartedAt, attention])
+
   return (
+    <LiveTurnContext.Provider value={liveTurn}>
     <div className="uw-transcript-shell">
       <div
         className="uw-transcript"
@@ -473,8 +474,7 @@ const ConversationTranscript = memo(function ConversationTranscript({
         )}
         {/* Loading history is a read, not a new reply. Wait for the transcript before deciding
             whether the live turn needs a placeholder or already has its own assistant bubble. */}
-        {!loading && ready && (sending || (waiting && showWaitingIndicator)) ? <ThinkingIndicator agentLabel={agentLabel} agentBackend={agentBackend} workingLabel={workingLabel} /> : null}
-        {showLiveLine ? <LiveTurnLine parts={liveParts} since={turnStartedAt} /> : null}
+        {!loading && ready && (sending || (waiting && showWaitingIndicator)) ? <PendingReply agentLabel={agentLabel} agentBackend={agentBackend} starting={starting} /> : null}
         <div className="uw-transcript-reply-room" ref={spacerRef} aria-hidden="true" />
       </div>
 
@@ -486,13 +486,14 @@ const ConversationTranscript = memo(function ConversationTranscript({
             </button>
           ) : null}
           {jumpAffordances.bottom ? (
-            <button type="button" className={`uw-transcript-jump${live ? " is-live" : ""}`} onClick={jumpToBottom} title="Jump to bottom" aria-label="Jump to bottom">
+            <button type="button" className="uw-transcript-jump" onClick={jumpToBottom} title="Jump to bottom" aria-label="Jump to bottom">
               <JumpToBottomIcon size={18} />
             </button>
           ) : null}
         </div>
       ) : null}
     </div>
+    </LiveTurnContext.Provider>
   )
 }, transcriptPropsEqual)
 
@@ -526,7 +527,8 @@ export function TaskDeskConversation({
   composerBusyLabel,
   onStop,
   stopping = false,
-  workingLabel,
+  starting = false,
+  attention = false,
   showWaitingIndicator = true,
   placeholder,
   emptyText = "This conversation has no messages yet.",
@@ -634,7 +636,8 @@ export function TaskDeskConversation({
         loadingOlder={loadingOlder}
         onLoadOlder={onLoadOlder}
         sending={sending}
-        workingLabel={workingLabel}
+        starting={starting}
+        attention={attention}
         showWaitingIndicator={showWaitingIndicator}
         emptyText={emptyText}
         transcriptError={transcriptError}
@@ -718,7 +721,7 @@ export function TaskDeskConversation({
           value={draft}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={onComposerKeyDown}
-          placeholder={waiting ? `${agentLabel} is working…` : placeholder || `Continue with ${agentLabel}…`}
+          placeholder={placeholder || `Continue with ${agentLabel}…`}
           rows={3}
           enterKeyHint={touchFirst ? "enter" : "send"}
           disabled={!ready || composerDisabled}

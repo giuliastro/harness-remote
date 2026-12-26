@@ -3,7 +3,7 @@ import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { LANGUAGE_STORAGE_KEY } from "./appPreferences.ts"
-import { ActivitySection, LiveTurnLine } from "./components/activity-timeline.tsx"
+import { ActivitySection, LiveRow } from "./components/activity-timeline.tsx"
 
 // The labels are asserted in English. An earlier test in the same run may have installed a
 // localStorage, and without a saved language the translator follows the machine's locale.
@@ -14,53 +14,51 @@ const reasoning = (id, text, time = { start: 1_000, end: 9_000 }) => ({ id, type
 const note = (id, text) => ({ id, type: "text", text })
 const tool = (id, name, status = "completed", input = {}) => ({ id, type: "tool", tool: name, state: { status, input } })
 const render = (parts, status, extra = {}) => renderToStaticMarkup(createElement(ActivitySection, { group: { kind: "activity", parts, status }, preferences: prefs, ...extra }))
+const live = (step, reasoningMode = "live") => renderToStaticMarkup(createElement(LiveRow, { step, reasoning: reasoningMode }))
 
-test("a finished turn keeps its notes, shows lone thoughts as their titled line and folds tool runs into counted chips", () => {
+test("notes stay as prose, and what the agent did between two of them is one closed row", () => {
   const html = render([
     reasoning("r1", "**Inspecting the renderer**\n\nbody"),
     note("n1", "Checking the stylesheet."),
     tool("t1", "read", "completed", { filePath: "a.ts" }),
     tool("t2", "bash", "completed", { command: "npm test" })
-  ], "completed")
-  assert.match(html, /Checking the stylesheet\./)
-  assert.match(html, /hr-act-thought-preview is-heading">Inspecting the renderer</)
-  assert.match(html, /class="hr-act-chip"[^>]*>.*1 command · 1 read/)
-  assert.doesNotMatch(html, /hr-activity-counts/, "the chips already count the steps")
-})
-
-test("a live turn shows the thought it is on after the last note, open, and spins only a chip with a running call", () => {
-  const html = render([
-    note("n1", "Running the tests."),
-    tool("t1", "bash", "completed", { command: "npm test" }),
-    reasoning("r1", "**Reading the failure**\n\nThe snapshot changed.", { start: 2_000 })
   ], "running")
-  assert.match(html, /hr-act-thought is-running is-open/)
-  assert.match(html, /The snapshot changed\./)
-  assert.doesNotMatch(html, /hr-act-chip"[^>]*><span class="hr-act-spinner"/, "the finished command does not spin")
-  const runningTool = render([note("n1", "Running the tests."), tool("t1", "bash", "running", { command: "npm test" })], "running")
-  assert.match(runningTool, /hr-act-chip"[^>]*><span class="hr-act-spinner"/)
+  assert.match(html, /Checking the stylesheet\./)
+  assert.match(html, /hr-act-row-detail">Inspecting the renderer</, "a lone thought is its own row, under its title")
+  assert.match(html, /hr-act-group-row" aria-expanded="false">.*1 command · 1 read/)
+  assert.doesNotMatch(html, /hr-act-tool-row/, "a closed group renders no steps")
+  assert.doesNotMatch(html, /hr-act-spinner|hr-activity-toggle/, "finished work neither moves nor carries a second header")
 })
 
-test("a live header stays still: the step, the clock and the spinner belong to the reply's last line", () => {
-  const html = render([tool("t1", "bash", "running", { command: "npm test" })], "running")
-  const head = html.slice(0, html.indexOf("</button>"))
-  assert.match(head, /hr-act-glyph is-live/)
-  assert.doesNotMatch(head, /hr-act-spinner|hr-act-duration|hr-activity-step/)
+test("a single call between two notes is named, not hidden in a group of one", () => {
+  const html = render([note("n1", "Testing."), tool("t1", "bash", "completed", { command: "npm test" })], "running")
+  assert.match(html, /hr-act-tool-row/)
+  assert.doesNotMatch(html, /hr-act-group-row/)
 })
 
-test("a chip opens only its own steps, starts closed, and the section has no expand-all control", () => {
-  const html = render([note("n1", "Checking."), tool("t1", "bash", "completed", { command: "npm test" })], "completed")
-  assert.match(html, /class="hr-act-group"><button type="button" class="hr-act-chip" aria-expanded="false"/)
-  assert.doesNotMatch(html, /hr-act-tool-row/, "a closed chip renders no step rows")
-  assert.doesNotMatch(html, /hr-activity-all|Expand all/)
+test("a finished turn folds to one summary row that opens the same list", () => {
+  const parts = [note("n1", "Testing."), tool("t1", "bash", "completed", { command: "npm test" })]
+  const closed = render(parts, "completed", { preferences: { ...prefs, finished: "collapsed" }, turnMs: 22_000 })
+  assert.match(closed, /hr-activity-toggle" aria-expanded="false">.*Worked for 22s.*1 command/)
+  assert.doesNotMatch(closed, /Testing\./)
+  const open = render(parts, "completed")
+  assert.match(open, /aria-expanded="true">.*Collapse/)
+  assert.match(open, /Testing\./)
 })
 
-const line = (parts) => renderToStaticMarkup(createElement(LiveTurnLine, { parts }))
+test("the live row names the step, and still says working between two steps", () => {
+  const running = tool("t1", "bash", "running", { command: "npm test" })
+  assert.match(live({ kind: "tools", parts: [running] }), /role="status">Running<.*npm test/)
+  assert.match(live({ kind: "tools", parts: [tool("t0", "read", "running", { filePath: "a.ts" }), running] }), /npm test \+1/)
+  assert.match(live({ kind: "writing", parts: [] }), /Writing…/)
+  assert.match(live(null), /hr-act-spinner.*Working…/)
+})
 
-test("the last line of a live reply names the step, and still says working between two steps", () => {
-  assert.match(line([tool("t1", "bash", "running", { command: "npm test" })]), /hr-live-line-step">Running[^<]*npm test/)
-  assert.match(line([note("answer", "Partial answer")]), /hr-live-line-step">Writing/)
-  const between = line([tool("t1", "bash", "completed", { command: "npm test" })])
-  assert.match(between, /hr-act-spinner/)
-  assert.match(between, /hr-live-line-step">Working/)
+test("live reasoning opens under the row as the reader's setting says", () => {
+  const step = { kind: "thinking", parts: [reasoning("r1", "**Reading the failure**\n\nThe snapshot changed.", { start: 2_000 })] }
+  assert.match(live(step), /Thinking….*The snapshot changed\./)
+  const folded = live(step, "collapsed")
+  assert.match(folded, /aria-expanded="false".*Reading the failure/)
+  assert.doesNotMatch(folded, /The snapshot changed/)
+  assert.doesNotMatch(live(step, "hidden"), /Reading the failure|aria-expanded/)
 })

@@ -84,8 +84,8 @@ test("the activity status label is component copy, not CSS content", () => {
   const component = read("components/activity-timeline.tsx")
   const overrides = read("conversation-control-plane-overrides.css")
   const i18n = read("i18n.ts")
-  assert.match(component, /running \? t\("act\.working"\)/)
-  assert.match(i18n, /'act\.working': 'Working'/)
+  assert.match(component, /: t\("act\.working"\)/)
+  assert.match(i18n, /'act\.working': 'Working…'/)
   assert.doesNotMatch(overrides, /content: "Working"/)
 })
 

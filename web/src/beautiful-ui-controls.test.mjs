@@ -45,7 +45,7 @@ test("every animation is unwound for prefers-reduced-motion", () => {
 
 test("a tool call reports its kind, its cost and a readable outcome", () => {
   assert.match(model, /export function toolKind\(part: MessagePart\): ToolKind/)
-  assert.match(timeline, /kind-\$\{description\.kind\}/)
+  assert.match(timeline, /kind-\$\{kind\}/)
   assert.match(timeline, /const duration = formatSpan\(spanMs\(\[part\]\)\)/)
   // The protocol words used to reach the screen unchanged: "completed", "error", "running".
   assert.match(timeline, /t\("act\.status\.failed"\)/)
@@ -58,7 +58,7 @@ test("a tool call reports its kind, its cost and a readable outcome", () => {
   // Real SVG components, not unicode characters: a borrowed glyph inherits text metrics and renders
   // as a different shape per platform - on Android, as a box.
   for (const kind of kinds) assert.match(timeline, new RegExp(`${kind}: [A-Z][A-Za-z]*Icon`), `${kind} has no icon`)
-  assert.match(timeline, /function StatusGlyph\(\{ status \}: \{ status: string \}\)/)
+  assert.doesNotMatch(timeline.match(/function ToolRow[\s\S]*?\n\}/)[0], /spinner/, "finished work never moves; only the live row does")
   assert.doesNotMatch(timeline, /TOOL_KIND_GLYPH/)
   assert.match(activityCss, /\.hr-act-tool\.kind-edit \.hr-act-kind,\n\.hr-act-tool\.kind-run \.hr-act-kind/)
 })

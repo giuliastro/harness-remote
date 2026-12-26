@@ -158,13 +158,13 @@ test("Session chat keeps bounded paging live events attention Stop and startup f
   assert.match(attentionHome, /loadNativeSessionAttentionIndex/, 'global attention must use the small capability-driven read model')
   assert.match(attentionHome, /startNativeSessionAttentionLiveRefresh/, 'global attention must use a dedicated live controller')
   assert.doesNotMatch(attentionHome, /startTaskDeskSessionLiveRefresh|loadMessagePage|continueConversation|stopConversation/, 'global attention events must not read transcripts or invoke Session writers')
-  assert.match(shared, /ThinkingIndicator/)
+  assert.match(shared, /PendingReply/)
   assert.match(shared, /sending \|\| \(waiting && showWaitingIndicator\)/)
   assert.match(parts, /if \(forceRunning\) return "running"/)
   assert.doesNotMatch(parts, /state\?\.status === "error"\)\) return "error"/)
-  assert.match(activityCss, /\.hr-live-line-step \{/)
-  assert.match(activityView, /running \? t\("act\.working"\)/)
-  assert.match(i18n, /'act\.working': 'Working'/)
+  assert.match(activityCss, /\.hr-live-row /)
+  assert.match(activityView, /: t\("act\.working"\)/)
+  assert.match(i18n, /'act\.working': 'Working…'/)
 })
 
 test("Session UI preserves stable autoscroll memoized rows and mobile keyboard behavior", () => {

@@ -227,27 +227,6 @@ function sameRequests(left: Array<{ id: string }>, right: Array<{ id: string }>)
   return left.length === right.length && left.every((item, index) => item.id === right[index]?.id)
 }
 
-function useElapsedSeconds(startedAt?: string): number {
-  const start = Date.parse(startedAt || "")
-  const running = Number.isFinite(start)
-  const [elapsed, setElapsed] = useState(() => running ? Math.max(0, Math.floor((Date.now() - start) / 1_000)) : 0)
-
-  useEffect(() => {
-    if (!running) {
-      // No running turn means no clock. Keeping a 1s interval alive here woke the whole conversation
-      // toolbar every second while the agent was idle.
-      setElapsed(0)
-      return
-    }
-    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - start) / 1_000)))
-    tick()
-    const timer = window.setInterval(tick, 1_000)
-    return () => window.clearInterval(timer)
-  }, [startedAt, running, start])
-
-  return elapsed
-}
-
 /**
  * The pill used to know only working / questions-pending / ready, so a failed or cancelled
  * Conversation reported "Ready" here while its own card in the list said "Needs attention" or
@@ -264,7 +243,6 @@ export function ConversationStatePill({
   working,
   attention,
   workingLabel,
-  startedAt,
   status,
   detail,
   listeningLabel
@@ -272,20 +250,18 @@ export function ConversationStatePill({
   working: boolean
   attention: boolean
   workingLabel: string
-  startedAt?: string
   status: string
   detail?: string
   /** Set while the agent's turn has ended but it is still waiting on background work it started. */
   listeningLabel?: string
 }) {
-  const elapsed = useElapsedSeconds(working && !attention ? startedAt : undefined)
   const outcome = working || attention ? null : conversationOutcome(status)
   const listening = !attention && !working && !outcome && Boolean(listeningLabel)
   const state = attention ? "attention" : working || listening ? "working" : outcome?.state || "ready"
   const text = attention
     ? "Needs attention"
     : working
-      ? `${workingLabel}${elapsed >= 2 ? ` · ${elapsed}s` : ""}`
+      ? workingLabel
       : listening ? listeningLabel : outcome?.text || "Ready"
   // The toolbar may shorten a long state with an ellipsis, so the tooltip always carries the full text.
   return <span className={`tdw-conversation-state ${state}`} title={outcome && detail ? detail : text}><i aria-hidden="true" /><span>{text}</span></span>
@@ -293,10 +269,10 @@ export function ConversationStatePill({
 
 const WorkThreadBubble = memo(function WorkThreadBubble({
   message,
-  activity
+  live
 }: {
   message: WorkThreadMessage
-  activity?: string
+  live: boolean
 }) {
   const meta = message.taskdesk
   if (message.info.role === CONVERSATION_EVENT_ROLE) {
@@ -315,14 +291,13 @@ const WorkThreadBubble = memo(function WorkThreadBubble({
         {isUser ? "You" : icon ? <img src={icon} alt="" /> : label.slice(0, 2).toUpperCase()}
       </div>
       <div className="uw-message-body">
-        {/* One identity row per reply, and the live state is *in* it: the same avatar and the same
-            line the reply will carry when it is finished, reading "<agent> is working" while it is
-            not. A separate status row under this one would be a second name for the same turn. */}
+        {/* The identity row says who, and never changes: what the agent is doing is the reply's last
+            line, inside its content. */}
         <header>
-          <strong className={activity ? "uw-message-working" : undefined} {...(activity ? { role: "status", "aria-live": "polite" as const } : {})}>{activity || label}</strong>
+          <strong>{label}</strong>
           <time>{message.info.time.created ? new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(message.info.time.created) : ""}</time>
         </header>
-        <TaskDeskMessageContent message={message} />
+        <TaskDeskMessageContent message={message} live={live} />
       </div>
     </article>
   )
@@ -1211,7 +1186,7 @@ ${current}` : text) : current)
   // Preparation is rendered by the exact same generic pending bubble for every harness. OpenCode can
   // publish an empty assistant envelope early, but that transport detail must not replace the shared
   // waiting UX. The real assistant bubble takes over only once it contains reasoning/text/tool activity.
-  const liveTurnID = (working || replySettling) && !hasAttention && currentTurnHasAssistantSignal
+  const liveTurnID = (working || replySettling) && currentTurnHasAssistantSignal
     ? replyTurnID || undefined
     : undefined
   const presentedTimeline = useMemo(() => {
@@ -1224,25 +1199,17 @@ ${current}` : text) : current)
     )
   }, [visibleTimeline, preparingReply, replyTurnID])
 
-  const waitingLabel = hasAttention
-    ? "Waiting for your input"
-    : freshSend
-      ? `${pendingAgentLabel} is getting started`
-      : `${currentLabel} is working`
-  const conversationStateLabel = modelWaitLabel ?? waitingLabel
+  // The toolbar states the Session in one word, like its Ready and Needs attention; the step and the
+  // clock belong to the reply's last line.
+  const conversationStateLabel = modelWaitLabel ?? "Working"
 
   /**
-   * Exactly one row, on exactly one bubble.
-   *
-   * A turn id is on every row the turn produced, the synthetic user message included, so matching on
-   * the id alone put the status row inside the user's own bubble as well as the reply's. The status
-   * of a turn belongs to the reply, so the role is part of the match - and `liveTurnID` is already
-   * mutually exclusive with the pending bubble, which is the only other place this row can appear.
+   * Exactly one live reply. A turn id is on every row the turn produced, the synthetic user message
+   * included, so the role is part of the match; `liveTurnID` is mutually exclusive with the pending
+   * reply, which is the only other place the live line can appear.
    */
-  const activityForMessage = (message: WorkThreadMessage): string | undefined =>
-    liveTurnID && message.info.role === "assistant" && message.taskdesk?.runId === liveTurnID
-      ? waitingLabel
-      : undefined
+  const isLiveReply = (message: WorkThreadMessage): boolean =>
+    Boolean(liveTurnID) && message.info.role === "assistant" && message.taskdesk?.runId === liveTurnID
 
   useEffect(() => {
     onAttentionChangeRef.current?.(hasAttention)
@@ -1298,7 +1265,7 @@ ${current}` : text) : current)
     setTargetModelKey("")
     setTargetAgentID(agentID)
   }
-  const statePill = <ConversationStatePill working={working || replyPending || sending || replySettling || modelBootstrapBlocked} attention={hasAttention} workingLabel={conversationStateLabel} startedAt={sending || modelBootstrapBlocked ? undefined : conversation.currentTurn?.startedAt} status={conversation.status} detail={conversation.error?.message || undefined} listeningLabel={conversation.backgroundWork ? t("sf.statusListening", { count: conversation.backgroundWork }) : undefined} />
+  const statePill = <ConversationStatePill working={working || replyPending || sending || replySettling || modelBootstrapBlocked} attention={hasAttention} workingLabel={conversationStateLabel} status={conversation.status} detail={conversation.error?.message || undefined} listeningLabel={conversation.backgroundWork ? t("sf.statusListening", { count: conversation.backgroundWork }) : undefined} />
 
   return (
     <div className="tdw-work-thread-conversation">
@@ -1336,7 +1303,7 @@ ${current}` : text) : current)
         </div>
         {modeTarget ? <SessionModeMenu modes={sessionModes} disabled={!interactionEnabled} /> : null}
         {toolbarAccessory}
-        <ConversationStatePill working={working || replyPending || sending || replySettling || modelBootstrapBlocked} attention={hasAttention} workingLabel={conversationStateLabel} startedAt={sending || modelBootstrapBlocked ? undefined : conversation.currentTurn?.startedAt} status={conversation.status} detail={conversation.error?.message || undefined} listeningLabel={conversation.backgroundWork ? t("sf.statusListening", { count: conversation.backgroundWork }) : undefined} />
+        <ConversationStatePill working={working || replyPending || sending || replySettling || modelBootstrapBlocked} attention={hasAttention} workingLabel={conversationStateLabel} status={conversation.status} detail={conversation.error?.message || undefined} listeningLabel={conversation.backgroundWork ? t("sf.statusListening", { count: conversation.backgroundWork }) : undefined} />
       </div>
 
       {routeChanged ? (
@@ -1374,7 +1341,8 @@ ${current}` : text) : current)
         loading={loading}
         ready={!loading}
         waiting={working || replySettling}
-        workingLabel={waitingLabel}
+        starting={freshSend}
+        attention={hasAttention}
         showWaitingIndicator={false}
         hasMore={hasMore}
         loadingOlder={loadingOlder}
@@ -1535,16 +1503,13 @@ ${current}` : text) : current)
                   ? "New messages are delivered live into the running task"
                   : "Waiting for the completed reply to become available…"
                 : undefined}
-        renderMessage={(message) => {
-          const activity = activityForMessage(message as WorkThreadMessage)
-          return (
-            <WorkThreadBubble
-              key={message.info.id}
-              message={message as WorkThreadMessage}
-              activity={activity}
-            />
-          )
-        }}
+        renderMessage={(message) => (
+          <WorkThreadBubble
+            key={message.info.id}
+            message={message as WorkThreadMessage}
+            live={isLiveReply(message as WorkThreadMessage)}
+          />
+        )}
       />
     </div>
   )

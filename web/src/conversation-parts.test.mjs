@@ -79,13 +79,10 @@ test("text the agent wrote before going back to work becomes the newest note, in
   assert.deepEqual(after[0].parts.map((item) => item.id), ["reasoning", "text", "tool"])
 })
 
-test("a live turn that has only written text still carries a Working header", () => {
-  const groups = groupConversationParts([part("text", "text", { text: "Short answer." })], { live: true })
-  assert.deepEqual(groups.map((group) => group.kind), ["activity", "content"])
-  assert.deepEqual(groups[0], { kind: "activity", parts: [], status: "running" })
-  assert.deepEqual(groupConversationParts([part("text", "text", { text: "Short answer." })]).map((group) => group.kind), ["content"])
-  assert.deepEqual(groupConversationParts([part("empty", "text", { text: "" })], { live: true }).map((group) => group.kind), ["content"],
-    "an empty envelope stays with the shared getting-started indicator")
+test("a live turn that has only written text is only its answer: the live line below it says it is running", () => {
+  const parts = [part("text", "text", { text: "Short answer." })]
+  assert.deepEqual(groupConversationParts(parts, { live: true }), groupConversationParts(parts))
+  assert.deepEqual(groupConversationParts(parts, { live: true }).map((group) => group.kind), ["content"])
 })
 
 test("a failed tool call stays local and does not mark successful Activity as failed", () => {

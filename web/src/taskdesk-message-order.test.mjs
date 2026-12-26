@@ -83,10 +83,10 @@ test("TaskDesk renderer keeps Activity collapsed by default while retaining tech
   assert.match(timeline, /hr-activity/)
   assert.match(model, /part\.type === "reasoning"/)
   assert.match(model, /part\.type === "text"/)
-  assert.match(timeline, /failed \|\| preferences\.finished === "expanded"/)
+  assert.match(timeline, /failed \|\| preferences\.finished !== "collapsed"/)
   assert.match(timeline, /useState\(defaultOpen\)/)
   assert.match(timeline, /aria-expanded=\{expandable \? open : undefined\}/)
-  assert.match(timeline, /\{open \? <Timeline items=\{items\}/)
+  assert.match(timeline, /\{open && expandable \? <WorkList items=\{items\}/)
   assert.match(model, /"step-start", "step-finish", "snapshot", "patch"/)
 })
 

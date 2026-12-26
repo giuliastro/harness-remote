@@ -107,8 +107,8 @@ assert.doesNotMatch(chat, /<span>Machine<\/span>/)
 assert.match(nativeObserverCss, /\.hr-control-plane \.hr-native-session-observer \.tdw-conversation-state[\s\S]*display: inline-flex !important/)
 assert.match(chat, /buildConversationTimeline/)
 assert.match(overrides, /tdw-conversation-event::before/)
-assert.match(read("activity-timeline.css"), /\.hr-live-line-step \{/)
-assert.match(read("components/activity-timeline.tsx"), /running \? t\("act\.working"\)/)
+assert.match(read("activity-timeline.css"), /\.hr-live-row /)
+assert.match(read("components/activity-timeline.tsx"), /: t\("act\.working"\)/)
 
 // Model discovery is machine-scoped for native Sessions and must not restart on object identity churn.
 assert.match(chat, /const scope = routing \? NATIVE_ROUTE_MODEL_SCOPE/)
