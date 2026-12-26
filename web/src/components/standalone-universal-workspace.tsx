@@ -1422,6 +1422,13 @@ function NativeSessionsWorkspace({
     if (selected?.key === key) setMobileDetailOpen(true)
   }
 
+  function handleSessionArchived(key: string) {
+    if (selected?.key !== key) return
+    setSelected(null)
+    setSelectedState(undefined)
+    setMobileDetailOpen(false)
+  }
+
   function handleSessionDeleted(key: string) {
     // Session discovery is the only data that changed. Refreshing the whole machine here used to
     // light the global top-right spinner and could leave it spinning behind a perfectly valid DELETE.
@@ -1569,6 +1576,7 @@ function NativeSessionsWorkspace({
             selectionOnScreen={activeSkin() !== "compact" || mobileDetailOpen}
             selectedState={selectedState}
             deletingKeys={deletingSessionKeys}
+            onArchived={handleSessionArchived}
             deletedKeys={deletedSessionKeys}
             onDeletionSettled={handleSessionDeletionSettled}
           />
@@ -1646,6 +1654,7 @@ function NativeSessionsWorkspace({
                     onDeleteStarted={handleSessionDeleteStarted}
                     onDeleteFailed={handleSessionDeleteFailed}
                     onDeleted={handleSessionDeleted}
+                    onArchived={handleSessionArchived}
                   />
                   <code title={selected.sessionID}>{selected.sessionID}</code>
                 </div>

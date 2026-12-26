@@ -3,6 +3,8 @@ import path from "node:path"
 import { HttpAgentModelCatalog } from "./agent-model-catalog.js"
 import { createAcpProviderRuntime, resolveAcpProviderIDs, resolveAcpProviderLaunch } from "./acp-provider-runtime.js"
 import { ApprovalDecisionStore } from "./approval-decision-store.js"
+import { createSessionArchiveServer } from "./session-archive-server.js"
+import { SessionArchiveStore } from "./session-archive-store.js"
 import { createApprovalDecisionServer } from "./approval-decision-server.js"
 import { parseConfig, usage as bridgeUsage } from "./config.js"
 import { ensureRuntimeExecutablePath } from "./executable-path.js"
@@ -219,7 +221,12 @@ async function main() {
   const approvalDecisionStore = new ApprovalDecisionStore({ machineID: identity.id, stateDirectory: config.stateDirectory })
   const pluginHost = new PluginHost({ stateDirectory: config.stateDirectory })
   const server = createPluginServer({
-    innerServer: createApprovalDecisionServer({ innerServer: machineServer, config, store: approvalDecisionStore }),
+    innerServer: createSessionArchiveServer({
+      innerServer: createApprovalDecisionServer({ innerServer: machineServer, config, store: approvalDecisionStore }),
+      config,
+      machineID: identity.id,
+      store: new SessionArchiveStore({ stateDirectory: config.stateDirectory })
+    }),
     config,
     pluginHost
   })

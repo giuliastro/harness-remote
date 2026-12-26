@@ -29,10 +29,11 @@ import { useLanguage, useTranslator } from "../useTranslator"
 import type { Translator } from "../i18n"
 import { isListeningStatus, listeningBackgroundCount, quietMinutes } from "../session-status-detail"
 import type { WorkspaceMachine } from "../workspaceMachines"
-import { AgentIcon, AlertIcon, ChatIcon, ChevronDownIcon, CloseIcon, LoadingIcon, PinIcon, PlusIcon, SearchIcon, ServerIcon, SlidersIcon } from "../Icons"
+import { AgentIcon, AlertIcon, ArchiveIcon, ChatIcon, ChevronDownIcon, CloseIcon, LoadingIcon, PinIcon, PlusIcon, SearchIcon, ServerIcon, SlidersIcon } from "../Icons"
 import "../native-session-home.css"
 import "../native-session-home-ux.css"
 import { harnessIconUrl } from "../harness-icons"
+import { setSessionArchived, useArchiveState, useArchiveSync } from "../session-archive"
 import { discoveryPassLands } from "../machine-live-refresh"
 import { activeSkin, APP_PREFERENCES_CHANGED_EVENT, loadHideRules, loadRecentsEnabled, titleMatchesHideRules } from "../appPreferences"
 import {
@@ -165,6 +166,7 @@ type Props = {
   onRefreshComplete?: (refreshToken: number) => void
   /** Session keys whose delete transition is still visible, including the in-flight request. */
   deletingKeys?: ReadonlySet<string>
+  onArchived?: (key: string) => void
   /** Successful deletes suppressed from cached pages even when an older page cannot be re-read. */
   deletedKeys?: ReadonlySet<string>
   /** Called once a fresh discovery proves a deleting Session has disappeared from the native index. */
@@ -581,6 +583,7 @@ export function NativeSessionHome({
   selectionOnScreen = true,
   selectedState,
   deletingKeys,
+  onArchived,
   deletedKeys,
   onDeletionSettled
 }: Props) {
@@ -1073,10 +1076,28 @@ export function NativeSessionHome({
   const hiddenKeys = useMemo(() => hideActive
     ? new Set(records.filter((item) => titleMatchesHideRules(item.record.session.title || "", hideRules.rules)).map(recordKey))
     : new Set<string>(), [hideActive, hideRules.rules, records])
-  const shownRecords = useMemo(
-    () => hiddenKeys.size && !showHidden ? records.filter((item) => !hiddenKeys.has(recordKey(item))) : records,
-    [hiddenKeys, records, showHidden]
-  )
+  // Archived Sessions have a list of their own. One that is working or waiting for an answer stays in
+  // the main list too: putting it away must never hide a question the agent is blocked on.
+  useArchiveSync(sources.filter((source) => source.state === "online").map((source) => source.machine.config))
+  const archiveState = useArchiveState()
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const archivedKeys = useMemo(() => new Set(records.map((item) => ({ key: recordKey(item), machineID: item.machineID }))
+    .filter(({ key, machineID }) => archiveState.get(machineID)?.has(key)).map(({ key }) => key)), [archiveState, records])
+  const putAwayKeys = useMemo(() => new Set(records.filter((item) => {
+    const key = recordKey(item)
+    if (!archivedKeys.has(key)) return false
+    const bucket = projectionForItem(item).bucket
+    return bucket !== "active" && (bucket !== "attention" || unseenKeys.has(key))
+  }).map(recordKey)), [archivedKeys, projectionForItem, records, unseenKeys])
+  const showArchive = archiveOpen && archivedKeys.size > 0
+  useEffect(() => {
+    if (archiveOpen && loaded && archivedKeys.size === 0) setArchiveOpen(false)
+  }, [archiveOpen, archivedKeys, loaded])
+  const shownRecords = useMemo(() => records.filter((item) => {
+    const key = recordKey(item)
+    if (showArchive) return archivedKeys.has(key)
+    return !putAwayKeys.has(key) && (showHidden || !hiddenKeys.has(key))
+  }), [archivedKeys, hiddenKeys, putAwayKeys, records, showArchive, showHidden])
   const hiddenCount = hiddenKeys.size
 
   const secondaryLabel = t("sf.otherSessions")
@@ -1251,8 +1272,12 @@ export function NativeSessionHome({
   // the published count (window title / global counter) excludes them while they are hidden. An
   // unseen finish already in Attention is not published here too, or the title would count it twice.
   const visibleUnseenOnlyCount = useMemo(
-    () => countVisibleFinishedKeys(unseenKeysOutsideAttention(unseenKeys, attentionKeys), hiddenKeys, showHidden),
-    [attentionKeys, hiddenKeys, showHidden, unseenKeys]
+    () => countVisibleFinishedKeys(
+      unseenKeysOutsideAttention(unseenKeys, attentionKeys),
+      new Set([...putAwayKeys, ...(showHidden ? [] : hiddenKeys)]),
+      false
+    ),
+    [attentionKeys, hiddenKeys, putAwayKeys, showHidden, unseenKeys]
   )
   useEffect(() => {
     onUnseenReadyCountChange?.(visibleUnseenOnlyCount)
@@ -1825,6 +1850,19 @@ export function NativeSessionHome({
       .sort((left, right) => sessionActivityTime(right.item.record.session) - sessionActivityTime(left.item.record.session))
   }, [filteredGroups, searchActive])
 
+  const [archiveFailedKey, setArchiveFailedKey] = useState<string | null>(null)
+
+  async function toggleRowArchived(item: RecordWithMachine, archived: boolean) {
+    const key = recordKey(item)
+    setArchiveFailedKey(null)
+    if (!archived) onArchived?.(key)
+    try {
+      await setSessionArchived(item.machine.config, item.machineID, item.record.agentId, item.record.session.id, !archived)
+    } catch {
+      setArchiveFailedKey(key)
+    }
+  }
+
   // One row renderer for the grouped library and for the flat search results: the same status,
   // unseen mark, delete transition and aria wording in both, and no second copy to drift.
   function renderSessionRow(item: RecordWithMachine, group?: ProjectGroup, showContext = false) {
@@ -1863,10 +1901,14 @@ export function NativeSessionHome({
     const rowLabel = rowState === "fresh" ? t("sf.statusFresh") : operationalLabel
     const deleting = Boolean(deletingKeys?.has(targetKey))
     const context = showContext || Boolean(group?.secondary || group?.recent)
+    const machineArchive = archiveState.get(item.machineID)
+    const archived = Boolean(machineArchive?.has(targetKey))
+    const archiveFailed = archiveFailedKey === targetKey
+    const archiveLabel = t(archiveFailed ? "sf.archiveFailed" : archived ? "sf.restoreSession" : "sf.archiveSession")
     return (
+      <div className={`hr-native-session-item${machineArchive ? " archivable" : ""}`} key={targetKey}>
       <button
         type="button"
-        key={targetKey}
         ref={selected && !group?.recent ? selectedRowRef : undefined}
         className={`hr-native-session-row ${rowState}${selected ? " selected" : ""}${unseen ? " unseen" : ""}${deleting ? " deleting" : ""}`}
         onClick={() => {
@@ -1923,6 +1965,19 @@ export function NativeSessionHome({
           )}
         </span>
       </button>
+      {machineArchive ? (
+        <button
+          type="button"
+          className={`hr-native-row-archive${archiveFailed ? " failed" : ""}`}
+          onClick={() => void toggleRowArchived(item, archived)}
+          disabled={deleting}
+          aria-label={`${archiveLabel}: ${accessibleTitle}`}
+          title={archiveLabel}
+        >
+          {archiveFailed ? <AlertIcon size={15} /> : <ArchiveIcon size={15} restore={archived} />}
+        </button>
+      ) : null}
+      </div>
     )
   }
 
@@ -2271,6 +2326,12 @@ export function NativeSessionHome({
         ) : null}
       </div>
       <div className="hr-native-home-scroll">
+        {archivedKeys.size > 0 ? (
+          <button type="button" className={`hr-native-archive-toggle${showArchive ? " selected" : ""}`} onClick={() => setArchiveOpen(!showArchive)} aria-pressed={showArchive}>
+            <ArchiveIcon size={14} />
+            <span>{t(showArchive ? "sf.archivedBack" : "sf.archivedList", { count: archivedKeys.size })}</span>
+          </button>
+        ) : null}
         {/* The inbox used to sit above the list at full height whatever view was open. It is now one
             line by default, expands in place, and opens as the queue of the Attention view. */}
         {attentionInbox && !searchActive && attentionInboxCount > 0 && filter !== "attention" ? (
