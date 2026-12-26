@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { stat } from "node:fs/promises"
+import path from "node:path"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { ConsoleOutputDecoder } from "./console-output-decoder.js"
 import { closeOwnedChildProcess, ownChildProcess } from "./managed-child-process.js"
@@ -40,6 +41,17 @@ const SESSION_LIST_TTL_MS = 5_000
  */
 const AUTH_RETRY_INITIAL_MS = 15_000
 const AUTH_RETRY_MAX_MS = 120_000
+
+/**
+ * Antigravity lists a Windows Session's cwd as a URI path (`/C:/work`). Windows resolves that to
+ * `C:\C:\work`, so it never matched the directory the Session was created in: its pending
+ * permission was filtered out of the open conversation, and its project looked missing.
+ */
+export function nativeSessionCwd(cwd, platform = process.platform) {
+  if (platform !== "win32" || typeof cwd !== "string" || !/^\/[A-Za-z]:(?:[\\/]|$)/.test(cwd)) return cwd
+  const drive = cwd[1].toUpperCase()
+  return path.win32.normalize(`${drive}:${cwd.slice(3) || "\\"}`)
+}
 
 /** True for an adapter's "sign in first" answer, as opposed to a transient launch failure. */
 export function isAcpAuthenticationRequired(error) {
@@ -426,7 +438,10 @@ export class AcpClient extends EventEmitter {
       await this.start(undefined, { automatic: true })
       const result = await this.request("session/list", cursor ? { cursor } : {})
       return {
-        sessions: result.sessions ?? [],
+        sessions: (result.sessions ?? []).map((session) => {
+          const cwd = nativeSessionCwd(session?.cwd)
+          return cwd === session?.cwd ? session : { ...session, cwd }
+        }),
         ...(typeof result.nextCursor === "string" && result.nextCursor ? { nextCursor: result.nextCursor } : {})
       }
     })()
