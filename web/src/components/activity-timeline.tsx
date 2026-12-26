@@ -17,6 +17,8 @@ import { CopyButton, Markdown } from "./message-markdown"
 type ActivityGroupValue = Extract<ConversationPartGroup, { kind: "activity" }>
 
 const OUTPUT_LIMIT = 4_000
+/** Colours and cursor moves a command writes for a terminal; here they would be stray characters. */
+const TERMINAL_CODES = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
 /** A run of calls longer than this keeps only its tail on screen until asked: the newest steps are
  *  the ones a reader is looking for, and twenty identical rows bury the notes between them. */
 const STEP_FOLD_THRESHOLD = 8
@@ -99,12 +101,27 @@ function TodoListView({ items }: { items: TodoItem[] }) {
   )
 }
 
-function EditDiff({ before, after }: { before: string; after: string }) {
-  const lines = (text: string, sign: string) => text ? text.split(/\r?\n/).slice(0, 80).map((line) => `${sign} ${line}`) : []
+/** One change, with the lines both sides share at its edges shown once, as context. */
+function EditDiff({ path, before, after }: { path?: string; before: string; after: string }) {
+  const removed = before ? before.split(/\r?\n/) : []
+  const added = after ? after.split(/\r?\n/) : []
+  const shortest = Math.min(removed.length, added.length)
+  let head = 0
+  while (head < shortest && removed[head] === added[head]) head += 1
+  let tail = 0
+  while (tail < shortest - head && removed[removed.length - 1 - tail] === added[added.length - 1 - tail]) tail += 1
+  const rows = [
+    ...removed.slice(0, head).map((line) => ({ sign: " ", line })),
+    ...removed.slice(head, removed.length - tail).slice(0, 80).map((line) => ({ sign: "-", line })),
+    ...added.slice(head, added.length - tail).slice(0, 80).map((line) => ({ sign: "+", line })),
+    ...removed.slice(removed.length - tail).map((line) => ({ sign: " ", line }))
+  ]
   return (
     <pre className="hr-act-pre hr-act-diff">
-      {lines(before, "-").map((line, index) => <span className="is-del" key={`d${index}`}>{line}{"\n"}</span>)}
-      {lines(after, "+").map((line, index) => <span className="is-add" key={`a${index}`}>{line}{"\n"}</span>)}
+      {path ? <span className="hr-act-diff-path">{path}{"\n"}</span> : null}
+      {rows.map(({ sign, line }, index) => (
+        <span className={sign === "-" ? "is-del" : sign === "+" ? "is-add" : undefined} key={index}>{sign} {line}{"\n"}</span>
+      ))}
     </pre>
   )
 }
@@ -124,11 +141,11 @@ function useToolLabel(part: MessagePart): { label: string; target: string } {
 function toolDetails(part: MessagePart) {
   const input = (part.state?.input && typeof part.state.input === "object" ? part.state.input : {}) as Record<string, unknown>
   const description = describeTool(part)
-  const output = textValue(part.state?.error) || textValue(part.state?.output)
+  const output = (textValue(part.state?.error) || textValue(part.state?.output)).replace(TERMINAL_CODES, "").trimEnd()
   const todos = description.kind === "todo" ? parseTodos(input.todos) : null
-  const showInput = !description.command && !description.edit && !todos
+  const showInput = !description.command && !description.edits.length && !todos
     && ["tool", "task", "web", "search"].includes(description.kind) && Object.keys(input).length > 0
-  if (!output && !todos && !description.command && !description.edit && !showInput) return null
+  if (!output && !todos && !description.command && !description.edits.length && !showInput) return null
   return { input, description, output, todos, showInput }
 }
 
@@ -145,7 +162,7 @@ function ToolBody({ part }: { part: MessagePart }) {
           <pre className="hr-act-pre hr-act-input">{description.command}</pre>
         </div>
       ) : null}
-      {description.edit ? <EditDiff before={description.edit.before} after={description.edit.after} /> : null}
+      {description.edits.map((edit, index, all) => <EditDiff {...edit} path={all.length > 1 ? edit.path : undefined} key={index} />)}
       {showInput ? <pre className="hr-act-pre hr-act-input">{JSON.stringify(input, null, 2).slice(0, 2_000)}</pre> : null}
       {todos ? <TodoListView items={todos} /> : null}
       {/* The truncated body is what is on screen, but the copy carries the whole output: a stack
@@ -295,6 +312,27 @@ const Note = memo(function Note({ part }: { part: MessagePart }) {
   return <div className="hr-act-note"><Markdown text={part.text || ""} /></div>
 }, (previous, next) => previous.part.text === next.part.text)
 
+/** What the harness itself has to say about the turn. It is a row, never prose: not the agent's words. */
+export function NoticeRow({ part }: { part: MessagePart }) {
+  const t = useTranslator()
+  const [open, setOpen] = useState(false)
+  const text = part.text?.trim() ?? ""
+  const warning = part.severity === "warning" || part.severity === "error"
+  // Codex's name for a PostToolUse hook that replaces what a tool returned. The turn goes on.
+  const label = part.title === "PostToolUse hook stopped the turn" ? t("act.hookReplaced") : part.title || t("act.count.notice.one")
+  return (
+    <div className={`hr-act-notice${open ? " is-open" : ""}`}>
+      <button type="button" className="hr-act-row hr-act-notice-row" aria-expanded={text ? open : undefined} disabled={!text} onClick={() => setOpen((value) => !value)}>
+        <span className="hr-act-kind" aria-hidden="true">{warning ? <AlertIcon size={13} /> : <SparkIcon size={13} />}</span>
+        <span className="hr-act-row-label">{label}</span>
+        {text && !open ? <span className="hr-act-row-detail">{firstLine(text)}</span> : null}
+        {text ? <Chevron /> : null}
+      </button>
+      {open ? <div className="hr-act-tool-body"><pre className="hr-act-pre hr-act-output">{text}</pre></div> : null}
+    </div>
+  )
+}
+
 /** What the turn did, by kind. Failed calls are deliberately not counted apart: an agent's failed
  *  grep or red test run is part of how it works. A failure that matters ends the turn, and that is
  *  reported under the answer. */
@@ -310,6 +348,7 @@ function WorkItem({ item, mode }: { item: ActivityItem; mode: ReasoningMode }) {
   if (item.kind === "note") return <Note part={item.part} />
   if (item.kind === "thought") return <ThoughtRow parts={item.parts} mode={mode} />
   if (item.kind === "steps") return <StepList parts={item.parts} />
+  if (item.kind === "notice") return <NoticeRow part={item.part} />
   return <UnsupportedPart part={item.part} />
 }
 
@@ -318,7 +357,12 @@ function StepGroup({ items, mode }: { items: ActivityItem[]; mode: ReasoningMode
   const t = useTranslator()
   const [open, setOpen] = useState(false)
   const tools = items.flatMap((item) => item.kind === "steps" ? item.parts : [])
-  const label = [summaryText(t, tools), items.some((item) => item.kind === "thought") ? t("act.thought") : ""].filter(Boolean).join(" · ")
+  const notices = items.filter((item) => item.kind === "notice").length
+  const label = [
+    summaryText(t, tools),
+    items.some((item) => item.kind === "thought") ? t("act.thought") : "",
+    notices ? plural(t, "act.count.notice", notices) : ""
+  ].filter(Boolean).join(" · ")
   return (
     <div className={`hr-act-group${open ? " is-open" : ""}`}>
       <button type="button" className="hr-act-row hr-act-group-row" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
@@ -352,7 +396,7 @@ function WorkList({ items, detail, mode, live = false }: { items: ActivityItem[]
     pending = []
   }
   for (const item of items) {
-    if (!flat && (item.kind === "steps" || item.kind === "thought")) { pending.push(item); continue }
+    if (!flat && (item.kind === "steps" || item.kind === "thought" || item.kind === "notice")) { pending.push(item); continue }
     flush()
     blocks.push(<WorkItem item={item} mode={mode} key={item.id} />)
   }

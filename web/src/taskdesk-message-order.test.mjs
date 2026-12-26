@@ -75,7 +75,7 @@ test("TaskDesk renderer keeps Activity collapsed by default while retaining tech
   const renderer = readFileSync(new URL("./components/taskdesk-message-content.tsx", import.meta.url), "utf8")
   const timeline = readFileSync(new URL("./components/activity-timeline.tsx", import.meta.url), "utf8")
   const model = readFileSync(new URL("./activity-model.ts", import.meta.url), "utf8")
-  assert.match(renderer, /visibleParts = message\.parts\.filter/)
+  assert.match(renderer, /visibleParts = parts\.filter/)
   assert.match(renderer, /groupConversationParts\(visibleParts,/)
   assert.match(renderer, /groupConversationParts\(visibleParts, \{ live: liveAssistant \}\)/)
   assert.match(renderer, /group\.kind === "content"/)
