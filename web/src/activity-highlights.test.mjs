@@ -3,7 +3,7 @@ import test from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { LANGUAGE_STORAGE_KEY } from "./appPreferences.ts"
-import { ActivitySection, LiveTurnStatus } from "./components/activity-timeline.tsx"
+import { ActivitySection, LiveTurnLine } from "./components/activity-timeline.tsx"
 
 // The labels are asserted in English. An earlier test in the same run may have installed a
 // localStorage, and without a saved language the translator follows the machine's locale.
@@ -41,9 +41,11 @@ test("a live turn shows the thought it is on after the last note, open, and spin
   assert.match(runningTool, /hr-act-chip"[^>]*><span class="hr-act-spinner"/)
 })
 
-test("a live Working header with only the answer after it says the agent is writing", () => {
-  const html = render([], "running", { following: [note("answer", "Partial answer")] })
-  assert.match(html, /hr-activity-step">[^<]*Writing/)
+test("a live header stays still: the step, the clock and the spinner belong to the reply's last line", () => {
+  const html = render([tool("t1", "bash", "running", { command: "npm test" })], "running")
+  const head = html.slice(0, html.indexOf("</button>"))
+  assert.match(head, /hr-act-glyph is-live/)
+  assert.doesNotMatch(head, /hr-act-spinner|hr-act-duration|hr-activity-step/)
 })
 
 test("a chip opens only its own steps, starts closed, and the section has no expand-all control", () => {
@@ -53,17 +55,12 @@ test("a chip opens only its own steps, starts closed, and the section has no exp
   assert.doesNotMatch(html, /hr-activity-all|Expand all/)
 })
 
-const status = (props) => renderToStaticMarkup(createElement(LiveTurnStatus, { agentLabel: "Codex", awayFromTail: false, onJump() {}, parts: [], ...props }))
+const line = (parts) => renderToStaticMarkup(createElement(LiveTurnLine, { parts }))
 
-test("the status line says the agent is working, with the step it is on, and offers the way back when away", () => {
-  const running = status({ live: true, parts: [tool("t1", "bash", "running", { command: "npm test" })] })
-  assert.match(running, /hr-turn-status is-live/)
-  assert.match(running, /<strong>Codex is working<\/strong>/)
-  assert.match(running, /hr-turn-status-step">Running[^<]*npm test/)
-  // Between two steps the turn is still live: no step, but still "working".
-  const between = status({ live: true, parts: [tool("t1", "bash", "completed", { command: "npm test" })] })
-  assert.match(between, /Codex is working/)
-  assert.doesNotMatch(between, /hr-turn-status-step/)
-  assert.match(status({ live: true, awayFromTail: true }), /hr-turn-status is-live is-away/)
-  assert.equal(status({ live: false }), "", "an idle transcript has no status line")
+test("the last line of a live reply names the step, and still says working between two steps", () => {
+  assert.match(line([tool("t1", "bash", "running", { command: "npm test" })]), /hr-live-line-step">Running[^<]*npm test/)
+  assert.match(line([note("answer", "Partial answer")]), /hr-live-line-step">Writing/)
+  const between = line([tool("t1", "bash", "completed", { command: "npm test" })])
+  assert.match(between, /hr-act-spinner/)
+  assert.match(between, /hr-live-line-step">Working/)
 })

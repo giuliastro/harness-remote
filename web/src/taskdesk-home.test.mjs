@@ -162,7 +162,7 @@ test("Session chat keeps bounded paging live events attention Stop and startup f
   assert.match(shared, /sending \|\| \(waiting && showWaitingIndicator\)/)
   assert.match(parts, /if \(forceRunning\) return "running"/)
   assert.doesNotMatch(parts, /state\?\.status === "error"\)\) return "error"/)
-  assert.match(activityCss, /\.hr-activity\.is-running/)
+  assert.match(activityCss, /\.hr-live-line-step \{/)
   assert.match(activityView, /running \? t\("act\.working"\)/)
   assert.match(i18n, /'act\.working': 'Working'/)
 })

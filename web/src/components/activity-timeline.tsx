@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
   buildActivityTimeline, currentStep, type CurrentStep, describeTool, formatSpan, isThoughtRunning, latestActivityTail, reasoningHeading,
-  spanMs, startedAt, summarizeActivity, textValue, thoughtText, toolKind, toolStatus, type ActivityItem, type ToolKind
+  spanMs, summarizeActivity, textValue, thoughtText, toolKind, toolStatus, type ActivityItem, type ToolKind
 } from "../activity-model"
 import type { ActivityPreferences, ReasoningMode } from "../activity-preferences"
 import type { ConversationPartGroup } from "../conversation-parts"
@@ -472,13 +472,9 @@ function summaryText(t: Translator, parts: MessagePart[]): string {
  * step. Open, the header sticks to the top of the transcript so collapsing is one click away however
  * far the steps have pushed it, and a second Collapse waits at the bottom.
  */
-export function ActivitySection({ group, preferences, following, since }: {
+export function ActivitySection({ group, preferences }: {
   group: ActivityGroupValue
   preferences: ActivityPreferences
-  /** A live turn's parts after this section - the answer being written - for the header's step. */
-  following?: MessagePart[]
-  /** When the live turn began, for its clock before any part carries a time of its own. */
-  since?: number
 }) {
   const t = useTranslator()
   const running = group.status === "running"
@@ -501,11 +497,8 @@ export function ActivitySection({ group, preferences, following, since }: {
   }, [defaultOpen, preferencesKey])
 
   const items = visibleItems(group.parts, preferences)
-  const elapsed = useElapsed(startedAt(group.parts) ?? since, running)
   const duration = formatSpan(summarizeActivity(group.parts).durationMs)
   const counts = summaryText(t, group.parts)
-  const step = running ? currentStep(following?.length ? [...group.parts, ...following] : group.parts) : null
-  const stepText = describeStep(t, step)
   const title = running ? t("act.working")
     : failed ? t("act.failed")
       : duration ? t("act.workedFor", { duration }) : t("act.worked")
@@ -540,12 +533,11 @@ export function ActivitySection({ group, preferences, following, since }: {
           disabled={!expandable}
           onClick={() => toggle()}
         >
-          <StatusGlyph status={group.status} />
+          {/* Live, the header stays still: the reply's last line is the one that moves. */}
+          <StatusGlyph status={running ? "live" : group.status} />
           <span className="hr-activity-title">{title}</span>
-          {stepText ? <span className="hr-activity-step">{stepText}</span> : null}
-          {!stepText && counts && !countsInChips ? <span className="hr-activity-counts">{counts}</span> : null}
+          {counts && !countsInChips ? <span className="hr-activity-counts">{counts}</span> : null}
           <span className="hr-activity-fill" />
-          {elapsed ? <span className="hr-act-duration">{elapsed}</span> : null}
           {/* Open, the header says how to close it in words: a chevron alone did not. */}
           {open ? <span className="hr-activity-hint">{t("act.hide")}</span> : null}
           {expandable ? <Chevron /> : null}
@@ -568,60 +560,25 @@ export function ActivitySection({ group, preferences, following, since }: {
   )
 }
 
-/** How long the status line stays to say the turn has finished, before it steps aside. */
-const TURN_DONE_FLASH_MS = 3_000
-
 /**
- * The one place that always says whether the agent is still working, however far the reader has
- * scrolled. It floats over the bottom of the transcript, just above the composer: the agent, what it
- * is doing right now and for how long. Between two steps - a command just finished, the next not
- * started - it still reads as working, which the turn's own header, scrolled away, could not say.
- * Off the live tail, it is also the way back to it. When the turn ends it says so briefly and goes.
+ * The last line of a live reply: what the agent is doing now and for how long. It follows the newest
+ * text wherever that is, as Claude Code and Codex do, so the place the reader is already looking at
+ * is the one that says the turn is still going - also between two steps, when a command has finished
+ * and the next has not started. It leaves with the turn.
  */
-export function LiveTurnStatus({ live, parts, agentLabel, since, awayFromTail, onJump }: {
-  live: boolean
+export function LiveTurnLine({ parts, since }: {
   /** The live reply's parts, when it has a message yet. */
   parts: MessagePart[]
-  agentLabel: string
   since?: number
-  awayFromTail: boolean
-  onJump: () => void
 }) {
   const t = useTranslator()
-  const [done, setDone] = useState(false)
-  const wasLive = useRef(live)
-  const startedRef = useRef<number | undefined>(undefined)
-  if (live && startedRef.current === undefined) startedRef.current = Date.now()
-  if (!live) startedRef.current = undefined
-  useEffect(() => {
-    if (wasLive.current && !live) {
-      setDone(true)
-      const timer = window.setTimeout(() => setDone(false), TURN_DONE_FLASH_MS)
-      wasLive.current = live
-      return () => window.clearTimeout(timer)
-    }
-    if (live) setDone(false)
-    wasLive.current = live
-    return undefined
-  }, [live])
-  const elapsed = useElapsed(since ?? startedRef.current, live)
-  if (!live && !done) return null
-  const step = live ? describeStep(t, currentStep(parts)) : ""
+  const [mountedAt] = useState(() => Date.now())
+  const elapsed = useElapsed(since ?? mountedAt, true)
   return (
-    <button
-      type="button"
-      className={`hr-turn-status${live ? " is-live" : " is-done"}${awayFromTail ? " is-away" : ""}`}
-      onClick={onJump}
-      aria-live="polite"
-      title={awayFromTail ? t("act.jumpToReply") : undefined}
-    >
-      {live ? <span className="hr-act-spinner" aria-hidden="true" /> : <span className="hr-turn-status-check" aria-hidden="true"><CheckIcon size={12} /></span>}
-      <span className="hr-turn-status-text">
-        <strong>{live ? t("act.agentWorking", { agent: agentLabel }) : t("act.agentDone", { agent: agentLabel })}</strong>
-        {step ? <span className="hr-turn-status-step">{step}</span> : null}
-      </span>
+    <div className="hr-live-line">
+      <span className="hr-act-spinner" aria-hidden="true" />
+      <span className="hr-live-line-step">{describeStep(t, currentStep(parts)) || t("act.working")}</span>
       {elapsed ? <span className="hr-act-duration">{elapsed}</span> : null}
-      {awayFromTail ? <span className="hr-turn-status-jump" aria-hidden="true"><ChevronDownIcon size={14} /></span> : null}
-    </button>
+    </div>
   )
 }

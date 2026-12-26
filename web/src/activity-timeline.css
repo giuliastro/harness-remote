@@ -4,8 +4,7 @@
  * It is part of the reply's flow, not a card beside it: no frame and no rule, just a header line with
  * the steps, notes and thoughts set in under its title - the same flow while the turn runs and once
  * it is done, so finishing changes what is folded and never where anything is. Whether the agent is
- * still working is said once, by the status line over the bottom of the transcript (end of file),
- * which stays on screen however far the reader scrolls.
+ * still working is said by the reply's last line (end of file), which follows the newest text.
  *
  * The hierarchy this sheet exists to express, from loudest to quietest:
  *   1. the agent's notes - its own account of what it is doing, set as prose;
@@ -98,7 +97,6 @@
   white-space: nowrap;
 }
 
-.hr-activity-step,
 .hr-activity-counts {
   min-width: 0;
   overflow: hidden;
@@ -108,7 +106,6 @@
   text-overflow: ellipsis;
 }
 
-.hr-activity-step::before,
 .hr-activity-counts::before {
   content: "·";
   margin-right: 9px;
@@ -117,20 +114,6 @@
 
 .hr-activity-fill {
   flex: 1;
-}
-
-/* The live header is often the only thing moving on screen while a turn works. */
-.hr-activity.is-running .hr-activity-title {
-  background: linear-gradient(90deg, var(--td3-text-3) 20%, var(--td3-text) 42%, var(--td3-text-3) 64%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: hr-act-sweep 2.4s linear infinite;
-}
-
-.hr-activity.is-running .hr-activity-head .hr-act-duration {
-  color: var(--td3-blue-text);
 }
 
 /* Open, the header names its own way out. */
@@ -200,6 +183,11 @@
 
 .hr-act-glyph.is-running {
   background: transparent;
+}
+
+.hr-act-glyph.is-live {
+  color: var(--td3-blue-text);
+  background: var(--td3-blue-soft);
 }
 
 .hr-act-dot {
@@ -743,129 +731,51 @@
   }
 }
 
-/* ------------------------------------------------------------- status line */
+/* --------------------------------------------------------------- live line */
 
-/* Whether the agent is working, always on screen: it floats over the transcript's bottom edge, just
-   above the composer, on the message column. The transcript keeps a matching room at its end
-   (.uw-transcript-status-room) so the newest line is never under it. */
-.uw-transcript-status-room {
-  flex: none;
-  height: 44px;
-  pointer-events: none;
-}
-
-.hr-turn-status {
-  position: absolute;
-  z-index: 13;
-  bottom: 8px;
-  left: 50%;
+/* The last line of a live reply, on the same column as its text. */
+.hr-live-line {
   display: flex;
   align-items: center;
   gap: 9px;
-  width: max-content;
-  max-width: min(720px, calc(100% - 24px));
-  min-height: 34px;
-  padding: 0 14px 0 12px;
-  border: 1px solid var(--td3-border);
-  border-radius: 999px;
-  color: var(--td3-text-2);
-  background: color-mix(in srgb, var(--td3-panel-2) 94%, transparent);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
-  backdrop-filter: blur(10px);
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  transform: translateX(-50%);
-  cursor: pointer;
-  animation: hr-turn-status-in .18s ease-out;
+  box-sizing: border-box;
+  width: min(var(--hrsf-content-max), 100%);
+  min-width: 0;
+  min-height: 24px;
+  margin: -4px auto 14px;
+  margin-inline: max(0px, calc((100% - var(--hrsf-content-max)) / 2 - var(--hrsf-optical-shift))) auto;
+  padding-left: calc(var(--chat-avatar, 28px) + var(--chat-message-gap, 10px) + 3px);
 }
 
-.tdw-shell .hr-turn-status {
-  font-size: 12.5px;
-}
-
-.hr-turn-status.is-live {
-  border-color: var(--td3-blue-border-soft);
-}
-
-.hr-turn-status.is-done {
-  border-color: var(--td3-border-soft);
-  cursor: default;
-}
-
-.hr-turn-status:hover {
-  border-color: var(--td3-blue-border);
-}
-
-.hr-turn-status:focus-visible {
-  outline: 2px solid var(--td3-focus);
-  outline-offset: 2px;
-}
-
-.hr-turn-status-text {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+.hr-live-line-step {
   min-width: 0;
   overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
   white-space: nowrap;
-}
-
-.hr-turn-status-text > strong {
-  flex: none;
-  color: var(--td3-text);
-  font-weight: 650;
-}
-
-.hr-turn-status-step {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--td3-muted);
   text-overflow: ellipsis;
+  background: linear-gradient(90deg, var(--td3-text-3) 20%, var(--td3-text) 42%, var(--td3-text-3) 64%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: hr-act-sweep 2.4s linear infinite;
 }
 
-.hr-turn-status-step::before {
-  content: "·";
-  margin-right: 8px;
-  color: var(--td3-muted-2);
+/* Scrolled away from a live reply, the way back to it carries a dot: there is something going on. */
+.uw-transcript-jump.is-live {
+  position: relative;
 }
 
-.hr-turn-status.is-live .hr-act-duration {
-  color: var(--td3-blue-text);
-}
-
-.hr-turn-status-check {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
+.uw-transcript-jump.is-live::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  color: var(--td3-green-text);
-  background: var(--td3-green-soft);
-}
-
-.hr-turn-status-jump {
-  display: inline-grid;
-  place-items: center;
-  color: var(--td3-blue-text);
-}
-
-@media (max-width: 600px) {
-  .hr-turn-status {
-    max-width: calc(100% - 16px);
-    bottom: 6px;
-  }
-}
-
-@media (pointer: coarse) {
-  .hr-turn-status {
-    min-height: 40px;
-  }
-}
-
-@keyframes hr-turn-status-in {
-  from { opacity: 0; transform: translate(-50%, 6px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  background: var(--td3-blue);
 }
 
 /* ------------------------------------------------------------------ motion */
@@ -880,9 +790,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hr-activity.is-running .hr-activity-title,
-  .hr-act-spinner,
-  .hr-turn-status {
+  .hr-live-line-step,
+  .hr-act-spinner {
     animation: none;
   }
 

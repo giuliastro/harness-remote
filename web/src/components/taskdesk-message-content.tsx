@@ -231,8 +231,6 @@ export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }
           <ActivitySection
             group={group}
             preferences={activityPreferences}
-            following={liveAssistant ? groups.slice(groupIndex + 1).flatMap((other) => other.parts) : undefined}
-            since={liveAssistant ? message.info.time?.created : undefined}
             key={key}
           />
         )
