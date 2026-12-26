@@ -1,9 +1,11 @@
+import { useContext, useRef } from "react"
 import { isInternalProtocolPart } from "../activity-model"
 import { useActivityPreferences } from "../activity-preferences"
 import { groupConversationParts, type ConversationPartGroup } from "../conversation-parts"
 import { PaperclipIcon } from "../Icons"
 import type { MessageEnvelope, MessagePart } from "../types"
-import { ActivitySection, UnsupportedPart } from "./activity-timeline"
+import { liveStep } from "../activity-model"
+import { ActivitySection, LiveRow, LiveTurnContext, UnsupportedPart } from "./activity-timeline"
 import { CopyButton, Markdown } from "./message-markdown"
 
 type ContentGroupValue = Extract<ConversationPartGroup, { kind: "content" }>
@@ -179,6 +181,29 @@ function assistantTurnCompleted(message: MessageEnvelope): boolean {
 }
 
 /**
+ * How long the turn took, from the prompt - where the live clock starts - to its end. Not every
+ * harness records when a reply was completed, so a turn watched to its end keeps the time its clock
+ * had reached, and one opened later is measured to its last recorded step.
+ */
+function useTurnDuration(message: MessageEnvelope, parts: MessagePart[], live: boolean): number | undefined {
+  const { promptSentAt } = useContext(LiveTurnContext)
+  const watched = useRef<number | undefined>(undefined)
+  const wasLive = useRef(live)
+  if (wasLive.current && !live) watched.current = Date.now()
+  if (live) watched.current = undefined
+  wasLive.current = live
+  if (live) return undefined
+
+  const times = parts.map((part) => part.type === "tool" ? part.state?.time : part.time)
+  const starts = [promptSentAt?.(message.info.id), message.info.time?.created, ...times.map((time) => time?.start)].filter((value): value is number => Boolean(value))
+  const ends = [message.info.time?.completed, ...times.map((time) => time?.end)].filter((value): value is number => Boolean(value))
+  if (!starts.length || (!ends.length && !watched.current)) return undefined
+  const ms = (watched.current ?? Math.max(...ends)) - Math.min(...starts)
+  // Out of range means a clock that cannot be trusted; the steps' own span is used instead.
+  return ms >= 0 && ms < 86_400_000 ? ms : undefined
+}
+
+/**
  * Render one logical conversation turn. Transport-level text chunks are joined into one Markdown
  * body, while reasoning, tools and working narration remain inside Activity. Internal OpenCode
  * step/snapshot/patch markers stay protocol data and never leak into the chat. While a Run is live,
@@ -186,7 +211,11 @@ function assistantTurnCompleted(message: MessageEnvelope): boolean {
  * turn ends (see `groupConversationParts`). A provider error can arrive one live-refresh frame before the owning
  * Conversation flips from running to failed; that terminal error wins over the stale active bit.
  */
-export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }) {
+export function TaskDeskMessageContent({ message, live = false }: {
+  message: MessageEnvelope
+  /** The conversation is still waiting on this reply, even if its Run already reads as ended. */
+  live?: boolean
+}) {
   const reportedError = messageErrorText(message)
   const hasFinalText = hasTerminalAssistantText(message.parts, reportedError)
   // Preserve recovery semantics: an old/intermediate error must not replace a later real answer.
@@ -194,7 +223,7 @@ export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }
   // Conversation runtime still says running for one reconciliation frame.
   const liveTurnFailed = Boolean(reportedError) && !hasFinalText
   const liveAssistant = message.info.role === "assistant"
-    && Boolean((message as TaskDeskEnvelope).taskdesk?.active)
+    && (live || Boolean((message as TaskDeskEnvelope).taskdesk?.active))
     && !liveTurnFailed
   const visibleParts = message.parts.filter((part) => {
     if (isInternalProtocolPart(part)) return false
@@ -203,7 +232,11 @@ export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }
     return !(reportedError && part.type === "text" && textMirrorsReportedError(part.text, reportedError))
   })
   const activityPreferences = useActivityPreferences()
+  // The step in progress is drawn once, on the last line; everything above it is already done.
+  const step = liveAssistant ? liveStep(visibleParts) : null
   const groups = groupConversationParts(visibleParts, { live: liveAssistant })
+    .map((group) => step?.parts.length ? { ...group, parts: group.parts.filter((part) => !step.parts.includes(part)) } : group)
+  const turnMs = useTurnDuration(message, visibleParts, liveAssistant)
   const turnError = liveAssistant || hasFinalText ? "" : reportedError
   const hasActivity = visibleParts.some((part) => part.type === "reasoning" || part.type === "tool")
   // A deliberate interruption is a fact about the turn, not a failure: one neutral line, in place,
@@ -221,9 +254,8 @@ export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }
   return (
     <div className="uw-message-parts">
       {groups.map((group, groupIndex) => {
-        // Keyed by kind and ordinal, not by first part: a live turn's Activity starts as a bare
-        // Working header and gains parts later, and a new key would remount it and drop the
-        // reader's open/closed choice.
+        // Keyed by kind and ordinal, not by first part: parts join a live group as they finish, and a
+        // new key would remount it and drop the reader's open/closed choices.
         const key = `${group.kind}:${groups.slice(0, groupIndex).filter((other) => other.kind === group.kind).length}`
         const last = groupIndex === groups.length - 1
         if (group.kind === "content") return <ContentGroup group={group} streaming={liveAssistant && last} key={key} />
@@ -231,12 +263,12 @@ export function TaskDeskMessageContent({ message }: { message: MessageEnvelope }
           <ActivitySection
             group={group}
             preferences={activityPreferences}
-            following={liveAssistant ? groups.slice(groupIndex + 1).flatMap((other) => other.parts) : undefined}
-            since={liveAssistant ? message.info.time?.created : undefined}
+            turnMs={turnMs}
             key={key}
           />
         )
       })}
+      {liveAssistant ? <LiveRow step={step} reasoning={activityPreferences.reasoning} /> : null}
       {turnError ? <div className="uw-message-turn-error" role="alert"><strong>Turn failed</strong><span>{turnError}</span></div> : null}
       {interruptedWithoutFinal ? <div className="uw-message-turn-error" role="alert"><strong>Response interrupted</strong><span>The coding agent stopped before producing a final answer.</span></div> : null}
       {stopped ? <div className="uw-message-turn-stopped" role="note">Interrupted</div> : null}

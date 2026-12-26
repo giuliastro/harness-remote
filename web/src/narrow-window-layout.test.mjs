@@ -68,7 +68,7 @@ test("waiting for the model catalog is a visible composer state, not a silently 
   assert.match(controller, /const modelWaitLabel = !modelBootstrapBlocked\s*\? undefined\s*: modelsLoading\s*\? t\("composer\.loadingModels"\)/)
   assert.match(controller, /composerBusyLabel=\{interactionEnabled \? modelWaitLabel : undefined\}/)
   assert.match(controller, /composerDisabled=\{!interactionEnabled \|\| modelBootstrapBlocked\}/)
-  assert.match(controller, /const conversationStateLabel = modelWaitLabel \?\? waitingLabel/)
+  assert.match(controller, /const conversationStateLabel = modelWaitLabel \?\? "Working"/)
   assert.match(picker, /\? t\("composer\.loadingModels"\)/)
   assert.match(picker, /aria-busy=\{loading \|\| undefined\}/)
   assert.match(controlsCss, /\.uw-composer-shell\.busy textarea:disabled \{[^}]*opacity: \.55;/)

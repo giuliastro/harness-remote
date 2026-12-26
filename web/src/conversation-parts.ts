@@ -5,8 +5,7 @@ export type ConversationPartGroup =
   | { kind: "activity"; parts: MessagePart[]; status: "running" | "completed" | "error" }
 
 export type ConversationGroupingOptions = {
-  /** The turn is still running: its Activity reads as Working whatever its parts say, and a turn
-   *  that has produced only text so far still gets a (Working) Activity header above it. */
+  /** The turn is still running: its Activity is running whatever its parts say. */
   live?: boolean
 }
 
@@ -63,13 +62,6 @@ export function groupConversationParts(parts: MessagePart[], options: Conversati
 
     if (kind === "activity") groups.push({ kind, parts: [part], status: activityStatus([part], options.live) })
     else groups.push({ kind, parts: [part] })
-  }
-
-  // A live turn always carries a Working header: before its first tool or thought, the header is the
-  // only thing that says the reply is still being written.
-  const hasText = parts.some((part) => part.type === "text" && Boolean(part.text?.trim()))
-  if (options.live && hasText && !groups.some((group) => group.kind === "activity")) {
-    groups.unshift({ kind: "activity", parts: [], status: "running" })
   }
 
   return groups

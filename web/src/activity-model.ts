@@ -311,43 +311,26 @@ export function reasoningHeading(text: string, which: "first" | "last" = "last")
   return ""
 }
 
-export type CurrentStep =
-  | { kind: "tool"; part: MessagePart }
-  | { kind: "thinking"; heading: string }
-  | { kind: "writing" }
-
-/** What a live turn is doing right now, for the one line its collapsed header has room for. */
-export function currentStep(parts: MessagePart[]): CurrentStep | null {
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    const part = parts[index]
-    if (isInternalProtocolPart(part)) continue
-    if (part.type === "tool") return toolStatus(part) === "running" ? { kind: "tool", part } : null
-    if (part.type === "reasoning") {
-      if (part.time?.end) return null
-      // The thought that is streaming now: this chunk and the reasoning chunks directly before it.
-      let start = index
-      while (start > 0 && (parts[start - 1].type === "reasoning" || isInternalProtocolPart(parts[start - 1]))) start -= 1
-      const thought = parts.slice(start, index + 1).filter((candidate) => candidate.type === "reasoning")
-      return { kind: "thinking", heading: reasoningHeading(thoughtText(thought)) }
-    }
-    if (part.type === "text") return hasText(part) ? { kind: "writing" } : null
-    return null
-  }
-  return null
-}
+export type LiveStep =
+  | { kind: "tools"; parts: MessagePart[] }
+  | { kind: "thinking"; parts: MessagePart[] }
+  | { kind: "writing"; parts: MessagePart[] }
 
 /**
- * What a collapsed live section shows under its header: the agent's newest note and, when it has
- * started thinking again since, that thought. The caller passes only items allowed by the reader's
- * reasoning preference. A thought with no text yet adds nothing the header's "Thinking" does not
- * already say, so it is left out.
+ * What a live turn is doing right now: the calls still open at its end, the thought still streaming,
+ * or the text being written. Null between two steps. The parts are returned because a step in
+ * progress is shown once, on the reply's last line, and joins the work above it only when it ends.
  */
-export function latestActivityTail(items: ActivityItem[]): ActivityItem[] {
-  let thought: ActivityItem | undefined
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]
-    if (item.kind === "note") return thought ? [item, thought] : [item]
-    if (item.kind === "thought" && !thought && thoughtText(item.parts)) thought = item
-  }
-  return thought ? [thought] : []
+export function liveStep(parts: MessagePart[]): LiveStep | null {
+  const visible = parts.filter((part) => !isInternalProtocolPart(part))
+  const last = visible[visible.length - 1]
+  if (!last) return null
+  if (last.type === "text") return hasText(last) ? { kind: "writing", parts: [] } : null
+  if (last.type !== "tool" && last.type !== "reasoning") return null
+  let start = visible.length - 1
+  while (start > 0 && visible[start - 1].type === last.type) start -= 1
+  const run = visible.slice(start)
+  if (last.type === "reasoning") return last.time?.end ? null : { kind: "thinking", parts: run }
+  const open = run.filter((part) => toolStatus(part) === "running")
+  return open.length ? { kind: "tools", parts: open } : null
 }

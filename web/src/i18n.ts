@@ -600,6 +600,8 @@ export type TranslationKey =
   | 'sf.noAgentCanCreate'
   | 'sf.cancel'
   | 'act.label'
+  | 'act.starting'
+  | 'act.waitingForYou'
   | 'act.working'
   | 'act.worked'
   | 'act.workedFor'
@@ -610,13 +612,9 @@ export type TranslationKey =
   | 'act.thoughtFor'
 | 'act.showAll'
 | 'act.showLess'
-  | 'act.expandAll'
-  | 'act.collapseAll'
-  | 'act.collapse'
+  | 'act.hide'
   | 'act.showEarlier'
   | 'act.showEarlier.one'
-  | 'act.steps'
-  | 'act.steps.one'
   | 'act.outputTruncated'
   | 'act.status.failed'
   | 'act.status.incomplete'
@@ -1450,7 +1448,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.noAgentCanCreate': 'No installed coding agent can create a native Session on this machine yet.',
     'sf.cancel': 'Cancel',
     'act.label': 'Agent activity',
-    'act.working': 'Working',
+    'act.starting': 'Starting…',
+    'act.waitingForYou': 'Waiting for your answer',
+    'act.working': 'Working…',
     'act.worked': 'Worked',
     'act.workedFor': 'Worked for {duration}',
     'act.failed': 'Stopped with an error',
@@ -1460,13 +1460,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.thoughtFor': 'Thought for {duration}',
     'act.showAll': 'Show all',
     'act.showLess': 'Show less',
-    'act.expandAll': 'Expand all',
-    'act.collapseAll': 'Collapse all',
-    'act.collapse': 'Collapse activity',
+    'act.hide': 'Collapse',
     'act.showEarlier': 'Show {count} earlier steps',
     'act.showEarlier.one': 'Show 1 earlier step',
-    'act.steps': '{count} steps',
-    'act.steps.one': '1 step',
     'act.outputTruncated': 'Showing the first {count} characters. Copy to get the full output.',
     'act.status.failed': 'Failed',
     'act.status.incomplete': 'No result',
@@ -2300,7 +2296,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.noAgentCanCreate': 'Nessun coding agent installato può ancora creare una sessione nativa su questa macchina.',
     'sf.cancel': 'Annulla',
     'act.label': "Attività dell'agente",
-    'act.working': 'Al lavoro',
+    'act.starting': 'Sta iniziando…',
+    'act.waitingForYou': 'Aspetta una tua risposta',
+    'act.working': 'Al lavoro…',
     'act.worked': 'Lavoro svolto',
     'act.workedFor': 'Ha lavorato per {duration}',
     'act.failed': 'Interrotto da un errore',
@@ -2310,13 +2308,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.thoughtFor': 'Ha ragionato per {duration}',
     'act.showAll': 'Mostra tutto',
     'act.showLess': 'Mostra meno',
-    'act.expandAll': 'Espandi tutto',
-    'act.collapseAll': 'Comprimi tutto',
-    'act.collapse': 'Comprimi attività',
+    'act.hide': 'Comprimi',
     'act.showEarlier': 'Mostra {count} passaggi precedenti',
     'act.showEarlier.one': 'Mostra 1 passaggio precedente',
-    'act.steps': '{count} passaggi',
-    'act.steps.one': '1 passaggio',
     'act.outputTruncated': "Sono mostrati i primi {count} caratteri. Copia per avere l'output completo.",
     'act.status.failed': 'Non riuscito',
     'act.status.incomplete': 'Nessun risultato',
@@ -3150,7 +3144,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.noAgentCanCreate': '這部機器上尚無已安裝的編碼代理能建立原生工作階段。',
     'sf.cancel': '取消',
     'act.label': '代理活動',
-    'act.working': '工作中',
+    'act.starting': '正在開始…',
+    'act.waitingForYou': '正在等待你的回覆',
+    'act.working': '工作中…',
     'act.worked': '已完成工作',
     'act.workedFor': '工作了 {duration}',
     'act.failed': '因錯誤而停止',
@@ -3160,13 +3156,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.thoughtFor': '思考了 {duration}',
     'act.showAll': '顯示全部',
     'act.showLess': '顯示較少',
-    'act.expandAll': '全部展開',
-    'act.collapseAll': '全部收合',
-    'act.collapse': '收合活動',
+    'act.hide': '收合',
     'act.showEarlier': '顯示前 {count} 個步驟',
     'act.showEarlier.one': '顯示前 1 個步驟',
-    'act.steps': '{count} 個步驟',
-    'act.steps.one': '1 個步驟',
     'act.outputTruncated': '僅顯示前 {count} 個字元。複製即可取得完整輸出。',
     'act.status.failed': '失敗',
     'act.status.incomplete': '無結果',
@@ -4000,7 +3992,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.noAgentCanCreate': '该机器上尚无已安装的编码代理可以创建原生会话。',
     'sf.cancel': '取消',
     'act.label': '代理活动',
-    'act.working': '工作中',
+    'act.starting': '正在开始…',
+    'act.waitingForYou': '正在等待你的回复',
+    'act.working': '工作中…',
     'act.worked': '已完成工作',
     'act.workedFor': '工作了 {duration}',
     'act.failed': '因错误而停止',
@@ -4010,13 +4004,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.thoughtFor': '思考了 {duration}',
     'act.showAll': '显示全部',
     'act.showLess': '收起',
-    'act.expandAll': '全部展开',
-    'act.collapseAll': '全部收起',
-    'act.collapse': '收起活动',
+    'act.hide': '收起',
     'act.showEarlier': '显示前 {count} 个步骤',
     'act.showEarlier.one': '显示前 1 个步骤',
-    'act.steps': '{count} 个步骤',
-    'act.steps.one': '1 个步骤',
     'act.outputTruncated': '仅显示前 {count} 个字符。复制即可获取完整输出。',
     'act.status.failed': '失败',
     'act.status.incomplete': '无结果',
@@ -4850,7 +4840,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'sf.noAgentCanCreate': 'Nenhum agente de código instalado consegue criar uma Sessão nativa nesta máquina ainda.',
     'sf.cancel': 'Cancelar',
     'act.label': 'Atividade do agente',
-    'act.working': 'Trabalhando',
+    'act.starting': 'Iniciando…',
+    'act.waitingForYou': 'Aguardando sua resposta',
+    'act.working': 'Trabalhando…',
     'act.worked': 'Trabalhou',
     'act.workedFor': 'Trabalhou por {duration}',
     'act.failed': 'Parou com um erro',
@@ -4860,13 +4852,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.thoughtFor': 'Pensou por {duration}',
     'act.showAll': 'Mostrar tudo',
     'act.showLess': 'Mostrar menos',
-    'act.expandAll': 'Expandir tudo',
-    'act.collapseAll': 'Recolher tudo',
-    'act.collapse': 'Recolher atividade',
+    'act.hide': 'Recolher',
     'act.showEarlier': 'Mostrar {count} etapas anteriores',
     'act.showEarlier.one': 'Mostrar 1 etapa anterior',
-    'act.steps': '{count} etapas',
-    'act.steps.one': '1 etapa',
     'act.outputTruncated': 'Exibindo os primeiros {count} caracteres. Copie para obter a saída completa.',
     'act.status.failed': 'Falhou',
     'act.status.incomplete': 'Sem resultado',
