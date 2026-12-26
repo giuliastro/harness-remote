@@ -4049,6 +4049,15 @@ export class AcpService {
     return true
   }
 
+  /**
+   * Whether live output still belongs to a turn that was stopped or timed out. The next prompt
+   * clears the Stop at once but is held until the agent closes that turn, so anything streamed
+   * meanwhile is the old reply's tail and must not open the new one.
+   */
+  #streamsStoppedTurn(sessionID) {
+    return this.#cancelledSessions.has(sessionID) || this.#turnsWaitingForPrevious.has(sessionID)
+  }
+
   #handleNotification({ method, params }) {
     if (method === "_harness_remote/pi_activity" && this.#historyLoader?.turnSettledSince) {
       const { sessionId, active } = params ?? {}
@@ -4120,7 +4129,7 @@ export class AcpService {
       return
     }
     if (update.sessionUpdate === "tool_call") {
-      if (!replaying && (!this.#active.has(sessionId) || this.#cancelledSessions.has(sessionId))) return
+      if (!replaying && (!this.#active.has(sessionId) || this.#streamsStoppedTurn(sessionId))) return
       const chunkKey = `${sessionId}:assistant`
       const messageID = this.#chunkMessageIDs.get(chunkKey) ?? randomUUID()
       this.#chunkMessageIDs.set(chunkKey, messageID)
@@ -4204,12 +4213,12 @@ export class AcpService {
       : undefined
     if (!image && (update.content?.type !== "text" || !update.content.text)) return
     const role = update.sessionUpdate === "user_message_chunk" ? "user" : "assistant"
+    if (role === "assistant" && !replaying && this.#streamsStoppedTurn(sessionId)) return
     if (!replaying && role === "assistant" && !thought && (image || update.content.text?.trim())) {
       this.#turnResponseObserved.add(sessionId)
     }
     const partType = thought ? "reasoning" : image ? "file" : "text"
     // Acknowledgements only suppress a live echo of the prompt we just recorded;
-    if (role === "assistant" && !replaying && this.#cancelledSessions.has(sessionId)) return
     if (role === "assistant" && !replaying && !this.#active.has(sessionId) && !this.#promptedSessions.has(sessionId)) return
     if (role === "user" && !replaying && this.#isAcknowledgedPromptChunk(sessionId, update.content.text)) return
     if (role === "user" && !image && isHarnessInjectedText(update.content.text)) return

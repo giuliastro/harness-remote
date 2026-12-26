@@ -757,6 +757,42 @@ test("waits for the agent to close a stopped turn before sending the next prompt
   }
 })
 
+test("a stopped turn's late output never opens the next prompt's reply", async () => {
+  const acp = new SinglePromptAcp()
+  const bridge = await startServer({ acp })
+  const sendPrompt = (text) => fetch(`${bridge.baseURL}/session/session-1/prompt_async`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ parts: [{ type: "text", text }] })
+  })
+  const late = (update) => acp.emit("notification", { method: "session/update", params: { sessionId: "session-1", update } })
+  try {
+    const firstStarted = acp.turnStarted()
+    await sendPrompt("first")
+    await firstStarted
+    await fetch(`${bridge.baseURL}/session/session-1/abort`, { method: "POST", headers: authHeaders() })
+
+    const secondStarted = acp.turnStarted()
+    await sendPrompt("second")
+    // The agent has not closed the stopped turn, so all of this still belongs to it.
+    late({ sessionUpdate: "agent_thought_chunk", messageId: "old", content: { type: "text", text: "late thought" } })
+    late({ sessionUpdate: "agent_message_chunk", messageId: "old", content: { type: "text", text: "late text" } })
+    late({ sessionUpdate: "tool_call", toolCallId: "late-tool", title: "late tool", status: "in_progress" })
+
+    acp.releaseTurn()
+    await Promise.race([secondStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
+    acp.releaseTurn()
+    await waitForIdle(bridge.baseURL, "session-1")
+    const messages = await readJSON(bridge.baseURL, "/session/session-1/message")
+    const reply = messages.slice(messages.findIndex((message) => message.parts[0]?.text === "second") + 1)
+    assert.deepEqual(reply.flatMap((message) => message.parts.map((part) => part.text ?? part.tool)), ["reply to second"])
+  } finally {
+    acp.releaseTurn()
+    acp.releaseTurn()
+    await bridge.close()
+  }
+})
+
 test("cancels the turn in the agent when its prompt request times out", async () => {
   class TimedOutAcp extends SinglePromptAcp {
     async request(method, params) {
