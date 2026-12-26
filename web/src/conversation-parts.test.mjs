@@ -167,3 +167,13 @@ test("a tool call that reports no status at all is not read as live work", () =>
 
   assert.equal(groups[0].status, "completed")
 })
+
+test("a notice joins the work it is about and never folds the answer away", () => {
+  const notice = { id: "n", type: "notice", title: "Stop hook" }
+  const call = { id: "t", type: "tool", state: { status: "completed" } }
+  const answer = { id: "a", type: "text", text: "Done." }
+  const kinds = (parts) => groupConversationParts(parts).map((group) => [group.kind, group.parts.map((part) => part.id).join()])
+  assert.deepEqual(kinds([call, answer, notice]), [["activity", "t,n"], ["content", "a"]])
+  assert.deepEqual(kinds([notice, call, answer]), [["activity", "n,t"], ["content", "a"]])
+  assert.deepEqual(kinds([answer, notice]), [["content", "a,n"]])
+})

@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import path from "node:path"
 import { modeConfigOption, sessionModeState } from "./acp-session-modes.js"
 import { selectableAcpModelValue, modelConfigOptionFromSessionResponse, modelValueIsExcluded, normalizedAcpModelCandidates, splitAcpModelValue, splitInlineAcpModelVariant } from "./agent-model-catalog.js"
+import { appendToolOutput, toolDiffs, toolOutput, toolOutputChunk } from "./acp-tool-content.js"
 import { partWeight, TranscriptCache, transcriptWeight } from "./transcript-cache.js"
 import { stripAmbientContext } from "./ambient-context.js"
 import {
@@ -664,6 +665,16 @@ export function markLatestTurnInterrupted(messages, sessionID, created = Date.no
   }
   messages.push({ info: { id: randomUUID(), role: "assistant", sessionID, time: { created }, interrupted: true }, parts: [] })
   return true
+}
+
+function applyToolResult(tool, update) {
+  const chunk = toolOutputChunk(update)
+  if (chunk) tool.state.output = appendToolOutput(tool.state.output, chunk)
+  const output = toolOutput(update)
+  // Claude shows a command's description where its output will be; a silent command would keep it.
+  if (output && output !== tool.state.input?.description) tool.state.output = output
+  const diffs = toolDiffs(update)
+  if (diffs.length) tool.state.diffs = diffs
 }
 
 /** The two tool-call states that mean "still running" on the wire and in the transcript. */
@@ -4119,21 +4130,31 @@ export class AcpService {
       if (!replaying) this.#persistSnapshot(sessionId)
       return
     }
+    // Something the harness, not the agent, has to say about the turn: a hook that stepped in, a
+    // configuration warning. It is a part of its own, so it can never read as the agent's words.
+    if (update.sessionUpdate === "notice") {
+      if (replaying || typeof update.title !== "string" || !update.title.trim()) return
+      if (!this.#active.has(sessionId) || this.#cancelledSessions.has(sessionId)) return
+      const message = this.#openAssistantMessage(sessionId, replaying)
+      const text = typeof update.description === "string" ? update.description.trim() : ""
+      const part = {
+        id: randomUUID(), messageID: message.info.id, type: "notice",
+        severity: typeof update.severity === "string" ? update.severity : "info",
+        title: update.title.trim(),
+        ...(text ? { text } : {})
+      }
+      // Never between two chunks of one text or thought: that would cut it in half.
+      const last = message.parts.at(-1)
+      const streaming = last?.type === "text" || (last?.type === "reasoning" && !last.time?.end)
+      message.parts.splice(streaming ? message.parts.length - 1 : message.parts.length, 0, part)
+      this.#messages.grow(sessionId, partWeight(part))
+      this.#emit("message.updated", sessionId)
+      return
+    }
     if (update.sessionUpdate === "tool_call") {
       if (!replaying && (!this.#active.has(sessionId) || this.#cancelledSessions.has(sessionId))) return
-      const chunkKey = `${sessionId}:assistant`
-      const messageID = this.#chunkMessageIDs.get(chunkKey) ?? randomUUID()
-      this.#chunkMessageIDs.set(chunkKey, messageID)
-      const messages = this.#messages.get(sessionId) ?? []
-      this.#messages.set(sessionId, messages)
-      let message = messages.find((item) => item.info.id === messageID)
-      if (!message) {
-        message = {
-          info: { id: messageID, role: "assistant", sessionID: sessionId, time: { created: Date.now() } },
-          parts: []
-        }
-        this.#insertLiveMessage(sessionId, messages, message, replaying)
-      }
+      const message = this.#openAssistantMessage(sessionId, replaying)
+      const messageID = message.info.id
       // A reasoning part is closed by the part that follows it, but only the message-chunk path did
       // that: reasoning followed by a tool call — Claude's normal shape — stayed open forever, which
       // is enough on its own to keep that Activity section reading Working after the turn ended.
@@ -4141,13 +4162,13 @@ export class AcpService {
       if (openReasoning?.type === "reasoning" && openReasoning.time && !openReasoning.time.end) {
         openReasoning.time.end = Date.now()
       }
-      message.parts.push({
+      const tool = {
         id: update.toolCallId,
         messageID,
         type: "tool",
         // Claude's adapter names the tool under its own namespace; without it the tool name fell back
         // to the title, which for a shell call is the command line itself.
-        tool: update._meta?.toolName ?? update._meta?.claudeCode?.toolName ?? update.title,
+        tool: update._meta?.toolName ?? update._meta?.claudeCode?.toolName ?? update.name ?? update.title,
         callID: update.toolCallId,
         // ACP's own classification (read, edit, execute, search, fetch, think, ...): the client
         // labels calls by it instead of guessing from tool names.
@@ -4158,7 +4179,11 @@ export class AcpService {
           title: update.title,
           time: { start: Date.now() }
         }
-      })
+      }
+      // A call can arrive already finished, with its result: a replayed one always does.
+      applyToolResult(tool, update)
+      if (["completed", "error"].includes(tool.state.status)) tool.state.time.end = Date.now()
+      message.parts.push(tool)
       this.#messages.grow(sessionId, partWeight(message.parts.at(-1)))
       if (!replaying) this.#emit("message.updated", sessionId)
       return
@@ -4169,9 +4194,6 @@ export class AcpService {
         .find((part) => part.type === "tool" && part.callID === update.toolCallId)
       if (!tool?.state) return
       const weight = partWeight(tool)
-      const output = update.rawOutput ?? update.content
-        ?.flatMap((item) => item.type === "content" && item.content?.type === "text" ? [item.content.text] : [])
-        .join("")
       // An update carries only the fields that changed. The input and title in particular often
       // arrive here rather than on the opening tool_call, and an update without a status must not
       // erase the one the call already has.
@@ -4179,7 +4201,7 @@ export class AcpService {
       if (update.rawInput && typeof update.rawInput === "object") tool.state.input = update.rawInput
       if (typeof update.title === "string" && update.title) tool.state.title = update.title
       if (typeof update.kind === "string") tool.kind = update.kind
-      if (output) tool.state.output = typeof output === "string" ? output : JSON.stringify(output)
+      applyToolResult(tool, update)
       if (tool.state.time && ["completed", "error"].includes(tool.state.status)) tool.state.time.end = Date.now()
       this.#messages.grow(sessionId, partWeight(tool) - weight)
       if (!replaying) this.#emit("message.updated", sessionId)
@@ -4286,6 +4308,24 @@ export class AcpService {
     }
     this.#messages.grow(sessionId, !image && continuesPrevious ? text.length : partWeight(message.parts.at(-1)))
     if (!replaying) this.#emit("message.updated", sessionId)
+  }
+
+  /** The assistant message the running turn is writing to, created when nothing has opened it yet. */
+  #openAssistantMessage(sessionId, replaying) {
+    const chunkKey = `${sessionId}:assistant`
+    const messageID = this.#chunkMessageIDs.get(chunkKey) ?? randomUUID()
+    this.#chunkMessageIDs.set(chunkKey, messageID)
+    const messages = this.#messages.get(sessionId) ?? []
+    this.#messages.set(sessionId, messages)
+    let message = messages.find((item) => item.info.id === messageID)
+    if (!message) {
+      message = {
+        info: { id: messageID, role: "assistant", sessionID: sessionId, time: { created: Date.now() } },
+        parts: []
+      }
+      this.#insertLiveMessage(sessionId, messages, message, replaying)
+    }
+    return message
   }
 
   #emit(type, sessionId, extra = {}) {

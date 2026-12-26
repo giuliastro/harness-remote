@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import {
-  buildActivityTimeline, describeTool, formatSpan, liveStep, reasoningHeading, summarizeActivity, textValue, toolKind
+  buildActivityTimeline, describeTool, unwrapShell, formatSpan, liveStep, reasoningHeading, summarizeActivity, textValue, toolKind
 } from "./activity-model.ts"
 
 const tool = (id, extra) => ({ id, type: "tool", ...extra })
@@ -56,10 +56,14 @@ test("a call is described by what it acted on", () => {
   assert.equal(search.target, "TODO  ·  src")
 
   const edit = describeTool(tool("d", { tool: "Edit", state: { status: "completed", input: { file_path: "a.ts", old_string: "x", new_string: "y" } } }))
-  assert.deepEqual(edit.edit, { before: "x", after: "y" })
+  assert.deepEqual(edit.edits, [{ before: "x", after: "y" }])
 
   // No structured input: the ACP title is the description, unless it only repeats the tool name.
-  assert.equal(describeTool(tool("e", { tool: "Read", state: { status: "completed", title: "Read `src/app.ts`" } })).target, "Read src/app.ts")
+  assert.equal(describeTool(tool("e", { tool: "Read", state: { status: "completed", title: "Read `src/app.ts`" } })).target, "src/app.ts")
+  const codexRead = tool("r", { tool: "exec_command", kind: "read", state: { status: "completed", title: "Read file 'src/app.ts'" } })
+  assert.equal(describeTool(codexRead).target, "src/app.ts")
+  const codexSearch = describeTool(tool("s", { tool: "exec_command", kind: "search", state: { status: "completed", title: "Search for 'x' in src" } }))
+  assert.deepEqual([codexSearch.titleOnly, codexSearch.name], [true, "Search for 'x' in src"])
   assert.equal(describeTool(tool("f", { tool: "Read", state: { status: "completed", title: "Read" } })).target, "")
   // A harness with no tool name sends a sentence; it is shown as it is rather than behind a verb.
   assert.equal(describeTool(tool("g", { tool: "Run the linter", state: { status: "completed", title: "Run the linter" } })).titleOnly, true)
@@ -129,6 +133,41 @@ test("a structured harness failure becomes its message instead of reaching a str
 test("the Activity tool row coerces a harness error before rendering it", () => {
   const source = readFileSync(new URL("./components/activity-timeline.tsx", import.meta.url), "utf8")
   assert.match(source, /textValue\(part\.state\?\.error\)/)
-  assert.match(source, /const output = textValue\(part\.state\?\.error\) \|\| textValue\(part\.state\?\.output\)/)
+  assert.match(source, /const output = \(textValue\(part\.state\?\.error\) \|\| textValue\(part\.state\?\.output\)\)/)
   assert.doesNotMatch(source, /= (part\.)?state\?\.error \|\| /)
+})
+
+test("every harness's file change opens as the same diff", () => {
+  const pi = describeTool(tool("pi", { tool: "edit", state: { status: "completed", input: { path: "a.ts", edits: [{ oldText: "x", newText: "y" }] } } }))
+  assert.deepEqual([pi.path, pi.edits], ["a.ts", [{ before: "x", after: "y" }]])
+  const codex = describeTool(tool("cx", {
+    tool: "Edit files", kind: "edit",
+    state: { status: "completed", title: "Edit files", diffs: [{ path: "a.ts", before: "x", after: "y" }, { path: "b.ts", before: "", after: "z" }] }
+  }))
+  assert.equal(codex.target, "a.ts, b.ts")
+  assert.equal(codex.edits.length, 2)
+})
+
+test("a command is shown without the shell the harness ran it through", () => {
+  assert.equal(unwrapShell('"C:\\Program Files\\PowerShell\\pwsh.exe" -Command "git log --format=\\"%h\\""'), 'git log --format="%h"')
+  assert.equal(unwrapShell("/bin/bash -lc 'npm test'"), "npm test")
+  assert.equal(unwrapShell("bash scripts/run.sh -c 3"), "bash scripts/run.sh -c 3")
+  assert.equal(unwrapShell("git push -c x"), "git push -c x")
+})
+
+test("Codex's MCP calls, permission reviews and subagent events are named for what they are", () => {
+  const mcp = tool("m", { tool: "docs: search", kind: "execute", state: { status: "completed", title: "docs: search", input: { server: "docs", tool: "search", arguments: { query: "tls" } } } })
+  assert.deepEqual([toolKind(mcp), describeTool(mcp).name, describeTool(mcp).target], ["tool", "search", "tls"])
+  const review = tool("g", { tool: "Guardian Review", kind: "think", state: { status: "completed", title: "Guardian Review", input: { reviewId: "r", review: { status: "approved" } } } })
+  assert.equal(toolKind(review), "tool")
+  const agent = (id, thread, activityKind) => tool(id, { tool: "x", kind: "other", state: { status: "completed", input: { agentThreadId: thread, activityKind } } })
+  const summary = summarizeActivity([agent("1", "a", "started"), agent("2", "b", "started"), agent("3", "a", "interacted"), agent("4", "a", "completed")])
+  assert.equal(summary.counts.task, 2, "one subagent is one, however many events it has")
+})
+
+test("a harness notice is its own item and never decides what the turn is doing", () => {
+  const notice = { id: "n", type: "notice", title: "Stop hook", severity: "warning" }
+  assert.deepEqual(buildActivityTimeline([notice]).map((item) => item.kind), ["notice"])
+  const running = tool("t", { tool: "bash", state: { status: "running", input: { command: "a" } } })
+  assert.equal(liveStep([running, notice])?.kind, "tools")
 })

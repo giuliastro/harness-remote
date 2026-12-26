@@ -7,6 +7,10 @@
  *   - now      the last line (`.hr-live`), the only thing that moves. The step it names is nowhere
  *              else on screen until it is finished and takes its place in the work above.
  *
+ * The agent's words are what the reader came for; the rows are a record to open when needed. So the
+ * rows are set back - smaller, muted, regular weight - and come forward only under the pointer or
+ * once open. Only the live line is a step stronger, because it says what is happening.
+ *
  * Every row has one anatomy - icon, what, detail, time, chevron - and opens the same way: click it,
  * and what it holds appears under it. Colour means status only (now / failed); the kind of tool is
  * the glyph. Every colour is a `--td3-*` token so Light and Dark both hold.
@@ -66,6 +70,14 @@
   .hr-act-row:hover:not(:disabled) {
     background: var(--td3-control-hover);
   }
+
+  .hr-act-row:hover:not(:disabled) > .hr-act-row-label {
+    color: var(--td3-text-2);
+  }
+}
+
+.hr-act-row[aria-expanded="true"] > .hr-act-row-label {
+  color: var(--td3-text-2);
 }
 
 .hr-act-row:focus-visible,
@@ -82,20 +94,13 @@
   color: var(--td3-muted);
 }
 
-/* Only the kinds that change the machine get an accent: "this wrote something" is worth a glance,
-   "this read something" is not. */
-.hr-act-tool.kind-edit .hr-act-kind,
-.hr-act-tool.kind-run .hr-act-kind {
-  color: var(--td3-attention-text);
-}
-
 .hr-act-row-label {
   flex: none;
   max-width: 100%;
   overflow: hidden;
-  color: var(--td3-text-2);
+  color: var(--td3-muted);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 450;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -111,7 +116,7 @@
   min-width: 0;
   overflow: hidden;
   padding: 0;
-  color: var(--td3-muted);
+  color: var(--td3-muted-2);
   background: none;
   font-size: 12px;
   white-space: nowrap;
@@ -143,6 +148,7 @@
 .hr-act-group.is-open > .hr-act-group-row .hr-act-chevron,
 .hr-act-tool.is-open > .hr-act-tool-row .hr-act-chevron,
 .hr-act-thought.is-open > .hr-act-thought-row .hr-act-chevron,
+.hr-act-notice.is-open > .hr-act-notice-row .hr-act-chevron,
 .hr-live.is-open > .hr-live-row .hr-act-chevron {
   transform: rotate(180deg);
 }
@@ -170,7 +176,8 @@
 }
 
 .hr-live-row .hr-act-row-label {
-  color: var(--td3-text);
+  color: var(--td3-text-2);
+  font-weight: 550;
 }
 
 .hr-live-row .hr-act-duration {
@@ -251,6 +258,7 @@
 .hr-act-steps > *,
 .hr-act-group-body > *,
 .hr-act-tool,
+.hr-act-notice,
 .hr-act-thought {
   min-width: 0;
   max-width: 100%;
@@ -350,11 +358,15 @@
 }
 
 :is(.hr-activity, .hr-live) .hr-act-input {
-  color: var(--td3-text);
+  color: var(--td3-text-2);
 }
 
 .hr-activity .hr-act-output.is-error {
   border-color: var(--td3-red-border);
+}
+
+.hr-act-diff-path {
+  color: var(--td3-muted);
 }
 
 .hr-act-diff .is-del {

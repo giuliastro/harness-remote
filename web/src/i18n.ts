@@ -634,6 +634,9 @@ export type TranslationKey =
   | 'act.count.todo.one'
   | 'act.count.tool'
   | 'act.count.tool.one'
+  | 'act.count.notice'
+  | 'act.count.notice.one'
+  | 'act.hookReplaced'
   | 'act.verb.run.done'
   | 'act.verb.run.live'
   | 'act.verb.read.done'
@@ -1482,6 +1485,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.count.todo.one': '1 plan update',
     'act.count.tool': '{count} tool calls',
     'act.count.tool.one': '1 tool call',
+    'act.count.notice': '{count} notices',
+    'act.count.notice.one': '1 notice',
+    'act.hookReplaced': "A hook replaced the tool output",
     'act.verb.run.done': 'Ran',
     'act.verb.run.live': 'Running',
     'act.verb.read.done': 'Read',
@@ -2330,6 +2336,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.count.todo.one': '1 aggiornamento del piano',
     'act.count.tool': '{count} strumenti',
     'act.count.tool.one': '1 strumento',
+    'act.count.notice': '{count} avvisi',
+    'act.count.notice.one': '1 avviso',
+    'act.hookReplaced': "Un hook ha sostituito l'output dello strumento",
     'act.verb.run.done': 'Eseguito',
     'act.verb.run.live': 'In esecuzione',
     'act.verb.read.done': 'Letto',
@@ -3178,6 +3187,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.count.todo.one': '更新計畫 1 次',
     'act.count.tool': '{count} 個工具呼叫',
     'act.count.tool.one': '1 個工具呼叫',
+    'act.count.notice': '{count} 則通知',
+    'act.count.notice.one': '1 則通知',
+    'act.hookReplaced': "掛鉤取代了工具輸出",
     'act.verb.run.done': '執行',
     'act.verb.run.live': '正在執行',
     'act.verb.read.done': '讀取',
@@ -4026,6 +4038,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.count.todo.one': '更新计划 1 次',
     'act.count.tool': '{count} 个工具调用',
     'act.count.tool.one': '1 个工具调用',
+    'act.count.notice': '{count} 条通知',
+    'act.count.notice.one': '1 条通知',
+    'act.hookReplaced': "钩子替换了工具输出",
     'act.verb.run.done': '执行',
     'act.verb.run.live': '正在执行',
     'act.verb.read.done': '读取',
@@ -4874,6 +4889,9 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'act.count.todo.one': '1 atualização do plano',
     'act.count.tool': '{count} chamadas de ferramenta',
     'act.count.tool.one': '1 chamada de ferramenta',
+    'act.count.notice': '{count} avisos',
+    'act.count.notice.one': '1 aviso',
+    'act.hookReplaced': "Um hook substituiu a saída da ferramenta",
     'act.verb.run.done': 'Executou',
     'act.verb.run.live': 'Executando',
     'act.verb.read.done': 'Leu',

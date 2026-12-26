@@ -292,7 +292,8 @@ export class AcpClient extends EventEmitter {
     try {
       const initialized = await this.request("initialize", {
         protocolVersion: 1,
-        clientCapabilities: {},
+        // Without this, adapters write their own warnings and hook reports into the agent's reply.
+        clientCapabilities: { session: { notices: {} } },
         clientInfo: { name: "harness-remote-bridge", version: "0.1.7" }
       }, remaining("initialize"))
       this.#agentInfo = initialized.agentInfo

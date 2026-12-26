@@ -119,7 +119,7 @@ function contentParts(content, messageID, toolParts) {
         callID: item.id,
         state: {
           status: "incomplete",
-          input: item.arguments,
+          input: toolInput(item.arguments),
           title: typeof item.name === "string" ? item.name : undefined,
           time: {}
         }
@@ -129,6 +129,17 @@ function contentParts(content, messageID, toolParts) {
     }
   })
   return parts
+}
+
+/** The journal keeps a call's arguments as the JSON text the model wrote; the app reads fields. */
+function toolInput(value) {
+  if (typeof value !== "string") return value
+  try {
+    const parsed = JSON.parse(value)
+    return parsed && typeof parsed === "object" ? parsed : value
+  } catch {
+    return value
+  }
 }
 
 function toolResultText(content) {

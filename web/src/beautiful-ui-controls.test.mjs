@@ -52,15 +52,15 @@ test("a tool call reports its kind, its cost and a readable outcome", () => {
   assert.match(timeline, /t\("act\.status\.incomplete"\)/)
   assert.doesNotMatch(timeline, /"no result" : status/)
 
-  // Every kind the component can produce needs a glyph, and the two that mutate state are the only
-  // ones the stylesheet accents - colour stays reserved for status.
+  // Every kind the component can produce needs a glyph, and none is accented: colour stays
+  // reserved for status, and a row must not outshine the text around it.
   const kinds = ["read", "edit", "run", "search", "web", "task", "todo", "tool"]
   // Real SVG components, not unicode characters: a borrowed glyph inherits text metrics and renders
   // as a different shape per platform - on Android, as a box.
   for (const kind of kinds) assert.match(timeline, new RegExp(`${kind}: [A-Z][A-Za-z]*Icon`), `${kind} has no icon`)
   assert.doesNotMatch(timeline.match(/function ToolRow[\s\S]*?\n\}/)[0], /spinner/, "finished work never moves; only the live row does")
   assert.doesNotMatch(timeline, /TOOL_KIND_GLYPH/)
-  assert.match(activityCss, /\.hr-act-tool\.kind-edit \.hr-act-kind,\n\.hr-act-tool\.kind-run \.hr-act-kind/)
+  assert.doesNotMatch(activityCss, /\.kind-(edit|run)/)
 })
 
 test("a sub-second call and a missing timestamp show no clock at all", () => {
@@ -150,4 +150,11 @@ test("the preview never reaches a production bundle", () => {
   // out of the bundle, the APK and the desktop app. An added `rollupOptions.input` would change that.
   assert.doesNotMatch(read("../vite.config.ts"), /rollupOptions|input:/)
   assert.match(read("../controls-preview.html"), /src="\/src\/controls-preview\.ts"/)
+})
+
+test("what the agent did is set back from what it says", () => {
+  const label = activityCss.match(/\n\.hr-act-row-label \{[\s\S]*?\}/)[0]
+  assert.match(label, /color: var\(--td3-muted\)/)
+  assert.match(label, /font-weight: 450/)
+  assert.match(activityCss, /\.hr-act-row\[aria-expanded="true"\] > \.hr-act-row-label \{\n  color: var\(--td3-text-2\)/)
 })

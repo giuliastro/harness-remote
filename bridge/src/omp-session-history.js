@@ -3,6 +3,7 @@ import { access, readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
+import { toolDiffs } from "./acp-tool-content.js"
 
 /*
  * Read one OMP Session straight out of the journal OMP itself writes.
@@ -154,6 +155,11 @@ function branchMessages(branch, sessionID) {
       const output = toolResultText(message.content)
       part.state.status = message.isError === true ? "error" : "completed"
       if (output) part.state.output = output
+      // The edit tool's input is a patch script; what it did to which file is in the result.
+      const { path: file, oldText, newText } = message.details ?? {}
+      if (typeof file === "string" && (typeof oldText === "string" || typeof newText === "string")) {
+        part.state.diffs = toolDiffs({ content: [{ type: "diff", path: file, oldText, newText }] })
+      }
       part.state.time = { ...part.state.time, end: created }
       continue
     }

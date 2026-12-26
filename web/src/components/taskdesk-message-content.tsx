@@ -1,11 +1,12 @@
-import { useContext, useRef } from "react"
+import { useContext, useMemo, useRef } from "react"
+import { withReadableText } from "../agent-directives"
 import { isInternalProtocolPart } from "../activity-model"
 import { useActivityPreferences } from "../activity-preferences"
 import { groupConversationParts, type ConversationPartGroup } from "../conversation-parts"
 import { PaperclipIcon } from "../Icons"
 import type { MessageEnvelope, MessagePart } from "../types"
 import { liveStep } from "../activity-model"
-import { ActivitySection, LiveRow, LiveTurnContext, UnsupportedPart } from "./activity-timeline"
+import { ActivitySection, LiveRow, LiveTurnContext, NoticeRow, UnsupportedPart } from "./activity-timeline"
 import { CopyButton, Markdown } from "./message-markdown"
 
 type ContentGroupValue = Extract<ConversationPartGroup, { kind: "content" }>
@@ -102,10 +103,12 @@ function ContentGroup({ group, streaming = false }: { group: ContentGroupValue; 
     .filter((part) => part.type === "text" && typeof part.text === "string" && part.text.trim())
     .map((part) => part.text!.trim())
     .join("\n\n")
-  const other = group.parts.filter((part) => part.type !== "text" && !isInternalProtocolPart(part))
+  const notices = group.parts.filter((part) => part.type === "notice")
+  const other = group.parts.filter((part) => part.type !== "text" && part.type !== "notice" && !isInternalProtocolPart(part))
 
   return (
     <div className={`uw-message-content-group${streaming ? " is-streaming" : ""}`}>
+      {notices.map((part) => <NoticeRow part={part} key={part.id} />)}
       {text ? (
         <>
           <Markdown text={text} />
@@ -216,8 +219,9 @@ export function TaskDeskMessageContent({ message, live = false }: {
   /** The conversation is still waiting on this reply, even if its Run already reads as ended. */
   live?: boolean
 }) {
+  const parts = useMemo(() => message.info.role === "assistant" ? withReadableText(message.parts) : message.parts, [message])
   const reportedError = messageErrorText(message)
-  const hasFinalText = hasTerminalAssistantText(message.parts, reportedError)
+  const hasFinalText = hasTerminalAssistantText(parts, reportedError)
   // Preserve recovery semantics: an old/intermediate error must not replace a later real answer.
   // When there is no final answer, however, the native error is already authoritative even if the
   // Conversation runtime still says running for one reconciliation frame.
@@ -225,7 +229,7 @@ export function TaskDeskMessageContent({ message, live = false }: {
   const liveAssistant = message.info.role === "assistant"
     && (live || Boolean((message as TaskDeskEnvelope).taskdesk?.active))
     && !liveTurnFailed
-  const visibleParts = message.parts.filter((part) => {
+  const visibleParts = parts.filter((part) => {
     if (isInternalProtocolPart(part)) return false
     // Some native providers emit their terminal failure as both structured error metadata and a
     // normal assistant text chunk. That chunk is transport duplication, not model prose.
