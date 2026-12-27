@@ -4060,6 +4060,15 @@ export class AcpService {
     return true
   }
 
+  /**
+   * Whether live output still belongs to a turn that was stopped or timed out. The next prompt
+   * clears the Stop at once but is held until the agent closes that turn, so anything streamed
+   * meanwhile is the old reply's tail and must not open the new one.
+   */
+  #streamsStoppedTurn(sessionID) {
+    return this.#cancelledSessions.has(sessionID) || this.#turnsWaitingForPrevious.has(sessionID)
+  }
+
   #handleNotification({ method, params }) {
     if (method === "_harness_remote/pi_activity" && this.#historyLoader?.turnSettledSince) {
       const { sessionId, active } = params ?? {}
@@ -4134,7 +4143,7 @@ export class AcpService {
     // configuration warning. It is a part of its own, so it can never read as the agent's words.
     if (update.sessionUpdate === "notice") {
       if (replaying || typeof update.title !== "string" || !update.title.trim()) return
-      if (!this.#active.has(sessionId) || this.#cancelledSessions.has(sessionId)) return
+      if (!this.#active.has(sessionId) || this.#streamsStoppedTurn(sessionId)) return
       const message = this.#openAssistantMessage(sessionId, replaying)
       const text = typeof update.description === "string" ? update.description.trim() : ""
       const part = {
@@ -4152,7 +4161,7 @@ export class AcpService {
       return
     }
     if (update.sessionUpdate === "tool_call") {
-      if (!replaying && (!this.#active.has(sessionId) || this.#cancelledSessions.has(sessionId))) return
+      if (!replaying && (!this.#active.has(sessionId) || this.#streamsStoppedTurn(sessionId))) return
       const message = this.#openAssistantMessage(sessionId, replaying)
       const messageID = message.info.id
       // A reasoning part is closed by the part that follows it, but only the message-chunk path did
@@ -4226,12 +4235,12 @@ export class AcpService {
       : undefined
     if (!image && (update.content?.type !== "text" || !update.content.text)) return
     const role = update.sessionUpdate === "user_message_chunk" ? "user" : "assistant"
+    if (role === "assistant" && !replaying && this.#streamsStoppedTurn(sessionId)) return
     if (!replaying && role === "assistant" && !thought && (image || update.content.text?.trim())) {
       this.#turnResponseObserved.add(sessionId)
     }
     const partType = thought ? "reasoning" : image ? "file" : "text"
     // Acknowledgements only suppress a live echo of the prompt we just recorded;
-    if (role === "assistant" && !replaying && this.#cancelledSessions.has(sessionId)) return
     if (role === "assistant" && !replaying && !this.#active.has(sessionId) && !this.#promptedSessions.has(sessionId)) return
     if (role === "user" && !replaying && this.#isAcknowledgedPromptChunk(sessionId, update.content.text)) return
     if (role === "user" && !image && isHarnessInjectedText(update.content.text)) return
