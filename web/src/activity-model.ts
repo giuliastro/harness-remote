@@ -284,9 +284,36 @@ export function summarizeActivity(parts: MessagePart[]): ActivitySummary {
   return summary
 }
 
+/** One thought's text, however many chunks it streamed in. */
+export function thoughtText(parts: MessagePart[]): string {
+  return parts.map((part) => part.text?.trim() || "").filter(Boolean).join("\n\n")
+}
+
+const BOLD_HEADING = /^\*\*(.+?)\*\*:?$/
+const MARKDOWN_HEADING = /^#{1,4}\s+(.+?)\s*#*$/
+
+/**
+ * The titles a model gives its own reasoning. Codex and Claude reasoning summaries open each phase
+ * with a bold line ("**Inspecting the journal**"); that line says in four words what the paragraph
+ * under it says in forty, so it is the label a one-line row should carry. `which` picks the newest
+ * title (what the model is doing now) or the first one (what the finished thought was about). A
+ * title still streaming has no closing `**` yet and is not matched until it has one.
+ */
+export function reasoningHeading(text: string, which: "first" | "last" = "last"): string {
+  const lines = text.split(/\r?\n/)
+  const order = which === "last" ? lines.map((_, index) => lines.length - 1 - index) : lines.map((_, index) => index)
+  for (const index of order) {
+    const line = lines[index].trim()
+    const match = line.match(BOLD_HEADING) || line.match(MARKDOWN_HEADING)
+    const heading = match?.[1].replace(/[*_`]/g, "").trim()
+    if (heading && heading.length <= 100) return heading
+  }
+  return ""
+}
+
 export type CurrentStep =
   | { kind: "tool"; part: MessagePart }
-  | { kind: "thinking" }
+  | { kind: "thinking"; heading: string }
   | { kind: "writing" }
 
 /** What a live turn is doing right now, for the one line its collapsed header has room for. */
@@ -295,26 +322,32 @@ export function currentStep(parts: MessagePart[]): CurrentStep | null {
     const part = parts[index]
     if (isInternalProtocolPart(part)) continue
     if (part.type === "tool") return toolStatus(part) === "running" ? { kind: "tool", part } : null
-    if (part.type === "reasoning") return part.time?.end ? null : { kind: "thinking" }
+    if (part.type === "reasoning") {
+      if (part.time?.end) return null
+      // The thought that is streaming now: this chunk and the reasoning chunks directly before it.
+      let start = index
+      while (start > 0 && (parts[start - 1].type === "reasoning" || isInternalProtocolPart(parts[start - 1]))) start -= 1
+      const thought = parts.slice(start, index + 1).filter((candidate) => candidate.type === "reasoning")
+      return { kind: "thinking", heading: reasoningHeading(thoughtText(thought)) }
+    }
     if (part.type === "text") return hasText(part) ? { kind: "writing" } : null
     return null
   }
   return null
 }
 
-/** Latest readable live update, whether it arrived as narration or as reasoning. The caller passes
- *  only items allowed by the reader's reasoning preference. */
-export function latestActivityUpdate(items: ActivityItem[]): string {
+/**
+ * What a collapsed live section shows under its header: the agent's newest note and, when it has
+ * started thinking again since, that thought. The caller passes only items allowed by the reader's
+ * reasoning preference. A thought with no text yet adds nothing the header's "Thinking" does not
+ * already say, so it is left out.
+ */
+export function latestActivityTail(items: ActivityItem[]): ActivityItem[] {
+  let thought: ActivityItem | undefined
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]
-    if (item.kind === "note") {
-      const text = item.part.text?.trim()
-      if (text) return text
-    }
-    if (item.kind === "thought") {
-      const text = item.parts.map((part) => part.text?.trim() || "").filter(Boolean).join("\n\n")
-      if (text) return text
-    }
+    if (item.kind === "note") return thought ? [item, thought] : [item]
+    if (item.kind === "thought" && !thought && thoughtText(item.parts)) thought = item
   }
-  return ""
+  return thought ? [thought] : []
 }

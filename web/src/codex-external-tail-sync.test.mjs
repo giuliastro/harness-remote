@@ -85,9 +85,7 @@ test('a later Codex status refresh cannot fold an already displayed reply into W
       await registration.controller.loadMessagePage(config, sessionID, '/repo')
       const conversation = await registration.controller.refreshConversation(config, registration.conversation.id)
       const assistant = buildConversationTimeline(conversation, { [sessionID]: messages }, {}).at(-1)
-      const groups = groupConversationParts(assistant.parts, {
-        forceActivity: assistant.taskdesk.active, forceRunning: assistant.taskdesk.active
-      })
+      const groups = groupConversationParts(assistant.parts, { live: assistant.taskdesk.active })
       assert.deepEqual(groups.filter(group => group.kind === 'content').flatMap(group => group.parts.map(part => part.text)), ['the file is empty'], step)
     }
   } finally {

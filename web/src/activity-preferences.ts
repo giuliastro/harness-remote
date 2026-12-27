@@ -11,7 +11,9 @@ import { APP_PREFERENCES_CHANGED_EVENT, notifyPreferencesChanged } from "./appPr
  */
 export type LiveActivityMode = "latest" | "highlights" | "expanded" | "collapsed"
 export type FinishedActivityMode = "collapsed" | "highlights" | "expanded"
-export type ReasoningMode = "collapsed" | "expanded" | "hidden"
+/** `live` opens a thought while it streams and folds it to one line once it ends; `collapsed` keeps
+ *  it to one line throughout; `expanded` keeps every thought open; `hidden` drops reasoning. */
+export type ReasoningMode = "live" | "collapsed" | "expanded" | "hidden"
 
 export type ActivityPreferences = {
   live: LiveActivityMode
@@ -21,15 +23,17 @@ export type ActivityPreferences = {
 
 export const LIVE_ACTIVITY_MODES: LiveActivityMode[] = ["latest", "highlights", "expanded", "collapsed"]
 export const FINISHED_ACTIVITY_MODES: FinishedActivityMode[] = ["collapsed", "highlights", "expanded"]
-export const REASONING_MODES: ReasoningMode[] = ["collapsed", "expanded", "hidden"]
+export const REASONING_MODES: ReasoningMode[] = ["live", "collapsed", "expanded", "hidden"]
 
 export const DEFAULT_ACTIVITY_PREFERENCES: ActivityPreferences = {
   live: "latest",
   finished: "collapsed",
-  reasoning: "collapsed"
+  reasoning: "live"
 }
 
 export const ACTIVITY_PREFERENCES_STORAGE_KEY = "harness-remote.activity"
+/** Bumped when a saved choice needs reading differently. Version 2 added `reasoning: "live"`. */
+const ACTIVITY_PREFERENCES_VERSION = 2
 
 function pick<T extends string>(value: unknown, allowed: T[], fallback: T): T {
   return allowed.includes(value as T) ? value as T : fallback
@@ -38,10 +42,14 @@ function pick<T extends string>(value: unknown, allowed: T[], fallback: T): T {
 export function loadActivityPreferences(): ActivityPreferences {
   try {
     const saved = JSON.parse(localStorage.getItem(ACTIVITY_PREFERENCES_STORAGE_KEY) || "{}") as Record<string, unknown>
+    // Before version 2, "collapsed" was the default and the live view still streamed the newest
+    // thought in a clipped box, so readers saw reasoning while it happened. "live" is what that
+    // choice looked like; a version-2 "collapsed" is a deliberate choice and stays.
+    const legacyCollapsed = saved.v !== ACTIVITY_PREFERENCES_VERSION && saved.reasoning === "collapsed"
     return {
       live: pick(saved.live, LIVE_ACTIVITY_MODES, DEFAULT_ACTIVITY_PREFERENCES.live),
       finished: pick(saved.finished, FINISHED_ACTIVITY_MODES, DEFAULT_ACTIVITY_PREFERENCES.finished),
-      reasoning: pick(saved.reasoning, REASONING_MODES, DEFAULT_ACTIVITY_PREFERENCES.reasoning)
+      reasoning: legacyCollapsed ? "live" : pick(saved.reasoning, REASONING_MODES, DEFAULT_ACTIVITY_PREFERENCES.reasoning)
     }
   } catch {
     return { ...DEFAULT_ACTIVITY_PREFERENCES }
@@ -50,7 +58,7 @@ export function loadActivityPreferences(): ActivityPreferences {
 
 export function persistActivityPreferences(preferences: ActivityPreferences): void {
   try {
-    localStorage.setItem(ACTIVITY_PREFERENCES_STORAGE_KEY, JSON.stringify(preferences))
+    localStorage.setItem(ACTIVITY_PREFERENCES_STORAGE_KEY, JSON.stringify({ ...preferences, v: ACTIVITY_PREFERENCES_VERSION }))
   } catch {
     /* a private-mode browser keeps the choice for this page only */
   }

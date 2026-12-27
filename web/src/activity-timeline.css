@@ -5,7 +5,8 @@
  *   1. the agent's notes - its own account of what it is doing, set as prose;
  *   2. the summary line - what happened, in one row, always visible;
  *   3. tool rows - one line each, quiet unless they failed or are still running;
- *   4. reasoning - one muted line until opened.
+ *   4. reasoning - open while it streams (in a scrollable window, never clipped), one muted line
+ *      once it is done.
  *
  * Colour means status only (working / done / failed), never the kind of tool: the kind is the glyph.
  * Every colour is a `--td3-*` token so Light and Dark both hold. Loaded after the older conversation
@@ -529,19 +530,81 @@
   text-overflow: ellipsis;
 }
 
+/* A title the model gave its reasoning reads as a label, not as a clipped sentence. */
+.hr-act-thought-preview.is-heading {
+  color: var(--td3-text-2);
+  font-weight: 600;
+}
+
 .hr-act-thought.is-running .hr-act-thought-label {
   color: var(--td3-blue-text);
 }
 
 .hr-act-thought-body {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
   min-width: 0;
   margin: 2px 4px 8px 32px;
+}
+
+/* Long reasoning scrolls inside its own window; the window is a limit, never a clip. Its left rule
+   ties it to the row above, so a scrolled window still reads as part of that thought. */
+.hr-act-thought-scroll {
+  width: 100%;
+  min-width: 0;
+  padding-left: 11px;
+  border-left: 2px solid var(--td3-border-soft);
+}
+
+.hr-act-thought-scroll.is-capped {
+  max-height: min(42vh, 24em);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.hr-act-thought.is-running .hr-act-thought-scroll {
+  border-left-color: var(--td3-blue-border-soft);
+}
+
+/* Once scrolled, the top edge fades: the window has more above, and says so. */
+.hr-act-thought-scroll.is-capped.is-scrolled {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 1.6em);
+  mask-image: linear-gradient(to bottom, transparent 0, black 1.6em);
 }
 
 .hr-activity .hr-act-thought-body .uw-markdown {
   color: var(--td3-text-3);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
+}
+
+.hr-activity .hr-act-thought-body .uw-markdown strong {
+  color: var(--td3-text-2);
+}
+
+.hr-act-thought-more {
+  min-height: 24px;
+  margin-left: 11px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--td3-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hr-act-thought-more:hover {
+  color: var(--td3-text);
+  background: var(--td3-control-hover);
+}
+
+.hr-act-thought-more:focus-visible {
+  outline: 2px solid var(--td3-focus);
+  outline-offset: -2px;
 }
 
 /* --------------------------------------------- collapsed: highlights, latest */
@@ -577,24 +640,13 @@
 }
 
 
-/* The latest update grows from the bottom while it streams, so the clip keeps its newest lines and
-   fades the oldest ones out at the top. */
+/* The newest note and the thought in progress, in full, under a collapsed live header. */
 .hr-act-latest {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  max-height: 10.5em;
-  overflow: hidden;
-  padding: 0 8px 10px;
-}
-
-.hr-act-latest.is-clipped {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 2.4em);
-  mask-image: linear-gradient(to bottom, transparent 0, black 2.4em);
-}
-
-.hr-act-latest .hr-act-note {
-  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  padding: 0 8px 8px;
 }
 
 /* ------------------------------------------------------------------- touch */
@@ -608,6 +660,10 @@
   .hr-act-thought-row,
   .hr-activity-foot {
     min-height: 40px;
+  }
+
+  .hr-act-thought-more {
+    min-height: 34px;
   }
 
   .hr-activity-all {

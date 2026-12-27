@@ -46,18 +46,46 @@ test("plain assistant text with no technical activity remains normal conversatio
   assert.deepEqual(groups[0].parts.map((item) => item.id), ["text-1", "text-2"])
 })
 
-test("a live assistant turn keeps every streamed part inside one running Activity", () => {
+test("a live turn streams its answer in the body, grouped exactly as it will be once finished", () => {
   const parts = [
     part("text-1", "text", { text: "I found the file." }),
     part("reasoning", "reasoning", { text: "Checking the caller.", time: { start: 1, end: 2 } }),
     part("text-2", "text", { text: "This may become the final response." })
   ]
-  const groups = groupConversationParts(parts, { forceActivity: true, forceRunning: true })
+  const live = groupConversationParts(parts, { live: true })
+  const finished = groupConversationParts(parts)
 
-  assert.equal(groups.length, 1)
-  assert.equal(groups[0].kind, "activity")
-  assert.equal(groups[0].status, "running")
-  assert.deepEqual(groups[0].parts.map((item) => item.id), parts.map((item) => item.id))
+  assert.deepEqual(live.map((group) => group.kind), ["activity", "content"])
+  assert.equal(live[0].status, "running")
+  assert.deepEqual(live[0].parts.map((item) => item.id), ["text-1", "reasoning"])
+  assert.deepEqual(live[1].parts.map((item) => item.id), ["text-2"])
+  assert.deepEqual(finished.map((group) => group.parts.map((item) => item.id)), live.map((group) => group.parts.map((item) => item.id)),
+    "finishing the turn must not move any part")
+})
+
+test("text the agent wrote before going back to work becomes the newest note, in place", () => {
+  const before = groupConversationParts([
+    part("reasoning", "reasoning", { text: "Plan.", time: { start: 1, end: 2 } }),
+    part("text", "text", { text: "Running the tests now." })
+  ], { live: true })
+  const after = groupConversationParts([
+    part("reasoning", "reasoning", { text: "Plan.", time: { start: 1, end: 2 } }),
+    part("text", "text", { text: "Running the tests now." }),
+    part("tool", "tool", { tool: "Bash", state: { status: "running" } })
+  ], { live: true })
+
+  assert.deepEqual(before.map((group) => group.kind), ["activity", "content"])
+  assert.deepEqual(after.map((group) => group.kind), ["activity"])
+  assert.deepEqual(after[0].parts.map((item) => item.id), ["reasoning", "text", "tool"])
+})
+
+test("a live turn that has only written text still carries a Working header", () => {
+  const groups = groupConversationParts([part("text", "text", { text: "Short answer." })], { live: true })
+  assert.deepEqual(groups.map((group) => group.kind), ["activity", "content"])
+  assert.deepEqual(groups[0], { kind: "activity", parts: [], status: "running" })
+  assert.deepEqual(groupConversationParts([part("text", "text", { text: "Short answer." })]).map((group) => group.kind), ["content"])
+  assert.deepEqual(groupConversationParts([part("empty", "text", { text: "" })], { live: true }).map((group) => group.kind), ["content"],
+    "an empty envelope stays with the shared getting-started indicator")
 })
 
 test("a failed tool call stays local and does not mark successful Activity as failed", () => {
@@ -76,7 +104,7 @@ test("a confirmed reply stays visible while later activity starts and finishes",
   const answer = part("answer", "text", { text: "The answer already shown.", final: true })
   for (const active of [true, false]) {
     const later = part("later", "reasoning", { text: "Background work", time: active ? { start: 1 } : { start: 1, end: 2 } })
-    const groups = groupConversationParts([answer, later], { forceActivity: active, forceRunning: active })
+    const groups = groupConversationParts([answer, later], { live: active })
     assert.deepEqual(groups, [
       { kind: "content", parts: [answer] },
       { kind: "activity", parts: [later], status: active ? "running" : "completed" }
@@ -88,7 +116,7 @@ test("a live Activity remains working even when one tool has errored", () => {
   const groups = groupConversationParts([
     part("tool-1", "tool", { tool: "Shell", state: { status: "error", error: "command failed" } }),
     part("reasoning", "reasoning", { text: "Trying another approach.", time: { start: 1 } })
-  ], { forceActivity: true, forceRunning: true })
+  ], { live: true })
 
   assert.equal(groups[0].kind, "activity")
   assert.equal(groups[0].status, "running")

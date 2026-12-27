@@ -1,9 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
-  buildActivityTimeline, currentStep, describeTool, formatSpan, isThoughtRunning, latestActivityUpdate, spanMs, startedAt,
-  summarizeActivity, textValue, toolKind, toolStatus, type ActivityItem, type ToolKind
+  buildActivityTimeline, currentStep, describeTool, formatSpan, isThoughtRunning, latestActivityTail, reasoningHeading,
+  spanMs, startedAt, summarizeActivity, textValue, thoughtText, toolKind, toolStatus, type ActivityItem, type ToolKind
 } from "../activity-model"
-import type { ActivityPreferences } from "../activity-preferences"
+import type { ActivityPreferences, ReasoningMode } from "../activity-preferences"
 import type { ConversationPartGroup } from "../conversation-parts"
 import type { Translator } from "../i18n"
 import {
@@ -220,19 +220,91 @@ function StepList({ parts, command }: { parts: MessagePart[]; command: DetailCom
   )
 }
 
-function ThoughtRow({ parts, startOpen, command }: { parts: MessagePart[]; startOpen: boolean; command: DetailCommand }) {
+/** Within this distance of the end, a scrolled thought counts as following its newest line. */
+const THOUGHT_FOLLOW_PX = 24
+
+/**
+ * A thought's text, open. Long reasoning is held to a scrollable window rather than clipped: while it
+ * streams, the window follows its newest line unless the reader scrolls back inside it, and "Show
+ * all" lifts the limit. Nothing in it is ever out of reach.
+ */
+function ThoughtBody({ text, streaming }: { text: string; streaming: boolean }) {
+  const t = useTranslator()
+  const ref = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const [capped, setCapped] = useState(true)
+  const [overflowing, setOverflowing] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
+
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element || !capped) return
+    if (streaming && following.current) element.scrollTop = element.scrollHeight
+    const next = element.scrollHeight > element.clientHeight + 1
+    setOverflowing((current) => current === next ? current : next)
+  }, [text, capped, streaming])
+
+  return (
+    <div className="hr-act-thought-body">
+      <div
+        ref={ref}
+        className={`hr-act-thought-scroll${capped ? " is-capped" : ""}${capped && scrolled ? " is-scrolled" : ""}`}
+        onScroll={(event) => {
+          const element = event.currentTarget
+          following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= THOUGHT_FOLLOW_PX
+          const next = element.scrollTop > 2
+          setScrolled((current) => current === next ? current : next)
+        }}
+        onWheel={(event) => {
+          // Scrolling back through a thought is not scrolling away from the live transcript: keep
+          // the wheel from reaching the transcript's own follow logic while this window can move.
+          if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) event.stopPropagation()
+        }}
+      >
+        <Markdown text={text} />
+      </div>
+      {overflowing ? (
+        <button type="button" className="hr-act-thought-more" onClick={() => setCapped((value) => !value)}>
+          {capped ? t("act.showAll") : t("act.showLess")}
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * One stretch of reasoning. How it opens follows the reader's reasoning setting: `live` opens it
+ * while it streams and folds it to one line when it ends, `expanded` keeps it open, `collapsed`
+ * keeps it to one line. A thought the reader opened or closed by hand stays as they left it until
+ * the setting itself changes.
+ */
+function ThoughtRow({ parts, mode, command }: { parts: MessagePart[]; mode: ReasoningMode; command: DetailCommand }) {
   const t = useTranslator()
   const running = isThoughtRunning(parts)
-  const text = parts.map((part) => part.text?.trim() || "").filter(Boolean).join("\n\n")
-  const [open, setOpen] = useState(startOpen)
-  useEffect(() => setOpen(startOpen), [startOpen])
-  useDetailCommand(command, setOpen)
+  const text = thoughtText(parts)
+  const wantsOpen = mode === "expanded" || (mode === "live" && running)
+  const [open, setOpen] = useState(wantsOpen)
+  const touched = useRef(false)
+  const appliedMode = useRef(mode)
+  useEffect(() => {
+    if (appliedMode.current !== mode) {
+      appliedMode.current = mode
+      touched.current = false
+    }
+    if (!touched.current) setOpen(wantsOpen)
+  }, [wantsOpen, mode])
+  useDetailCommand(command, (next) => {
+    touched.current = true
+    setOpen(next)
+  })
   const duration = formatSpan(spanMs(parts))
   const label = running ? t("act.thinking") : duration ? t("act.thoughtFor", { duration }) : t("act.thought")
-  // While the model is still thinking, the end of the stream is the news; once it is done, the
-  // opening sentence is what says what the thought was about.
+  // A title the model gave its reasoning is the best one-line summary: the newest while it thinks,
+  // the first once it is done. Without one, the stream's end is the news while it runs and its
+  // opening sentence says what it was about afterwards.
+  const heading = reasoningHeading(text, running ? "last" : "first")
   const flat = text.replace(/\s+/g, " ").trim()
-  const preview = open || !flat ? "" : running ? flat.slice(-140) : flat.slice(0, 140)
+  const preview = heading || (open || !flat ? "" : running ? `…${flat.slice(-140)}` : flat.slice(0, 140))
 
   return (
     <div className={`hr-act-thought${running ? " is-running" : ""}${open ? " is-open" : ""}`}>
@@ -241,14 +313,17 @@ function ThoughtRow({ parts, startOpen, command }: { parts: MessagePart[]; start
         className="hr-act-thought-row"
         aria-expanded={text ? open : undefined}
         disabled={!text}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          touched.current = true
+          setOpen((value) => !value)
+        }}
       >
         <span className="hr-act-kind" aria-hidden="true">{running ? <span className="hr-act-spinner" /> : <SparkIcon size={13} />}</span>
         <span className="hr-act-thought-label">{label}</span>
-        {preview ? <span className="hr-act-thought-preview">{running ? "…" : ""}{preview}</span> : <span />}
+        {preview ? <span className={`hr-act-thought-preview${heading ? " is-heading" : ""}`}>{preview}</span> : <span />}
         {text ? <Chevron /> : <span className="hr-act-chevron" aria-hidden="true" />}
       </button>
-      {open && text ? <div className="hr-act-thought-body"><Markdown text={text} /></div> : null}
+      {open && text ? <ThoughtBody text={text} streaming={running} /> : null}
     </div>
   )
 }
@@ -259,16 +334,21 @@ const Note = memo(function Note({ part }: { part: MessagePart }) {
   return <div className="hr-act-note"><Markdown text={part.text || ""} /></div>
 }, (previous, next) => previous.part.text === next.part.text)
 
-/** The newest update, clipped to its last few lines; the fade marks the clip only when there is one. */
-const LatestUpdate = memo(function LatestUpdate({ text }: { text: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [clipped, setClipped] = useState(false)
-  useLayoutEffect(() => {
-    const element = ref.current
-    if (element) setClipped(element.scrollHeight > element.clientHeight + 1)
-  }, [text])
-  return <div className={`hr-act-latest${clipped ? " is-clipped" : ""}`} ref={ref}><div className="hr-act-note"><Markdown text={text} /></div></div>
-})
+/**
+ * A collapsed live section's view: the agent's newest note in full and the thought it is on now.
+ * Nothing here is clipped - a long thought scrolls inside its own window - so the newest update is
+ * always readable from its first word.
+ */
+function LatestTail({ items, mode }: { items: ActivityItem[]; mode: ReasoningMode }) {
+  if (!items.length) return null
+  return (
+    <div className="hr-act-latest">
+      {items.map((item) => item.kind === "note"
+        ? <Note part={item.part} key={item.id} />
+        : item.kind === "thought" ? <ThoughtRow parts={item.parts} mode={mode} command={null} key={item.id} /> : null)}
+    </div>
+  )
+}
 
 function visibleItems(parts: MessagePart[], preferences: ActivityPreferences): ActivityItem[] {
   const items = buildActivityTimeline(parts)
@@ -280,7 +360,7 @@ function Timeline({ items, preferences, command }: { items: ActivityItem[]; pref
     <div className="hr-act-timeline">
       {items.map((item) => {
         if (item.kind === "note") return <Note part={item.part} key={item.id} />
-        if (item.kind === "thought") return <ThoughtRow parts={item.parts} startOpen={preferences.reasoning === "expanded"} command={command} key={item.id} />
+        if (item.kind === "thought") return <ThoughtRow parts={item.parts} mode={preferences.reasoning} command={command} key={item.id} />
         if (item.kind === "steps") return <StepList parts={item.parts} command={command} key={item.id} />
         return <UnsupportedPart part={item.part} key={item.id} />
       })}
@@ -342,7 +422,14 @@ function summaryText(t: Translator, parts: MessagePart[]): string {
  * step. Open, the header sticks to the top of the transcript so collapsing is one click away however
  * far the steps have pushed it, and a second Collapse waits at the bottom.
  */
-export function ActivitySection({ group, preferences }: { group: ActivityGroupValue; preferences: ActivityPreferences }) {
+export function ActivitySection({ group, preferences, following, since }: {
+  group: ActivityGroupValue
+  preferences: ActivityPreferences
+  /** A live turn's parts after this section - the answer being written - for the header's step. */
+  following?: MessagePart[]
+  /** When the live turn began, for its clock before any part carries a time of its own. */
+  since?: number
+}) {
   const t = useTranslator()
   const running = group.status === "running"
   const failed = group.status === "error"
@@ -365,12 +452,12 @@ export function ActivitySection({ group, preferences }: { group: ActivityGroupVa
   }, [defaultOpen, preferencesKey])
 
   const items = visibleItems(group.parts, preferences)
-  const elapsed = useElapsed(startedAt(group.parts), running)
+  const elapsed = useElapsed(startedAt(group.parts) ?? since, running)
   const duration = formatSpan(summarizeActivity(group.parts).durationMs)
   const counts = summaryText(t, group.parts)
-  const step = running ? currentStep(group.parts) : null
+  const step = running ? currentStep(following?.length ? [...group.parts, ...following] : group.parts) : null
   const stepText = !step ? ""
-    : step.kind === "thinking" ? t("act.thinking")
+    : step.kind === "thinking" ? step.heading || t("act.thinking")
       : step.kind === "writing" ? t("act.writing")
         : (() => {
             const description = describeTool(step.part)
@@ -384,7 +471,7 @@ export function ActivitySection({ group, preferences }: { group: ActivityGroupVa
   const collapsedView = running
     ? preferences.live === "latest" || preferences.live === "highlights" ? preferences.live : "none"
     : preferences.finished === "highlights" ? "highlights" : "none"
-  const latest = collapsedView === "latest" ? latestActivityUpdate(items) : ""
+  const latest = collapsedView === "latest" ? latestActivityTail(items) : []
   const expandable = items.length > 0
   const detailed = items.some((item) => item.kind === "steps" || item.kind === "thought")
 
@@ -438,9 +525,9 @@ export function ActivitySection({ group, preferences }: { group: ActivityGroupVa
       ) : null}
       {open ? null : collapsedView === "highlights" ? (
         <Highlights items={items} running={running} onOpen={() => toggle(true)} />
-      ) : latest ? (
-        <LatestUpdate text={latest} />
-      ) : null}
+      ) : (
+        <LatestTail items={latest} mode={preferences.reasoning} />
+      )}
     </section>
   )
 }
