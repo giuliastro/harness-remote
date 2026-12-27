@@ -4,7 +4,7 @@ import { unwrapPayload } from "./machinePayload"
 import { MachineHttpError } from "./machine-request-error"
 import { authHeader, hasCredentials, machineBaseUrl } from "./serverConfig"
 import type { AttachmentPart } from "./attachments"
-import type { BackendKind, ModelOption, ModelSelection, ServerConfig } from "./types"
+import { isBackendKind, type ModelOption, type ModelSelection, type ServerConfig } from "./types"
 
 const BROWSER_MACHINE_REQUEST_TIMEOUT_MS = 12_000
 const LIST_STALE_GRACE_MS = 45_000
@@ -182,16 +182,15 @@ function modelScopeKey(scope: AgentModelScope): string {
   return "default"
 }
 
-const AGENT_BACKENDS = new Set<BackendKind>(["opencode", "opencode2", "omp", "pi", "claude", "codex", "copilot", "mimo", "deepseek", "antigravity"])
-
 /**
  * Model membership belongs to the selected harness, not to the machine profile that happened to
  * open the workspace. Keep the agent path and desktop routing identity coherent at this shared
  * boundary so every picker call addresses the same harness on a multi-harness machine.
  */
 export function modelCatalogConfig(config: ServerConfig, agentId: string): ServerConfig {
-  const candidate = agentId as BackendKind
-  const backend = AGENT_BACKENDS.has(candidate) ? candidate : config.backend
+  // The daemon is the authority on which harnesses exist, so the selected agent's id is the
+  // backend. A malformed id cannot name one and keeps the profile's own backend.
+  const backend = isBackendKind(agentId) ? agentId : config.backend
   return { ...config, agentId, backend }
 }
 

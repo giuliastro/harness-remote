@@ -21,7 +21,9 @@ test("TaskDesk desktop live events follow the selected daemon agent", () => {
 
 test("desktop event routing validates the renderer supplied route", () => {
   const transport = readFileSync(new URL("../electron/event-transport.ts", import.meta.url), "utf8")
-  assert.match(transport, /EVENT_BACKENDS/)
+  // The daemon is the authority on which harnesses exist, so the backend is checked for being a
+  // well-formed id (isBackendKind) rather than membership in a list this client ships with.
+  assert.match(transport, /isBackendKind\(options\.backend\)/)
   assert.match(transport, /Event subscription backend is invalid/)
   assert.match(transport, /\^\[A-Za-z0-9\._-\]\+\$/)
   assert.match(transport, /Event subscription agent is invalid/)

@@ -14,7 +14,7 @@ import {
 import type { NativeSessionSurfaceTarget } from "../native-session-discovery"
 import type { NativeSessionRouteMachine } from "../native-session-routing"
 import { taskClient, type AgentModelScope } from "../taskClient"
-import type { BackendKind, MachineAgentHost, ModelOption, ModelSelection, ServerConfig } from "../types"
+import { isBackendKind, type MachineAgentHost, type ModelOption, type ModelSelection, type ServerConfig } from "../types"
 import { ModelPicker, modelOptionKey } from "./model-picker"
 
 const ROUTE_MODEL_SCOPE: AgentModelScope = {}
@@ -28,16 +28,10 @@ type Props = {
   onConnectionIssue?: () => void
 }
 
-function supportedBackend(value: string | undefined, fallback: BackendKind): BackendKind {
-  return value === "opencode" || value === "opencode2" || value === "omp" || value === "pi" || value === "claude" || value === "codex" || value === "copilot" || value === "mimo" || value === "deepseek" || value === "antigravity"
-    ? value
-    : fallback
-}
-
 function configForAgent(base: ServerConfig, agent: MachineAgentHost): ServerConfig {
   return {
     ...base,
-    backend: supportedBackend(agent.backend, base.backend),
+    backend: isBackendKind(agent.backend) ? agent.backend : base.backend,
     agentId: agent.id
   }
 }
