@@ -5,7 +5,10 @@ coding-agent Sessions. It discovers the machines, Projects and harness capabilit
 exist, then lets users observe and continue work from web, desktop or Android. OpenCode, Oh My Pi
 (OMP), PI, Claude Code and Codex CLI are supported today. Adding a harness should mean adding a
 profile/adapter entry and its documented capability contract, never a special case threaded through
-the product.
+the product. A harness that this repository does not ship needs no change here at all: it is a JSON
+file on the user's machine, see "Add an ACP harness that Harness Remote does not ship" in
+`REFERENCE.md`. Add a profile to `bridge/src/harness-profiles.js` when Harness Remote owns the
+integration, and keep the two on the same contract (`defineAcpProvider`).
 
 This document is long on purpose. Read the section that matches what you are touching, or all of it
 if you are having an agent do the work.
