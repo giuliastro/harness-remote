@@ -4,11 +4,11 @@ import { HttpAgentModelCatalog } from "./agent-model-catalog.js"
 import { createAcpProviderRuntime, resolveAcpProviderIDs, resolveAcpProviderLaunch } from "./acp-provider-runtime.js"
 import { ApprovalDecisionStore } from "./approval-decision-store.js"
 import { createApprovalDecisionServer } from "./approval-decision-server.js"
-import { parseConfig, usage as bridgeUsage } from "./config.js"
+import { parseConfig, registerExternalProvidersFromArguments, usage as bridgeUsage } from "./config.js"
 import { ensureRuntimeExecutablePath } from "./executable-path.js"
 import { openCodeCapabilityContract } from "./harness-capability-contract.js"
 import { createHarnessLogWriter } from "./harness-log.js"
-import { harnessProfile } from "./harness-profiles.js"
+import { harnessProfile, loadExternalAcpProvidersFromState } from "./harness-profiles.js"
 import { canListen, canListenForBind, harnessPortUnavailableMessage, resolveLaunchPlan } from "./launcher.js"
 import { loadMachineIdentity } from "./machine-registry.js"
 import { MachineDaemon, createMachineDaemonServer } from "./machine-daemon.js"
@@ -30,6 +30,9 @@ function parsePort(value, option) {
 }
 
 export function parseDaemonOptions(args, environment = process.env, detect = resolveLaunchPlan) {
+  // An external harness (see external-acp-providers.js) must be known before the daemon works out
+  // which harnesses this machine has, or an installed one is never detected.
+  registerExternalProvidersFromArguments(args, environment)
   const bridgeArgs = []
   const options = {
     openCode: true,
@@ -136,6 +139,10 @@ async function main() {
   if (openCode) await ensureOpenCodePortAvailable({ port: openCodePort, host: openCodeHost })
 
   const identity = await loadMachineIdentity(config.stateDirectory)
+  // Harnesses installed outside this repository (see external-acp-providers.js). Loading them
+  // here, after the options are parsed, is what lets the daemon host one as its primary or as a
+  // managed agent next to the built-in harnesses.
+  await loadExternalAcpProvidersFromState(config.stateDirectory)
   const daemon = new MachineDaemon(identity)
   const primaryProfile = harnessProfile(config.backend)
   const acpHosts = new Map()

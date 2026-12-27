@@ -1,6 +1,7 @@
 import { homedir } from "node:os"
 import path from "node:path"
-import { harnessProfile, listAcpProviderProfiles, resolveAcpLaunch } from "./harness-profiles.js"
+import { builtinAcpProviderIDs, harnessProfile, listAcpProviderProfiles, registerExternalAcpProviders, resolveAcpLaunch } from "./harness-profiles.js"
+import { externalAcpProviderDirectory, readExternalAcpProviderFiles } from "./external-acp-providers.js"
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"])
 
@@ -36,6 +37,21 @@ function parseBackend(value) {
   return harnessProfile(value).id
 }
 
+/**
+ * `--backend <id>` must resolve an external harness (see `external-acp-providers.js`), and the
+ * state directory that holds it is itself an option. Option parsing is synchronous, so the
+ * directory is read here synchronously, once, before the first backend lookup. The daemon loads
+ * the same providers again asynchronously at startup; registering a provider twice is a no-op.
+ */
+export function registerExternalProvidersFromArguments(args, environment) {
+  let stateDirectory = environmentValue(environment, "STATE_DIR")
+  for (let index = 0; index + 1 < args.length; index += 1) {
+    if (args[index] === "--state-dir") stateDirectory = args[index + 1]
+  }
+  if (!stateDirectory) return
+  registerExternalAcpProviders(readExternalAcpProviderFiles(externalAcpProviderDirectory(stateDirectory), { reservedIDs: builtinAcpProviderIDs() }))
+}
+
 function parseNonNegativeInteger(value, name) {
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < 0) throw new Error(`${name} must be a non-negative integer`)
@@ -49,6 +65,7 @@ function environmentValue(environment, name) {
 
 
 export function parseConfig(args, environment = process.env, { resolveLaunch = resolveAcpLaunch } = {}) {
+  registerExternalProvidersFromArguments(args, environment)
   const backend = parseBackend(environmentValue(environment, "BACKEND") ?? "omp")
   const profile = harnessProfile(backend)
   const launch = resolveLaunch(profile)
