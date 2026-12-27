@@ -27,11 +27,14 @@ export function discoverOpenCodeExecutables(options = {}) {
   const find = options.find ?? ((name) => findExecutable(name, options))
   const readVersion = options.readVersion ?? ((command) => readOpenCodeVersion(command, options))
   const { platform = process.platform, environment = process.env, exists = existsSync } = options
+  // OpenCode Desktop ships its CLI beside the app; earlier releases kept it under `resources`.
   const desktopCommand = platform === "win32" && environment.LOCALAPPDATA
-    ? path.join(environment.LOCALAPPDATA, "Programs", "OpenCode", "resources", "opencode-cli.exe")
+    ? [[], ["resources"]]
+      .map((folder) => path.join(environment.LOCALAPPDATA, "Programs", "OpenCode", ...folder, "opencode-cli.exe"))
+      .find((command) => exists(command))
     : null
   const candidates = COMMANDS.map((name) => ({ name, command: find(name) }))
-  if (desktopCommand && exists(desktopCommand)) {
+  if (desktopCommand) {
     candidates.push({ name: "opencode-cli", command: desktopCommand })
   }
   const seen = new Set()
