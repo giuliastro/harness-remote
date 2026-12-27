@@ -26,8 +26,7 @@ const read = (name) => readFileSync(path.join(here, name), "utf8").replace(/\r\n
 const content = read("components/taskdesk-message-content.tsx")
 const markdown = read("components/message-markdown.tsx")
 const timeline = read("components/activity-timeline.tsx")
-const conversationCss = read("taskdesk-conversation.css")
-const mobileParity = read("v3-mobile.css")
+const conversationCss = read("chat.css")
 const clipboard = read("clipboard.ts")
 const conversation = read("components/taskdesk-conversation.tsx")
 const messageContent = read("components/taskdesk-message-content.tsx")
@@ -78,17 +77,20 @@ test("copy is reachable with a thumb, not only a mouse", () => {
   assert.ok(desktop, "the copy button must be sized explicitly")
   assert.ok(Number(desktop[0].match(/min-height: (\d+)px/)[1]) >= 28)
 
-  const touch = mobileParity.match(/\.uw-copy-button \{[^}]*\}/)
+  // Phones raise it through the conversation's copy-size token, which the copy button reads.
+  const touch = conversationCss.match(/@media \(max-width: 780px\)[^{]*\{\s*\.tdw-work-thread-conversation \{\s*--chat-copy-size: (\d+)px;/)
   assert.ok(touch, "mobile must raise the target")
-  assert.ok(Number(touch[0].match(/min-height: (\d+)px/)[1]) >= 40, "a touch target below 40px is too small")
+  assert.ok(Number(touch[1]) >= 40, "a touch target below 40px is too small")
+  assert.match(conversationCss, /\.uw-copy-button[^{]*\{[^}]*min-height: var\(--chat-copy-size\);/)
 })
 
 test("code blocks stay outside the reading measure", () => {
   // The copy button is positioned against a wrapper. That wrapper must not inherit the prose cap, or
   // restoring copy would silently narrow every code block in the transcript.
   assert.match(conversationCss, /\.tdw-work-thread-conversation \.uw-code-block \{[^}]*position: relative;/)
-  const measured = conversationCss.match(/\.tdw-work-thread-conversation \.uw-markdown > p,[\s\S]*?\n\}/)[0]
-  assert.doesNotMatch(measured, /uw-code-block|> pre|> table/)
+  const measured = conversationCss.match(/\.tdw-work-thread-conversation \.uw-markdown > :is\([^)]*\) \{[^}]*\}/)[0]
+  assert.match(measured, /max-width: var\(--hr-chat-measure\)/)
+  assert.doesNotMatch(measured, /uw-code-block|pre|table/)
 })
 
 test("Session-first restores capability-gated image attachments without reviving the 2.x shell", () => {

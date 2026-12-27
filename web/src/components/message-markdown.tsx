@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ComponentProps } from "react"
+import { createContext, memo, useContext, useDeferredValue, useEffect, useState, type ComponentProps } from "react"
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { copyToClipboard } from "../clipboard"
@@ -110,10 +110,65 @@ export const MARKDOWN_COMPONENTS: Components = {
   }
 }
 
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const LIST_ITEM = /^ {0,3}([-*+]|\d{1,9}[.)])(\s|$)/
+
+/**
+ * Split Markdown into top-level blocks that parse the same apart as together, so a streaming reply
+ * re-parses only the block still growing instead of the whole text on every token.
+ *
+ * A split is made only where it cannot change the meaning: at a blank line outside a fenced code
+ * block, before a line that starts at the margin and does not continue a list. An indented line
+ * after a blank line may be a list item's next paragraph (or indented code), and a list marker may
+ * be the next item of a loose list, so both stay with the block above. Reference-style link
+ * definitions apply across the whole document; text that has one is not split at all.
+ */
+export function splitMarkdownBlocks(text: string): string[] {
+  if (/^ {0,3}\[[^\]]+\]:\s/m.test(text)) return [text]
+  const lines = text.split("\n")
+  const blocks: string[] = []
+  let current: string[] = []
+  let fence = ""
+  let blankBefore = false
+  for (const line of lines) {
+    const opener = line.match(FENCE)?.[1]
+    if (fence) {
+      if (opener && opener[0] === fence[0] && opener.length >= fence.length && !line.trim().slice(opener.length).trim()) fence = ""
+      current.push(line)
+      continue
+    }
+    if (!line.trim()) {
+      blankBefore = true
+      current.push(line)
+      continue
+    }
+    const atMargin = !/^\s/.test(line)
+    if (blankBefore && atMargin && !LIST_ITEM.test(line) && current.some((candidate) => candidate.trim())) {
+      blocks.push(current.join("\n"))
+      current = []
+    }
+    blankBefore = false
+    if (opener) fence = opener
+    current.push(line)
+  }
+  if (current.length) blocks.push(current.join("\n"))
+  return blocks
+}
+
+/** One parsed block. Memoised on its text: a finished block never parses again. ReactMarkdown adds
+ *  no wrapper element, so the blocks' elements are siblings exactly as one parse would make them. */
+const MarkdownBlock = memo(function MarkdownBlock({ text }: { text: string }) {
+  return <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{text}</ReactMarkdown>
+})
+
 export function Markdown({ text }: { text: string }) {
+  // Streaming text changes on every token; deferring it lets React finish a frame (scrolling, the
+  // composer) before it re-renders the reply, instead of blocking input on a parse.
+  const deferred = useDeferredValue(text)
+  const blocks = splitMarkdownBlocks(deferred)
   return (
     <div className="uw-markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{text}</ReactMarkdown>
+      {blocks.map((block, index) => <MarkdownBlock text={block} key={index} />)}
     </div>
   )
 }

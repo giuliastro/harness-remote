@@ -778,6 +778,7 @@ test("a stopped turn's late output never opens the next prompt's reply", async (
     late({ sessionUpdate: "agent_thought_chunk", messageId: "old", content: { type: "text", text: "late thought" } })
     late({ sessionUpdate: "agent_message_chunk", messageId: "old", content: { type: "text", text: "late text" } })
     late({ sessionUpdate: "tool_call", toolCallId: "late-tool", title: "late tool", status: "in_progress" })
+    late({ sessionUpdate: "notice", severity: "warning", title: "late notice" })
 
     acp.releaseTurn()
     await Promise.race([secondStarted, new Promise((resolve) => setTimeout(resolve, 2000))])
@@ -785,7 +786,7 @@ test("a stopped turn's late output never opens the next prompt's reply", async (
     await waitForIdle(bridge.baseURL, "session-1")
     const messages = await readJSON(bridge.baseURL, "/session/session-1/message")
     const reply = messages.slice(messages.findIndex((message) => message.parts[0]?.text === "second") + 1)
-    assert.deepEqual(reply.flatMap((message) => message.parts.map((part) => part.text ?? part.tool)), ["reply to second"])
+    assert.deepEqual(reply.flatMap((message) => message.parts.map((part) => part.title ?? part.text ?? part.tool)), ["reply to second"])
   } finally {
     acp.releaseTurn()
     acp.releaseTurn()

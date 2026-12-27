@@ -5,8 +5,7 @@ export type ConversationPartGroup =
   | { kind: "activity"; parts: MessagePart[]; status: "running" | "completed" | "error" }
 
 export type ConversationGroupingOptions = {
-  /** The turn is still running: its Activity reads as Working whatever its parts say, and a turn
-   *  that has produced only text so far still gets a (Working) Activity header above it. */
+  /** The turn is still running: its Activity is running whatever its parts say. */
   live?: boolean
 }
 
@@ -52,7 +51,17 @@ export function groupConversationParts(parts: MessagePart[], options: Conversati
     const part = parts[index]
     const finalText = part.type === "text" && part.final === true
     const workingText = part.type === "text" && lastActivity >= 0 && index < lastActivity
-    const kind = !finalText && (isConversationActivityPart(part) || workingText) ? "activity" : "content"
+    // A notice is about the work, so it sits with it. It never makes the text before it narration: a
+    // hook that reports after the answer must not fold the answer away.
+    if (part.type === "notice") {
+      const activity = [...groups].reverse().find((group) => group.kind === "activity")
+      if (activity) {
+        activity.parts.push(part)
+        continue
+      }
+    }
+    const workingNotice = part.type === "notice" && index < lastActivity
+    const kind = !finalText && (isConversationActivityPart(part) || workingText || workingNotice) ? "activity" : "content"
     const previous = groups[groups.length - 1]
 
     if (previous?.kind === kind) {
@@ -63,13 +72,6 @@ export function groupConversationParts(parts: MessagePart[], options: Conversati
 
     if (kind === "activity") groups.push({ kind, parts: [part], status: activityStatus([part], options.live) })
     else groups.push({ kind, parts: [part] })
-  }
-
-  // A live turn always carries a Working header: before its first tool or thought, the header is the
-  // only thing that says the reply is still being written.
-  const hasText = parts.some((part) => part.type === "text" && Boolean(part.text?.trim()))
-  if (options.live && hasText && !groups.some((group) => group.kind === "activity")) {
-    groups.unshift({ kind: "activity", parts: [], status: "running" })
   }
 
   return groups

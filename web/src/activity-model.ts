@@ -23,6 +23,7 @@ export type ActivityItem =
   | { kind: "note"; id: string; part: MessagePart }
   | { kind: "thought"; id: string; parts: MessagePart[] }
   | { kind: "steps"; id: string; parts: MessagePart[] }
+  | { kind: "notice"; id: string; part: MessagePart }
   | { kind: "other"; id: string; part: MessagePart }
 
 const INTERNAL_PROTOCOL_PARTS = new Set(["step-start", "step-finish", "snapshot", "patch"])
@@ -60,14 +61,14 @@ export function buildActivityTimeline(parts: MessagePart[]): ActivityItem[] {
       if (hasText(part)) items.push({ kind: "note", id: `note:${part.id}`, part })
       continue
     }
-    items.push({ kind: "other", id: `other:${part.id}`, part })
+    items.push({ kind: part.type === "notice" ? "notice" : "other", id: `${part.type}:${part.id}`, part })
   }
   return items
 }
 
 const TOOL_KIND_PATTERNS: Array<[ToolKind, RegExp]> = [
   ["todo", /(^|[\s_-])(todo\w*|update_plan|plan)($|[\s_-])/],
-  ["run", /(^|[\s_-])(bash|shell|exec\w*|run|terminal|command|process|powershell|cmd)($|[\s_-])/],
+  ["run", /(^|[\s_-])(bash|shell|exec\w*|run|terminal|command|process|powershell|pwsh|cmd)($|[\s_-])/],
   ["edit", /(^|[\s_-])(write|edit|notebook\w*|multiedit|patch|apply\w*|create|append|replace|str_replace\w*|delete|move|rename)($|[\s_-])/],
   ["read", /(^|[\s_-])(read\w*|cat|view|open|list|ls|tree)($|[\s_-])/],
   ["search", /(^|[\s_-])(grep|glob|search|find|rg|lookup|codesearch)($|[\s_-])/],
@@ -95,6 +96,10 @@ const ACP_KINDS: Record<string, ToolKind> = {
  * shell call is the command line, where "git diff | cat" would otherwise read as a file read.
  */
 export function toolKind(part: MessagePart): ToolKind {
+  // Codex calls every MCP call an execution and every permission review a thought. Neither is a
+  // command it ran or a subagent it started.
+  if (mcpCall(part) || isPermissionReview(part)) return "tool"
+  if (subagentThread(part)) return "task"
   const acp = typeof part.kind === "string" ? ACP_KINDS[part.kind] : undefined
   if (acp) return acp
   const title = part.state?.title
@@ -109,6 +114,39 @@ export function toolKind(part: MessagePart): ToolKind {
   if ("url" in input) return "web"
   if ("file_path" in input || "filePath" in input) return "content" in input ? "edit" : "read"
   return kindFromName(part.tool || title)
+}
+
+function toolInput(part: MessagePart): Record<string, unknown> {
+  return (part.state?.input && typeof part.state.input === "object" ? part.state.input : {}) as Record<string, unknown>
+}
+
+function mcpCall(part: MessagePart): { server: string; tool: string; input: Record<string, unknown> } | null {
+  const { server, tool, arguments: args } = toolInput(part)
+  if (typeof server !== "string" || typeof tool !== "string") return null
+  return { server, tool, input: args && typeof args === "object" ? args as Record<string, unknown> : {} }
+}
+
+function isPermissionReview(part: MessagePart): boolean {
+  const input = toolInput(part)
+  return typeof input.reviewId === "string" && Boolean(input.review)
+}
+
+/** Codex reports each start, message and end of a subagent as a call; the thread says which one. */
+function subagentThread(part: MessagePart): string {
+  const { agentThreadId, activityKind } = toolInput(part)
+  return typeof agentThreadId === "string" && typeof activityKind === "string" ? agentThreadId : ""
+}
+
+const SHELL_WRAPPER = /^\s*(?:"[^"\n]*?|[^\s"]*?)\b(?:pwsh|powershell|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:-(?:NoProfile|NoLogo|NonInteractive)\s+)*(?:-Command|-l?c|\/c)\s+([\s\S]+)$/i
+
+/** The command itself, without the shell a harness ran it through: that is the same on every row. */
+export function unwrapShell(command: string): string {
+  const inner = command.match(SHELL_WRAPPER)?.[1].trim()
+  if (!inner) return command
+  const quote = inner[0]
+  if (inner.length < 2 || (quote !== '"' && quote !== "'") || !inner.endsWith(quote)) return inner
+  const body = inner.slice(1, -1)
+  return quote === '"' ? body.replace(/\\(["\\$`])/g, "$1") : body
 }
 
 function inputString(input: Record<string, unknown>, keys: string[]): string {
@@ -170,20 +208,45 @@ export type ToolDescription = {
   /** The full command, for the expanded view; empty when it adds nothing to `target`. */
   command: string
   path: string
-  edit?: { before: string; after: string }
+  edits: Array<{ path?: string; before: string; after: string }>
 }
+
+/** The changes a call made, wherever its harness put them: beside the input (Codex), as a list in it
+ *  (PI), or as a single pair of strings (Claude, OpenCode). */
+function toolEdits(part: MessagePart, input: Record<string, unknown>): ToolDescription["edits"] {
+  if (part.state?.diffs?.length) return part.state.diffs
+  if (Array.isArray(input.edits)) {
+    return input.edits.flatMap((edit) => {
+      if (!edit || typeof edit !== "object") return []
+      const before = inputString(edit as Record<string, unknown>, OLD_TEXT_KEYS)
+      const after = inputString(edit as Record<string, unknown>, NEW_TEXT_KEYS)
+      return before || after ? [{ before, after }] : []
+    })
+  }
+  const before = inputString(input, OLD_TEXT_KEYS)
+  const after = inputString(input, [...NEW_TEXT_KEYS, "content"])
+  return before || after ? [{ before, after }] : []
+}
+
+const OLD_TEXT_KEYS = ["oldString", "old_string", "old_str", "oldText", "old_text"]
+const NEW_TEXT_KEYS = ["newString", "new_string", "new_str", "newText", "new_text"]
 
 export function describeTool(part: MessagePart): ToolDescription {
   const state = part.state
-  const input = (state?.input && typeof state.input === "object" ? state.input : {}) as Record<string, unknown>
-  const name = (part.tool || state?.title || "tool").trim()
-  const title = unquote((state?.title || "").trim())
+  const mcp = mcpCall(part)
+  const input = mcp?.input ?? toolInput(part)
+  // A tool called "js" says nothing without the server it belongs to.
+  const name = (mcp ? (mcp.tool.length > 3 ? mcp.tool : `${mcp.server}: ${mcp.tool}`) : part.tool || state?.title || "tool").trim()
+  const title = unquote(unwrapShell((state?.title || "").trim()))
   const kind = toolKind(part)
-  const command = inputString(input, ["command", "cmd", "script"])
+  const command = unwrapShell(inputString(input, ["command", "cmd", "script", "code"]))
+  const edits = kind === "edit" ? toolEdits(part, input) : []
+  const editedPaths = [...new Set(edits.flatMap((edit) => edit.path ? [edit.path] : []))]
   const path = inputString(input, ["filePath", "file_path", "path", "notebook_path", "target_file", "file", "directory"])
+    || editedPaths.join(", ")
   const pattern = inputString(input, ["pattern", "query", "regex", "q"])
   const url = inputString(input, ["url", "uri"])
-  const description = inputString(input, ["description", "prompt", "subagent_type"])
+  const description = inputString(input, ["description", "title", "prompt", "subagent_type"])
 
   let target = ""
   if (kind === "run") target = firstLine(command) || description
@@ -195,21 +258,27 @@ export function describeTool(part: MessagePart): ToolDescription {
   // The ACP title is often already the best one-line description ("Read src/app.ts"); it is the
   // fallback whenever the structured input did not name a target, provided it says more than the
   // bare tool name does.
-  if (!target && title && title.toLowerCase() !== name.toLowerCase()) target = firstLine(title)
+  // Some titles are a sentence with its own verb ("Read file 'src/app.ts'", "Search for 'x'"): the
+  // row's verb would repeat it, so a read keeps only its file and the others are shown as they are.
+  const sentence = /^(?:read|list|search|find|start|complete|interact|interrupt|edit|write|run)\b.*\s/i.test(title)
+  const readFile = kind === "read" ? title.match(/^(?:read|view)(?: file| image)?\s+'?(.+?)'?$/i)?.[1] : undefined
+  const spoken = !target && !readFile && sentence && kind !== "run"
+  if (!target && readFile) target = firstLine(readFile)
+  else if (!target && !spoken && title && title.toLowerCase() !== name.toLowerCase()) target = firstLine(title)
 
-  const before = inputString(input, ["oldString", "old_string", "old_str"])
-  const after = inputString(input, ["newString", "new_string", "new_str", "content"])
+  if (isPermissionReview(part)) target = ""
+  if (mcp && !target) target = mcp.server
   return {
     kind,
-    name,
+    name: spoken ? firstLine(title) : name,
     target,
     // A harness that sends no tool name sends a sentence as the title ("Run npm test"). Putting a
     // verb in front of it would read "Ran Run npm test", so such a title is shown as it is.
-    titleOnly: !target && /\s/.test(title) && unquote(name).toLowerCase() === title.toLowerCase(),
+    titleOnly: spoken || !target && /\s/.test(title) && unquote(name).toLowerCase() === title.toLowerCase(),
     // A shell call always shows its full command when opened: the row clips it to one line.
     command: kind === "run" || command !== target ? command : "",
     path,
-    edit: kind === "edit" && (before || after) ? { before, after } : undefined
+    edits
   }
 }
 
@@ -265,19 +334,25 @@ export type ActivitySummary = {
   tools: number
   notes: number
   thoughts: number
+  notices: number
   durationMs?: number
 }
 
 export function summarizeActivity(parts: MessagePart[]): ActivitySummary {
-  const summary: ActivitySummary = { counts: {}, tools: 0, notes: 0, thoughts: 0 }
+  const summary: ActivitySummary = { counts: {}, tools: 0, notes: 0, thoughts: 0, notices: 0 }
+  const subagents = new Set<string>()
   for (const item of buildActivityTimeline(parts)) {
     if (item.kind === "note") summary.notes += 1
     if (item.kind === "thought") summary.thoughts += 1
+    if (item.kind === "notice") summary.notices += 1
     if (item.kind !== "steps") continue
     for (const part of item.parts) {
       const kind = toolKind(part)
-      summary.counts[kind] = (summary.counts[kind] ?? 0) + 1
       summary.tools += 1
+      const thread = subagentThread(part)
+      if (thread && subagents.has(thread)) continue
+      if (thread) subagents.add(thread)
+      summary.counts[kind] = (summary.counts[kind] ?? 0) + 1
     }
   }
   summary.durationMs = spanMs(parts.filter((part) => !isInternalProtocolPart(part)))
@@ -311,43 +386,26 @@ export function reasoningHeading(text: string, which: "first" | "last" = "last")
   return ""
 }
 
-export type CurrentStep =
-  | { kind: "tool"; part: MessagePart }
-  | { kind: "thinking"; heading: string }
-  | { kind: "writing" }
-
-/** What a live turn is doing right now, for the one line its collapsed header has room for. */
-export function currentStep(parts: MessagePart[]): CurrentStep | null {
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    const part = parts[index]
-    if (isInternalProtocolPart(part)) continue
-    if (part.type === "tool") return toolStatus(part) === "running" ? { kind: "tool", part } : null
-    if (part.type === "reasoning") {
-      if (part.time?.end) return null
-      // The thought that is streaming now: this chunk and the reasoning chunks directly before it.
-      let start = index
-      while (start > 0 && (parts[start - 1].type === "reasoning" || isInternalProtocolPart(parts[start - 1]))) start -= 1
-      const thought = parts.slice(start, index + 1).filter((candidate) => candidate.type === "reasoning")
-      return { kind: "thinking", heading: reasoningHeading(thoughtText(thought)) }
-    }
-    if (part.type === "text") return hasText(part) ? { kind: "writing" } : null
-    return null
-  }
-  return null
-}
+export type LiveStep =
+  | { kind: "tools"; parts: MessagePart[] }
+  | { kind: "thinking"; parts: MessagePart[] }
+  | { kind: "writing"; parts: MessagePart[] }
 
 /**
- * What a collapsed live section shows under its header: the agent's newest note and, when it has
- * started thinking again since, that thought. The caller passes only items allowed by the reader's
- * reasoning preference. A thought with no text yet adds nothing the header's "Thinking" does not
- * already say, so it is left out.
+ * What a live turn is doing right now: the calls still open at its end, the thought still streaming,
+ * or the text being written. Null between two steps. The parts are returned because a step in
+ * progress is shown once, on the reply's last line, and joins the work above it only when it ends.
  */
-export function latestActivityTail(items: ActivityItem[]): ActivityItem[] {
-  let thought: ActivityItem | undefined
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]
-    if (item.kind === "note") return thought ? [item, thought] : [item]
-    if (item.kind === "thought" && !thought && thoughtText(item.parts)) thought = item
-  }
-  return thought ? [thought] : []
+export function liveStep(parts: MessagePart[]): LiveStep | null {
+  const visible = parts.filter((part) => !isInternalProtocolPart(part) && part.type !== "notice")
+  const last = visible[visible.length - 1]
+  if (!last) return null
+  if (last.type === "text") return hasText(last) ? { kind: "writing", parts: [] } : null
+  if (last.type !== "tool" && last.type !== "reasoning") return null
+  let start = visible.length - 1
+  while (start > 0 && visible[start - 1].type === last.type) start -= 1
+  const run = visible.slice(start)
+  if (last.type === "reasoning") return last.time?.end ? null : { kind: "thinking", parts: run }
+  const open = run.filter((part) => toolStatus(part) === "running")
+  return open.length ? { kind: "tools", parts: open } : null
 }

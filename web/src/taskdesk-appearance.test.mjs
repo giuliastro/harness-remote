@@ -8,7 +8,8 @@ const SHEETS = [
   "conversation-control-plane.css",
   "conversation-control-plane-overrides.css",
   "session-first-workbench.css",
-  "conversation-base.css"
+  "conversation-base.css",
+  "chat.css"
 ]
 
 /** Every colour literal, ignoring comments ("PR #309" is not a colour), the black used for shadows
@@ -59,7 +60,7 @@ test("live conversation and button bases survived the retired-sheet deletion", (
   const activity = read("activity-timeline.css")
   assert.match(workbench, /(?:^|\r?\n)\.uw-transcript\s*\{[^}]*?overflow-y:\s*auto;/, ".uw-transcript must bound height with overflow-y: auto")
   assert.match(workbench, /(?:^|\r?\n)\.uw-transcript\s*\{[^}]*?flex:\s*1;/, ".uw-transcript must expand in conversation flex column")
-  assert.match(workbench, /(?:^|\r?\n)\.uw-message\s*\{[^}]*?display:\s*grid;/, ".uw-message must declare grid layout")
+  assert.match(read("chat.css"), /\.tdw-work-thread-conversation \.uw-message\s*\{[^}]*?display:\s*grid;/, ".uw-message must declare grid layout")
   assert.match(workbench, /(?:^|\r?\n)\.uw-composer-shell\s*\{[^}]*?flex:\s*none;/, ".uw-composer-shell must not stretch with flex: none")
   assert.match(workbench, /(?:^|\r?\n)\.uw-composer-footer > div\s*\{[^}]*?display:\s*flex;/, ".uw-composer-footer > div must declare flex alignment")
   assert.match(workbench, /(?:^|\r?\n)\.uw-button-primary\s*\{[^}]*?background:/, ".uw-button-primary has no base background")
@@ -84,11 +85,11 @@ test("no TaskDesk text is authored below a readable size", () => {
 })
 
 test("the Sessions pane raises every size its own sheet authored below the floor", () => {
-  const fixes = read("taskdesk-theme.css")
-
   // Measured against the running app: this was still rendering at 7-7.5px after the existing
-  // readable sheets had applied.
-  assert.ok(fixes.includes(".uw-avatar"), ".uw-avatar has no readable size")
+  // readable sheets had applied. The conversation's sheet now owns the avatar's size.
+  const avatar = read("chat.css").match(/\.tdw-work-thread-conversation \.uw-avatar \{[^}]*font-size: ([0-9.]+)px;/)
+  assert.ok(avatar, ".uw-avatar has no readable size")
+  assert.ok(Number(avatar[1]) >= 10, `.uw-avatar text is ${avatar[1]}px`)
 })
 
 test("appearance and language are applied before any shell renders", () => {
@@ -98,7 +99,7 @@ test("appearance and language are applied before any shell renders", () => {
   assert.match(main, /installAppPreferences\(\)/)
   assert.match(main, /import "\.\/taskdesk-theme\.css"/)
   // The palette and structural bases have to precede the final product refinements.
-  const order = ["styles.css", "taskdesk-theme.css", "session-first-workbench.css", "conversation-base.css", "beautiful-ui-controls.css"]
+  const order = ["styles.css", "taskdesk-theme.css", "session-first-workbench.css", "conversation-base.css", "beautiful-ui-controls.css", "chat.css", "activity-timeline.css"]
   const positions = order.map((name) => main.indexOf(`import "./${name}"`))
   for (const position of positions) assert.notEqual(position, -1)
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right), "TaskDesk sheets must load base-to-override")

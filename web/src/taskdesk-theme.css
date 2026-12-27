@@ -176,19 +176,6 @@
   font-size: 12px;
 }
 
-.uw-message-body > header strong {
-  font-size: 12px;
-}
-
-.uw-message-body > header time {
-  font-size: 10px;
-}
-
-.uw-markdown {
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
 .uw-composer-shell textarea {
   font-size: 12.5px;
 }
@@ -212,14 +199,6 @@
   font-size: 12px;
 }
 
-.uw-avatar-agent img {
-  width: 24px;
-  height: 24px;
-  display: block;
-  object-fit: contain;
-  border-radius: 5px;
-}
-
 .uw-empty-panel span {
   font-size: 11.5px;
 }
@@ -230,12 +209,5 @@
 
 /* A 28px avatar carrying a three-character label needs the label to fit the circle, so this is a
    size the initials can actually use rather than the 7.5px the source asked for. */
-.uw-avatar {
-  font-size: 10px;
-}
-
 /* White on the flat accent failed against the avatar's own fill; the label follows the accent-on-soft
    role instead, which is defined per theme. */
-.uw-avatar-user {
-  color: var(--td3-on-accent);
-}

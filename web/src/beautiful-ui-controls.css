@@ -321,44 +321,9 @@
 
 /* The identity row was 10px for both the name and the time, under a 15.5px reply.
    The header of a message should not be the smallest text in it. */
-.tdw-work-thread-conversation .uw-message-body > header {
-  min-height: 28px;
-  margin-bottom: 3px;
-  gap: 9px;
-}
-
-.tdw-work-thread-conversation .uw-message-body > header strong {
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: -.005em;
-}
-
-.tdw-work-thread-conversation .uw-message-body > header time {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
 /* A circle holding two initials is a contact avatar. These are two agents and a
    person inside a tool, so the mark is a rounded square - the shape every editor
    uses for an identity that is not a face. */
-.tdw-work-thread-conversation .uw-avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  font-size: 10.5px;
-}
-
-.tdw-work-thread-conversation .uw-avatar-agent {
-  color: var(--td3-blue-text);
-  border-color: var(--td3-blue-border-soft);
-  background: var(--td3-blue-soft);
-}
-
-.tdw-work-thread-conversation .uw-avatar img {
-  width: 17px;
-  height: 17px;
-}
-
 /* Each turn arrives once. Without this a reply appears as a jump-cut, which is
    the single most common reason a fast chat UI feels cheap. */
 @keyframes bui-message-in {
@@ -366,30 +331,7 @@
   to { opacity: 1; transform: none; }
 }
 
-.tdw-work-thread-conversation .uw-message {
-  animation: bui-message-in .34s var(--bui-ease) both;
-}
-
 /* The copy control sits under the reply and was a bare icon at rest. */
-.tdw-work-thread-conversation .uw-copy-button {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  color: var(--td3-muted);
-  transition: color var(--motion-fast, .16s) var(--bui-ease),
-    background var(--motion-fast, .16s) var(--bui-ease);
-}
-
-.tdw-work-thread-conversation .uw-copy-button:hover {
-  color: var(--td3-text);
-  background: var(--td3-raise-2);
-}
-
-.tdw-work-thread-conversation .uw-copy-button.copied {
-  color: var(--td3-green-text);
-  background: var(--td3-green-soft);
-}
-
 /* ---------------------------------------------------------------- composer */
 
 /* The primary input of the product. It already had a good shell; what it lacked
@@ -534,13 +476,6 @@
 /* ------------------------------------------- reduced motion, third pass */
 
 @media (prefers-reduced-motion: reduce) {
-  .tdw-work-thread-conversation .uw-message {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-
-  .tdw-work-thread-conversation .uw-copy-button,
   .tdw-work-thread-conversation .uw-composer-shell,
   .tdw-work-thread-conversation .uw-composer-shell .uw-button,
   .tdw-work-thread-conversation .tdw-agent-control select {
@@ -588,10 +523,6 @@
 }
 
 /* The label beside them breathes rather than sitting still. */
-.tdw-work-thread-conversation .uw-message-working {
-  animation: bui-breathe 2.2s ease-in-out infinite;
-}
-
 @keyframes bui-breathe {
   0%, 100% { opacity: .72; }
   50% { opacity: 1; }
@@ -631,7 +562,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bui-typing i,
-  .tdw-work-thread-conversation .uw-message-working,
   .tdw-work-thread-conversation .uw-history-loader::after {
     animation: none;
     opacity: 1;
@@ -666,79 +596,16 @@
    header. A turn with two content groups would stack two buttons in one spot, so
    only the last group's - the final answer, the thing anyone actually copies -
    is kept. */
-.tdw-work-thread-conversation .uw-message-body {
-  position: relative;
-}
-
-.tdw-work-thread-conversation .uw-message-content-group:not(:last-of-type) .uw-message-actions {
-  display: none;
-}
-
-.tdw-work-thread-conversation .uw-message-actions {
-  position: absolute;
-  top: -3px;
-  right: 0;
-  margin: 0;
-  opacity: 0;
-  transition: opacity .15s var(--bui-ease);
-}
-
-.tdw-work-thread-conversation .uw-message:hover .uw-message-actions,
-.tdw-work-thread-conversation .uw-message:focus-within .uw-message-actions {
-  opacity: 1;
-}
-
-@media (pointer: coarse) {
-  .tdw-work-thread-conversation .uw-message-actions {
-    opacity: .55;
-  }
-}
-
 /* ------------------------------------------------------- the prompt bubble */
 
 /* A framed bubble says "this is a discrete utterance", and stretching it to the
    full column says the opposite: a four-word prompt read as a wide empty panel
    with a line of text in the corner. It now hugs its own content, which is what
    the frame was for. Agent replies are unframed prose and keep the column. */
-.tdw-work-thread-conversation .uw-message-user .uw-message-body {
-  width: fit-content;
-  min-width: 0;
-  max-width: 100%;
-  margin-left: auto;
-}
-
-.tdw-work-thread-conversation .uw-message-user .uw-markdown {
-  max-width: 100%;
-}
-
 /* ---------------------------------------------------------- vertical rhythm */
-
-.tdw-work-thread-conversation .uw-message {
-  margin-bottom: 12px;
-}
-
-.tdw-work-thread-conversation .uw-message-body > header {
-  min-height: 22px;
-  margin-bottom: 1px;
-}
 
 /* A turn's first paragraph does not need a gap above it: the identity row is the
    gap. Same for the last one against the next turn's margin. */
-.tdw-work-thread-conversation .uw-message-content-group > .uw-markdown > :first-child {
-  margin-top: 0;
-}
-
-.tdw-work-thread-conversation .uw-message-content-group > .uw-markdown > :last-child {
-  margin-bottom: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tdw-work-thread-conversation .uw-message-actions {
-    transition: none;
-    opacity: 1;
-  }
-}
-
 /* =============================================================================
  * Sixth pass: two defects the fifth one introduced.
  *
@@ -757,54 +624,16 @@
    already says "You", so the mark was the third place the same word appeared, and
    the column it held becomes width the prompt can use. The agent keeps its mark -
    there it carries the harness icon, which is the one thing that varies. */
-.tdw-work-thread-conversation .uw-message-user > .uw-avatar {
-  display: none;
-}
-
-.tdw-work-thread-conversation .uw-message-user > .uw-message-body {
-  grid-column: 1 / -1;
-}
-
 /* The prompt's copy control belongs inside the frame, on the identity row, inset
    by the bubble's own padding - not three pixels above the frame's top edge.
    The header reserves its width with padding rather than the control being placed
    in space that happens to be free: an absolutely positioned box adds nothing to
    a `fit-content` width, so on a two-word prompt the bubble would size to the text
    and the control would land on top of the timestamp. */
-.tdw-work-thread-conversation .uw-message-user .uw-message-body > header {
-  padding-right: 32px;
-}
-
-.tdw-work-thread-conversation .uw-message-user .uw-message-actions {
-  top: 7px;
-  right: 10px;
-}
-
-.tdw-work-thread-conversation .uw-message-user .uw-copy-button {
-  width: 22px;
-  height: 22px;
-}
-
 /* A 22px target is fine for a cursor and too small for a thumb, so on a touch
    pointer the control keeps its size and the identity row grows to match it. */
-@media (pointer: coarse) {
-  .tdw-work-thread-conversation .uw-message-user .uw-copy-button {
-    width: 28px;
-    height: 28px;
-  }
-
-  .tdw-work-thread-conversation .uw-message-user .uw-message-body > header {
-    min-height: 28px;
-    padding-right: 38px;
-  }
-}
-
 /* The agent's control keeps the identity row, where there is nothing to its right
    but space. Two pixels, not three: it sits on that row rather than above it. */
-.tdw-work-thread-conversation .uw-message-agent .uw-message-actions {
-  top: -2px;
-}
-
 /* ------------------------------------------------------- approval card compact */
 
 /* The decision, the command and the buttons must fit before the fold. Machine details and full

@@ -445,8 +445,8 @@
   :root[data-skin="compact"] .tdw-work-thread-conversation.tdw-work-thread-conversation .uw-composer-footer.uw-composer-footer .tdw-composer-status {
     order: 0 !important;
     flex: 0 1 auto !important;
-    /* Never narrower than a short state such as "Ready"; a long sentence shortens (tooltip has it). */
-    min-width: 76px !important;
+    /* Never narrower than a one-word state such as "Working"; a long one shortens (tooltip has it). */
+    min-width: 104px !important;
     max-width: 40% !important;
     margin-right: auto !important;
   }

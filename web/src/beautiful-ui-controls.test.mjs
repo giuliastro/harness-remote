@@ -45,22 +45,22 @@ test("every animation is unwound for prefers-reduced-motion", () => {
 
 test("a tool call reports its kind, its cost and a readable outcome", () => {
   assert.match(model, /export function toolKind\(part: MessagePart\): ToolKind/)
-  assert.match(timeline, /kind-\$\{description\.kind\}/)
+  assert.match(timeline, /kind-\$\{kind\}/)
   assert.match(timeline, /const duration = formatSpan\(spanMs\(\[part\]\)\)/)
   // The protocol words used to reach the screen unchanged: "completed", "error", "running".
   assert.match(timeline, /t\("act\.status\.failed"\)/)
   assert.match(timeline, /t\("act\.status\.incomplete"\)/)
   assert.doesNotMatch(timeline, /"no result" : status/)
 
-  // Every kind the component can produce needs a glyph, and the two that mutate state are the only
-  // ones the stylesheet accents - colour stays reserved for status.
+  // Every kind the component can produce needs a glyph, and none is accented: colour stays
+  // reserved for status, and a row must not outshine the text around it.
   const kinds = ["read", "edit", "run", "search", "web", "task", "todo", "tool"]
   // Real SVG components, not unicode characters: a borrowed glyph inherits text metrics and renders
   // as a different shape per platform - on Android, as a box.
   for (const kind of kinds) assert.match(timeline, new RegExp(`${kind}: [A-Z][A-Za-z]*Icon`), `${kind} has no icon`)
-  assert.match(timeline, /function StatusGlyph\(\{ status \}: \{ status: string \}\)/)
+  assert.doesNotMatch(timeline.match(/function ToolRow[\s\S]*?\n\}/)[0], /spinner/, "finished work never moves; only the live row does")
   assert.doesNotMatch(timeline, /TOOL_KIND_GLYPH/)
-  assert.match(activityCss, /\.hr-act-tool\.kind-edit \.hr-act-kind,\n\.hr-act-tool\.kind-run \.hr-act-kind/)
+  assert.doesNotMatch(activityCss, /\.kind-(edit|run)/)
 })
 
 test("a sub-second call and a missing timestamp show no clock at all", () => {
@@ -120,7 +120,7 @@ test("an open Activity header stays in view and turns its chevron", () => {
 
 test("the stuck Activity header rises over the transcript's top padding", () => {
   assert.match(activityCss, /\.hr-activity\.is-open > \.hr-activity-frame > \.hr-activity-head \{[^}]*?top: calc\(-1 \* var\(--hr-transcript-pad-top, 0px\)\);/, "the stuck header must rise by the transcript's top padding")
-  assert.match(activityCss, /\.hr-activity\.is-open > \.hr-activity-frame > \.hr-activity-head \{[^}]*?background: linear-gradient\(var\(--td3-raise-1\), var\(--td3-raise-1\)\), var\(--td3-bg\);/, "the stuck header must be opaque, or rows show through it")
+  assert.match(activityCss, /\.hr-activity\.is-open > \.hr-activity-frame > \.hr-activity-head \{[^}]*?background: var\(--td3-bg\);/, "the stuck header must be opaque, or rows show through it")
   // Each winning padding publishes the part the header must cover, or rows peek above it.
   for (const [file, rule] of [
     ["session-first-workbench.css", /\n\.hr-native-session-observer \.uw-transcript \{\s*padding:\s*(\d+px)[^;]*;\s*--hr-transcript-pad-top:\s*\1;/],
@@ -150,4 +150,11 @@ test("the preview never reaches a production bundle", () => {
   // out of the bundle, the APK and the desktop app. An added `rollupOptions.input` would change that.
   assert.doesNotMatch(read("../vite.config.ts"), /rollupOptions|input:/)
   assert.match(read("../controls-preview.html"), /src="\/src\/controls-preview\.ts"/)
+})
+
+test("what the agent did is set back from what it says", () => {
+  const label = activityCss.match(/\n\.hr-act-row-label \{[\s\S]*?\}/)[0]
+  assert.match(label, /color: var\(--td3-muted\)/)
+  assert.match(label, /font-weight: 450/)
+  assert.match(activityCss, /\.hr-act-row\[aria-expanded="true"\] > \.hr-act-row-label \{\n  color: var\(--td3-text-2\)/)
 })

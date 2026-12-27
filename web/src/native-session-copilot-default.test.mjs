@@ -38,8 +38,7 @@ const status = renderToStaticMarkup(React.createElement(ConversationStatePill, {
   working: true,
   attention: false,
   workingLabel: "Model catalog unavailable",
-  status: "running",
-  startedAt: undefined
+  status: "running"
 }))
 assert.match(status, /Model catalog unavailable/, "catalog errors should be visible in the conversation state")
 assert.doesNotMatch(status, /\d+s/, "a blocked model bootstrap must not display elapsed time from an old turn")
@@ -47,10 +46,9 @@ assert.doesNotMatch(status, /\d+s/, "a blocked model bootstrap must not display 
 const running = renderToStaticMarkup(React.createElement(ConversationStatePill, {
   working: true,
   attention: false,
-  workingLabel: "Codex is working",
-  status: "running",
-  startedAt: new Date(Date.now() - 5_000).toISOString()
+  workingLabel: "Working",
+  status: "running"
 }))
-assert.match(running, /Codex is working · \d+s/, "real active turns retain their elapsed timer")
+assert.match(running, />Working</, "the toolbar states the Session in one word; the turn's only clock is on the reply's last line")
 
 console.log("Copilot native-session model fallback and bootstrap status passed")

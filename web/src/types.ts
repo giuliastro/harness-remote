@@ -231,6 +231,8 @@ export type SessionStatus = {
 
 export type ToolState = {
   status: string
+  /** File changes a harness reports beside the call's input rather than in it. */
+  diffs?: Array<{ path: string; before: string; after: string }>
   input?: Record<string, unknown>
   title?: string
   output?: string
@@ -251,6 +253,9 @@ export type MessagePart = {
   kind?: string
   callID?: string
   state?: ToolState
+  /** A `notice` part: what the harness itself reports about the turn. Its detail is `text`. */
+  title?: string
+  severity?: string
   hash?: string
   files?: string[]
   mime?: string
