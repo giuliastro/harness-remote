@@ -108,12 +108,23 @@ test("reasoning titles label a thought: the newest while it runs, the first once
   assert.equal(reasoningHeading("**Still stream"), "", "a title without its closing marker is not a title yet")
 })
 
-test("durations stay quiet below a second", () => {
+test("durations stay quiet below a second and carry rounded seconds into minutes", () => {
   assert.equal(formatSpan(400), "")
+  assert.equal(formatSpan(999), "")
+  assert.equal(formatSpan(-1), "")
   assert.equal(formatSpan(4_200), "4.2s")
+  assert.equal(formatSpan(9_999), "10.0s")
   assert.equal(formatSpan(42_000), "42s")
+  assert.equal(formatSpan(59_499), "59s")
+  assert.equal(formatSpan(59_500), "1m")
+  assert.equal(formatSpan(119_499), "1m 59s")
+  assert.equal(formatSpan(119_500), "2m")
+  assert.equal(formatSpan(119_999), "2m")
   assert.equal(formatSpan(134_000), "2m 14s")
   assert.equal(formatSpan(120_000), "2m")
+  assert.equal(formatSpan(3_599_999), "60m")
+  assert.equal(formatSpan(86_400_000), "1440m")
+  assert.equal(formatSpan(172_800_000), "2880m")
 })
 
 test("a structured harness failure becomes its message instead of reaching a string method", () => {
