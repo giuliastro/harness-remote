@@ -112,17 +112,6 @@ test("failed writer acquisition does not leave phantom ownership and can be retr
   assert.deepEqual(acp.notifications.at(-1), ["session/cancel", { sessionId: "native-1" }])
 })
 
-test("compatibility adoption never substitutes for a real Session-first writer claim", async () => {
-  const acp = new FakeAcp()
-  const service = new AcpService(acp, { historyLoader: journalLoader() })
-
-  assert.equal(await service.adoptTaskSession("native-1"), true)
-  assert.equal(loadRequests(acp).length, 0)
-
-  assert.equal(await service.claimSession("native-1"), true)
-  assert.equal(loadRequests(acp).length, 1, "an adopted Task session must still perform native session/load when explicitly claimed")
-})
-
 test("an ACP Session already opened successfully by this daemon can be claimed without a second load", async () => {
   const acp = new FakeAcp()
   const service = new AcpService(acp)

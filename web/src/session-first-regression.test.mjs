@@ -81,15 +81,11 @@ assert.equal(observer.includes('TaskDeskMessageContent'), false, 'observer must 
 
 assert.ok(adapter.includes('function nativeConversationController(entry: NativeConversationEntry): ConversationController'), 'native Session behavior must be exposed through an explicit scoped controller')
 assert.equal(adapter.includes('api.loadMessagePage ='), false, 'native Session mount must not monkey-patch global transcript reads')
-assert.equal(adapter.includes('taskClient.getWorkThread ='), false, 'native Session mount must not monkey-patch global task reads')
-assert.equal(adapter.includes('taskClient.continueTask ='), false, 'native Session mount must not monkey-patch global send behavior')
-assert.equal(adapter.includes('taskClient.cancelWorkThread ='), false, 'native Session mount must not monkey-patch global Stop behavior')
 assert.equal(adapter.includes('MachineTask'), false, 'native Session runtime must not depend on MachineTask')
 assert.equal(adapter.includes('MachineTaskRun'), false, 'native Session runtime must not depend on MachineTaskRun')
 assert.equal(adapter.includes('projectedTask'), false, 'native Session runtime must not synthesize Task projections')
 assert.ok(adapter.includes('ConversationRuntime'), 'native Session runtime must expose the neutral conversation domain')
 assert.ok(conversationController.includes('export type ConversationController'), 'the mature conversation must expose one explicit I/O contract')
-assert.ok(conversationController.includes('taskConversationController'), 'Task-backed conversations must keep an explicit default controller')
 assert.ok(adapter.includes('probeNativeSessionContinuation(entry.target)'), 'ACP writer claim must happen lazily at the mutation boundary')
 assert.ok(adapter.includes('await ensureWriter(entry)'), 'native Send and Stop must acquire writer ownership transparently')
 assert.ok(adapter.includes('sendNativeSessionPrompt(entry.target, prompt, model, body.attachments ?? [])'), 'the native conversation controller must preserve native prompt idempotency while carrying attachments')
@@ -118,7 +114,7 @@ assert.ok(liveRefresh.includes('onMessage()') && liveRefresh.includes('onIndex()
 assert.ok(liveRefresh.includes('if (lifecycleSettleTimer !== undefined) clearTimeout(lifecycleSettleTimer)'), 'multiple status edges must coalesce instead of creating a polling loop')
 assert.ok(liveRefresh.includes('event.type === "session.error"') && liveRefresh.includes('target.config.backend === "opencode"') && liveRefresh.includes('settleAfterLifecycle()'), 'OpenCode session.error must trigger the bounded lifecycle settle path')
 
-const handoffBlock = daemon.match(/const handoffSession = async[\s\S]*?const launcher =/)?.[0] || ''
+const handoffBlock = daemon.match(/const handoffSession = async[\s\S]*?const innerServer =/)?.[0] || ''
 assert.ok(handoffBlock.includes('await checkpoint(result)'), 'handoff target identity must be checkpointed as soon as session/new returns')
 assert.ok(daemon.includes('const reconcileHandoff = async'), 'daemon must support read-only reconciliation for ambiguous Session creation')
 assert.ok(daemon.includes('beforeSessionIDs'), 'handoff reconciliation must compare against a pre-create Session baseline')

@@ -337,7 +337,7 @@ export class ProjectScopedAcpClient extends EventEmitter {
     // Session's native cwd. Bind the returned id to that process so prompt/model/cancel stay on it.
     // load/resume cwd comes from the adapter's own index. session/new cwd is trusted as given, so a
     // caller must pass a --root-checked directory (POST /session, handoff) or a daemon-made one
-    // (Task worktree, catalog root).
+    // (catalog root).
     if (["session/new", "session/load", "session/resume"].includes(method)
       && typeof params?.cwd === "string" && params.cwd) {
       return normalizedDirectory(params.cwd)

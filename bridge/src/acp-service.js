@@ -815,7 +815,6 @@ export class AcpService {
   #replaying = new Set()
   #historyLoader
   #ownedSessions = new Set()
-  #adoptedSessions = new Set()
   #acpOpenSessions = new Set()
   #promptAcknowledgements = new Map()
   #titles = new Map()
@@ -1404,14 +1403,13 @@ export class AcpService {
    * Explicitly acquire the writer for one exact existing native ACP Session.
    *
    * Reading a journal-backed Session must not imply ownership. A Session that this ACP connection
-   * already opened successfully can be claimed without loading it twice; a compatibility-adopted
-   * Task Session is deliberately excluded because adoption never proved native writer ownership.
-   * Otherwise force the hardened session/load path and mark ownership only after it succeeds.
+   * already opened successfully can be claimed without loading it twice. Otherwise force the
+   * hardened session/load path and mark ownership only after it succeeds.
    */
   async claimSession(sessionID) {
     await this.#requireSession(sessionID)
-    if (this.#ownedSessions.has(sessionID) && !this.#adoptedSessions.has(sessionID)) return true
-    if (this.#acpOpenSessions.has(sessionID) && !this.#adoptedSessions.has(sessionID)) {
+    if (this.#ownedSessions.has(sessionID)) return true
+    if (this.#acpOpenSessions.has(sessionID)) {
       this.#ownedSessions.add(sessionID)
       this.#touchSession(sessionID)
       this.#persistSnapshot(sessionID)
@@ -1420,32 +1418,6 @@ export class AcpService {
 
     await this.#load(sessionID, true, true)
     this.#ownedSessions.add(sessionID)
-    this.#adoptedSessions.delete(sessionID)
-    this.#persistSnapshot(sessionID)
-    return true
-  }
-
-  /**
-   * Adopt a task session created by an older daemon so PI can open it without session/load.
-   *
-   * Ownership here only means "this bridge may prompt it directly"; it does not mean the transcript
-   * in memory is the whole conversation. Everything the task said while no daemon was running lives
-   * in the harness's own journal, and marking the session loaded on adoption made that unreachable:
-   * opening a restarted task showed the one recorded prompt and nothing else until a new message
-   * streamed in. Tracking adoption separately keeps prompting lock-free while still letting the
-   * journal fill in what this process never saw.
-   */
-  async adoptTaskSession(sessionID, { title, prompt } = {}) {
-    await this.#refreshSessions()
-    const session = this.#sessions.get(sessionID)
-    if (!session || this.#deletedSessions.has(sessionID)) return false
-    this.#ownedSessions.add(sessionID)
-    this.#adoptedSessions.add(sessionID)
-    if (title && !this.#titles.has(sessionID)) this.#titles.set(sessionID, title)
-    const messages = this.#messages.get(sessionID) ?? []
-    if (prompt && !messages.some((message) => message.info?.role === "user" && message.parts?.some((part) => part.text === prompt))) {
-      this.#recordPrompt(sessionID, prompt)
-    }
     this.#persistSnapshot(sessionID)
     return true
   }
@@ -1469,7 +1441,6 @@ export class AcpService {
       await this.#historyLoader.renameSession(sessionID, normalized)
       this.#loaded.delete(sessionID)
       this.#ownedSessions.delete(sessionID)
-      this.#adoptedSessions.delete(sessionID)
       this.#configOptions.delete(sessionID)
       this.#legacyModes.delete(sessionID)
       this.#commandCatalogs.delete(sessionID)
@@ -1695,7 +1666,6 @@ export class AcpService {
     this.#authoritativeActionStates.delete(sessionID)
     this.#loaded.delete(sessionID)
     this.#ownedSessions.delete(sessionID)
-    this.#adoptedSessions.delete(sessionID)
     this.#promptAcknowledgements.delete(sessionID)
     this.#transientFailureMessageIDs.delete(sessionID)
     this.#chunkMessageIDs.delete(`${sessionID}:user`)
@@ -1906,13 +1876,12 @@ export class AcpService {
 
   /**
    * Whether the harness's own on-disk history is the authority for this session rather than what
-   * this process streamed. True for a session another client owns, and for an adopted task session
-   * until this bridge starts a turn on it — up to that point nothing about the conversation came
-   * through here, so re-reading the journal is what keeps the transcript current.
+   * this process streamed. True for a session another client owns: nothing about the conversation
+   * came through here, so re-reading the journal is what keeps the transcript current.
    */
   #journalBacked(sessionID) {
     if (!this.#historyLoader) return false
-    return !this.#ownedSessions.has(sessionID) || this.#adoptedSessions.has(sessionID)
+    return !this.#ownedSessions.has(sessionID)
   }
 
   async todos(sessionID) {
@@ -2676,9 +2645,6 @@ export class AcpService {
 
   /** Returns the id of the turn's prompt, recording it unless `recordedID` names one already recorded. */
   #startTurn(sessionID, text, recordedID, attachments = []) {
-    // From the first turn this bridge runs, its own stream is the live record for the session, the
-    // same way taking ownership of an external session stops the journal being re-read for it.
-    this.#adoptedSessions.delete(sessionID)
     // A regular turn reclaims the session from any steering adoption that raced its end.
     this.#discardAdoptedTurn(sessionID)
     const generation = (this.#turnGenerations.get(sessionID) ?? 0) + 1

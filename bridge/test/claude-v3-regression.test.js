@@ -11,7 +11,6 @@ import {
   CLAUDE_REPORTED_BUSY_STALE_MS,
   corroborateClaudeSessionStatus
 } from "../src/server.js"
-import { TaskLauncher } from "../src/task-launcher.js"
 
 test("Claude remains a first-class v3 ACP backend", () => {
   const profile = HARNESS_PROFILES.claude
@@ -206,42 +205,6 @@ test("Claude reloads a Session whose agent process lost its in-memory handle", a
   assert.equal(acp.prompts, 3)
   assert.deepEqual((await service.messages(ACTIVITY_SESSION)).filter((message) => message.info.role === "user").map((message) => message.parts[0].text), ["one", "two"])
   assert.equal((await service.messages(ACTIVITY_SESSION)).at(-1).info.error, undefined)
-})
-
-test("Claude TaskDesk launch uses the same ACP service that owns visible sessions", async () => {
-  const calls = []
-  const service = {
-    async createSession(input) {
-      calls.push(["create", input])
-      return { id: "claude-task-session" }
-    },
-    async promptAndWait(sessionID, text) {
-      calls.push(["prompt", sessionID, text])
-    }
-  }
-  const daemon = {
-    hostEntry: (id) => id === "claude" ? { kind: "acp", host: {} } : undefined,
-    registry: { host: () => ({ state: "available" }) }
-  }
-  const launcher = new TaskLauncher({ daemon, acpService: () => service })
-  const task = {
-    id: "task-claude-1234",
-    agentId: "claude",
-    prompt: "Implement the Claude fix",
-    model: { providerID: "claude", modelID: "sonnet" },
-    workspace: { mode: "project", path: "/repo" }
-  }
-
-  const run = await launcher.createSession(task)
-  let completed = false
-  await launcher.startPrompt(task, run, { onCompleted: () => { completed = true } })
-  await new Promise((resolve) => setImmediate(resolve))
-
-  assert.deepEqual(calls, [
-    ["create", { directory: "/repo", title: "Task task-cla", model: "claude/sonnet" }],
-    ["prompt", "claude-task-session", "Implement the Claude fix"]
-  ])
-  assert.equal(completed, true)
 })
 
 const ACTIVITY_SESSION = "01a02000-0000-7000-8000-000000000000"

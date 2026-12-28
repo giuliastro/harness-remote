@@ -3,14 +3,12 @@ import { desktopRequestResult, isDesktopPlatform } from "./desktopBridge"
 import { unwrapPayload } from "./machinePayload"
 import { MachineHttpError } from "./machine-request-error"
 import { authHeader, hasCredentials, machineBaseUrl } from "./serverConfig"
-import type { AttachmentPart } from "./attachments"
 import { isBackendKind, type ModelOption, type ModelSelection, type ServerConfig } from "./types"
 
 const BROWSER_MACHINE_REQUEST_TIMEOUT_MS = 12_000
 const LIST_STALE_GRACE_MS = 45_000
 const MODEL_CATALOG_POLL_MS = 750
 const MODEL_CATALOG_LOAD_TIMEOUT_MS = 120_000
-const PENDING_CONTINUE_STORAGE_PREFIX = "harness-remote:pending-continue:"
 
 export type MachineProject = {
   id: string
@@ -42,7 +40,6 @@ export type MachineTaskRun = {
   directory?: string
   prompt?: string
   outcome?: string
-  outcomeVersion?: number
   contextRevision?: number
   handoffFromRunId?: string | null
   resumedFromRunId?: string | null
@@ -99,35 +96,6 @@ export type MachineTask = {
   updatedAt: string
 }
 
-export type TaskWorkspaceInspection = {
-  managed: boolean
-  dirty: boolean
-  changeCount: number
-  changedFiles?: string[]
-  commitsAhead?: number
-  commitsBehind?: number
-  mergedIntoSource?: boolean
-  branchMissing?: boolean
-  sourceHead?: string
-  branchHead?: string
-}
-
-export type TaskCleanup = {
-  removed: boolean
-  branchDeleted: boolean
-}
-
-export type TaskCleanupResponse = {
-  task: MachineTask
-  cleanup: TaskCleanup
-}
-
-export type TaskFinishResponse = {
-  task: MachineTask
-  result: TaskWorkspaceInspection
-  cleanup: TaskCleanup
-}
-
 export type AgentModelCatalog = {
   models: ModelOption[]
   stale: boolean
@@ -144,33 +112,14 @@ export type AgentModelScope = {
   workThreadId?: string
 }
 
-export type TaskContinueInput = {
-  prompt: string
-  attachments?: AttachmentPart[]
-  command?: { name: string; arguments: string }
-  agentId?: string
-  model?: ModelSelection | null
-  mode?: "fresh" | "resume"
-  fresh?: boolean
-  clientRequestId?: string
-}
-
-export type TaskCheckpointRestoreResponse = {
-  task: MachineTask
-  result: { restored: boolean; checkpointId: string; changeCount: number }
-}
-
 type TaskRequestOptions = {
   method?: "GET" | "POST" | "PATCH"
   body?: unknown
 }
 
 type TimedCache<T> = { value: T; at: number }
-type PendingContinue = { fingerprint: string; clientRequestId: string }
 const projectListCache = new Map<string, TimedCache<MachineProject[]>>()
-const taskListCache = new Map<string, TimedCache<MachineTask[]>>()
 const modelCatalogRequests = new Map<string, Promise<AgentModelCatalog>>()
-const pendingContinueRequests = new Map<string, PendingContinue>()
 
 function cacheKey(config: ServerConfig): string {
   return `${machineBaseUrl(config)}|${config.username || ""}`
@@ -199,68 +148,6 @@ function modelCatalogPath(agentId: string, scope: AgentModelScope): string {
   if (scope.workThreadId) params.set("workThreadId", scope.workThreadId)
   else if (scope.projectId) params.set("projectId", scope.projectId)
   return `/v1/agents/${encodeURIComponent(agentId)}/models?${params.toString()}`
-}
-
-function pendingContinueKey(config: ServerConfig, taskId: string): string {
-  return `${cacheKey(config)}|${taskId}`
-}
-
-function pendingContinueStorageKey(key: string): string {
-  return `${PENDING_CONTINUE_STORAGE_PREFIX}${encodeURIComponent(key)}`
-}
-
-function storage(): Storage | null {
-  try { return typeof globalThis.localStorage === "undefined" ? null : globalThis.localStorage } catch { return null }
-}
-
-function readPendingContinue(key: string): PendingContinue | null {
-  const memory = pendingContinueRequests.get(key)
-  if (memory) return memory
-  const store = storage()
-  if (!store) return null
-  try {
-    const parsed = JSON.parse(store.getItem(pendingContinueStorageKey(key)) || "null") as PendingContinue | null
-    if (!parsed || typeof parsed.fingerprint !== "string" || typeof parsed.clientRequestId !== "string") return null
-    pendingContinueRequests.set(key, parsed)
-    return parsed
-  } catch {
-    return null
-  }
-}
-
-function rememberPendingContinue(key: string, pending: PendingContinue): PendingContinue {
-  pendingContinueRequests.set(key, pending)
-  try { storage()?.setItem(pendingContinueStorageKey(key), JSON.stringify(pending)) } catch {}
-  return pending
-}
-
-function clearPendingContinue(key: string): void {
-  pendingContinueRequests.delete(key)
-  try { storage()?.removeItem(pendingContinueStorageKey(key)) } catch {}
-}
-
-function newClientRequestId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `hr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-}
-
-function continueFingerprint(input: TaskContinueInput): string {
-  return JSON.stringify({
-    prompt: input.prompt,
-    command: input.command ?? null,
-    agentId: input.agentId ?? null,
-    model: input.model ?? null,
-    mode: input.mode ?? null,
-    fresh: input.fresh ?? null
-  })
-}
-
-function hasClientRequest(task: MachineTask, clientRequestId: string): boolean {
-  if (task.run?.clientRequestId === clientRequestId) return true
-  return Array.isArray(task.runs) && task.runs.some((run) => run?.clientRequestId === clientRequestId)
-}
-
-function isActiveTask(task: MachineTask): boolean {
-  return task.status === "starting" || task.status === "running"
 }
 
 function readRecent<T>(cache: Map<string, TimedCache<T>>, key: string): T | null {
@@ -415,24 +302,6 @@ async function loadAgentModelCatalog(config: ServerConfig, agentId: string, scop
   }
 }
 
-function trustVersionedOutcome(run: MachineTaskRun): MachineTaskRun {
-  return typeof run.outcome === "string" && run.outcomeVersion !== 2
-    ? { ...run, outcome: undefined }
-    : run
-}
-
-function normalizeTaskOutcomes(task: MachineTask): MachineTask {
-  return {
-    ...task,
-    run: task.run ? trustVersionedOutcome(task.run) : null,
-    ...(Array.isArray(task.runs) ? { runs: task.runs.map(trustVersionedOutcome) } : {})
-  }
-}
-
-function normalizeTaskList(value: unknown, key: string, path: string): MachineTask[] {
-  return requireArray<MachineTask>(value, key, path).map(normalizeTaskOutcomes)
-}
-
 export const taskClient = {
   async listProjects(config: ServerConfig): Promise<MachineProject[]> {
     const key = cacheKey(config)
@@ -444,33 +313,6 @@ export const taskClient = {
       if (cached) return cached
       throw error
     }
-  },
-
-  async listTasks(config: ServerConfig): Promise<MachineTask[]> {
-    const key = cacheKey(config)
-    try {
-      let tasks: MachineTask[]
-      try {
-        tasks = normalizeTaskList(await machineRequest<unknown>(config, "/v1/work-threads"), "workThreads", "/v1/work-threads")
-      } catch (error) {
-        // Compatibility with a daemon from before the Work Thread product endpoint existed.
-        if (!/404|not found|cannot reach/i.test(error instanceof Error ? error.message : String(error))) throw error
-        tasks = normalizeTaskList(await machineRequest<unknown>(config, "/v1/tasks"), "tasks", "/v1/tasks")
-      }
-      return remember(taskListCache, key, tasks)
-    } catch (error) {
-      const cached = readRecent(taskListCache, key)
-      if (cached) return cached
-      throw error
-    }
-  },
-
-  async getWorkThread(config: ServerConfig, taskId: string): Promise<MachineTask> {
-    return normalizeTaskOutcomes(await machineRequest<MachineTask>(config, `/v1/work-threads/${encodeURIComponent(taskId)}`))
-  },
-
-  renameWorkThread(config: ServerConfig, taskId: string, title: string): Promise<MachineTask> {
-    return machineRequest<MachineTask>(config, `/v1/work-threads/${encodeURIComponent(taskId)}`, { method: "PATCH", body: { title } })
   },
 
   async listAgentModels(config: ServerConfig, agentId: string, scope: AgentModelScope = {}): Promise<AgentModelCatalog> {
@@ -485,83 +327,5 @@ export const taskClient = {
     })
     modelCatalogRequests.set(key, wrapped)
     return wrapped
-  },
-
-  async createTask(config: ServerConfig, input: { projectId: string; agentId: string; prompt: string; model?: ModelSelection }): Promise<MachineTask> {
-    return machineRequest<MachineTask>(config, "/v1/tasks", { method: "POST", body: input })
-  },
-
-  prepareWorktree(config: ServerConfig, taskId: string): Promise<MachineTask> {
-    return machineRequest<MachineTask>(config, `/v1/tasks/${encodeURIComponent(taskId)}/worktree`, { method: "POST", body: {} })
-  },
-
-  launch(config: ServerConfig, taskId: string): Promise<MachineTask> {
-    return machineRequest<MachineTask>(config, `/v1/tasks/${encodeURIComponent(taskId)}/launch`, { method: "POST", body: {} })
-  },
-
-  async continueTask(config: ServerConfig, taskId: string, input: string | TaskContinueInput): Promise<MachineTask> {
-    const body = typeof input === "string" ? { prompt: input } : input
-    const key = pendingContinueKey(config, taskId)
-    const fingerprint = continueFingerprint(body)
-    const remembered = readPendingContinue(key)
-    const pending = remembered && remembered.fingerprint === fingerprint
-      ? remembered
-      : rememberPendingContinue(key, {
-          fingerprint,
-          clientRequestId: body.clientRequestId?.trim() || newClientRequestId()
-        })
-    const requestBody: TaskContinueInput = { ...body, clientRequestId: pending.clientRequestId }
-    try {
-      const next = normalizeTaskOutcomes(await machineRequest<MachineTask>(config, `/v1/tasks/${encodeURIComponent(taskId)}/continue`, { method: "POST", body: requestBody }))
-      clearPendingContinue(key)
-      return next
-    } catch (error) {
-      // The POST may have crossed the daemon acceptance boundary even if Android/browser lost its
-      // response. Reconcile before surfacing a transport error. The persisted clientRequestId makes
-      // this unambiguous even when the native Run has already completed.
-      try {
-        const latest = normalizeTaskOutcomes(await machineRequest<MachineTask>(config, `/v1/work-threads/${encodeURIComponent(taskId)}`))
-        if (hasClientRequest(latest, pending.clientRequestId)) {
-          clearPendingContinue(key)
-          return latest
-        }
-      } catch {}
-      throw error
-    }
-  },
-
-  context(config: ServerConfig, taskId: string): Promise<TaskContext> {
-    return machineRequest<TaskContext>(config, `/v1/tasks/${encodeURIComponent(taskId)}/context`)
-  },
-
-  async cancelWorkThread(config: ServerConfig, taskId: string): Promise<MachineTask> {
-    try {
-      return normalizeTaskOutcomes(await machineRequest<MachineTask>(config, `/v1/work-threads/${encodeURIComponent(taskId)}/cancel`, { method: "POST", body: {} }))
-    } catch (error) {
-      // Native abort may have succeeded just before the HTTP response was lost. A terminal
-      // authoritative Work Thread beats a stale red transport error; an active one does not.
-      try {
-        const latest = normalizeTaskOutcomes(await machineRequest<MachineTask>(config, `/v1/work-threads/${encodeURIComponent(taskId)}`))
-        if (!isActiveTask(latest)) return latest
-      } catch {}
-      throw error
-    }
-  },
-
-
-  inspectResult(config: ServerConfig, taskId: string): Promise<TaskWorkspaceInspection> {
-    return machineRequest<TaskWorkspaceInspection>(config, `/v1/tasks/${encodeURIComponent(taskId)}/result`)
-  },
-
-  inspectWorkspace(config: ServerConfig, taskId: string): Promise<TaskWorkspaceInspection> {
-    return machineRequest<TaskWorkspaceInspection>(config, `/v1/tasks/${encodeURIComponent(taskId)}/worktree`)
-  },
-
-  cleanupWorkspace(config: ServerConfig, taskId: string): Promise<TaskCleanupResponse> {
-    return machineRequest<TaskCleanupResponse>(config, `/v1/tasks/${encodeURIComponent(taskId)}/worktree/cleanup`, { method: "POST", body: {} })
-  },
-
-  finish(config: ServerConfig, taskId: string): Promise<TaskFinishResponse> {
-    return machineRequest<TaskFinishResponse>(config, `/v1/tasks/${encodeURIComponent(taskId)}/finish`, { method: "POST", body: {} })
   }
 }

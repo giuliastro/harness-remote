@@ -9,7 +9,7 @@ const originalFetch = globalThis.fetch
 const originalWindow = globalThis.window
 const requests = [
   () => api.sendPrompt(config, "claude-test", "Test prompt"),
-  () => taskClient.getWorkThread(config, "test-thread")
+  () => taskClient.listAgentModels(config, "claude")
 ]
 const upstreamError = "Internal error: Network error. Please check your internet connection."
 

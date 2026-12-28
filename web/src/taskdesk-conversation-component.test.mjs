@@ -5,7 +5,6 @@ import test from "node:test"
 const component = readFileSync(new URL("./components/taskdesk-conversation.tsx", import.meta.url), "utf8")
 const controller = readFileSync(new URL("./components/work-thread-conversation.tsx", import.meta.url), "utf8")
 const observer = readFileSync(new URL("./components/native-session-observer.tsx", import.meta.url), "utf8")
-const taskClient = readFileSync(new URL("./taskClient.ts", import.meta.url), "utf8")
 const liveRefresh = readFileSync(new URL("./taskdesk-session-live-refresh.ts", import.meta.url), "utf8")
 const workbenchStyles = readFileSync(new URL("./session-first-workbench.css", import.meta.url), "utf8")
 
@@ -66,13 +65,6 @@ test("a failed initial transcript read cannot masquerade as an empty conversatio
   assert.match(component, />Session history could not be loaded\.</)
   assert.match(component, /messages\.length === 0 && !waiting && !transcriptError/)
 })
-
-test("conversation mutations reconcile ambiguous outcomes instead of blindly resending", () => {
-  assert.match(taskClient, /clientRequestId/)
-  assert.match(taskClient, /PENDING_CONTINUE_STORAGE_PREFIX/)
-  assert.match(taskClient, /hasClientRequest\(latest, pending\.clientRequestId\)/)
-})
-
 
 test("an early empty assistant envelope stays behind the shared getting-started indicator", () => {
   assert.match(controller, /assistantMessageHasSignal/)

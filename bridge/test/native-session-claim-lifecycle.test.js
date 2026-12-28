@@ -21,10 +21,7 @@ function serverOptions(daemon, primaryAcp, service) {
     createServer: () => ({ acpService: service, emit() {} }),
     createRouter: (options) => { diagnostics = options.diagnostics; return { marker: "router" } },
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
   return { claimOptions, diagnostics }
 }

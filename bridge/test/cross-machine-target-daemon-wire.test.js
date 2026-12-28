@@ -25,7 +25,7 @@ test("machine daemon wires the cross-machine target boundary behind the native S
   const claimServer = { marker: "claim" }
   const targetServer = { marker: "cross-machine-target" }
   let handoffOptions
-  let launchOptions
+  let modelOptions
 
   const value = createMachineDaemonServer({
     daemon,
@@ -50,13 +50,10 @@ test("machine daemon wires the cross-machine target boundary behind the native S
       handoffOptions = options
       return targetServer
     },
-    createLaunchServer: (options) => {
-      launchOptions = options
+    createModelServer: (options) => {
+      modelOptions = options
       return options.innerServer
-    },
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    }
   })
 
   assert.equal(value, targetServer)
@@ -65,5 +62,5 @@ test("machine daemon wires the cross-machine target boundary behind the native S
   assert.equal(handoffOptions.operationLedger, ledger)
   assert.equal(typeof handoffOptions.createTargetSession, "function")
   assert.equal(typeof handoffOptions.reconcileTargetSession, "function")
-  assert.equal(launchOptions.innerServer, targetServer)
+  assert.equal(modelOptions.innerServer, targetServer)
 })

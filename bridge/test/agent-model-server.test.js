@@ -21,7 +21,7 @@ test("GET agent models returns daemon refresh result", async () => {
     }
   }
   const innerServer = http.createServer((_request, response) => { response.writeHead(500); response.end("should not be reached") })
-  const server = createAgentModelServer({ innerServer, config: config(), daemon, taskStore: {} })
+  const server = createAgentModelServer({ innerServer, config: config(), daemon })
   const base = await listen(server)
   try {
     const response = await fetch(`${base}/v1/agents/pi/models`, { headers: auth() })
@@ -52,7 +52,7 @@ test("cold ACP catalog returns loading without waiting for discovery to settle",
     }
   }
   const innerServer = http.createServer((_request, response) => { response.writeHead(500); response.end("should not be reached") })
-  const server = createAgentModelServer({ innerServer, config: config(), daemon, taskStore: {} })
+  const server = createAgentModelServer({ innerServer, config: config(), daemon })
   const base = await listen(server)
   try {
     const response = await fetch(`${base}/v1/agents/pi/models?waitMs=15`, { headers: auth() })
@@ -78,44 +78,12 @@ test("model read with waitMs=0 does not leave a failed discovery unhandled", asy
     listModels() { return new Promise((_resolve, reject) => { fail = reject }) }
   }
   const innerServer = http.createServer((_request, response) => { response.writeHead(500); response.end("should not be reached") })
-  const server = createAgentModelServer({ innerServer, config: config(), daemon, taskStore: {} })
+  const server = createAgentModelServer({ innerServer, config: config(), daemon })
   const base = await listen(server)
   try {
     const response = await fetch(`${base}/v1/agents/codex/models?waitMs=0`, { headers: auth() })
     assert.equal(response.status, 202)
     fail(new Error("Authentication required"))
     await new Promise((resolve) => setImmediate(resolve))
-  } finally { await close(server) }
-})
-
-test("task launch is rejected when selected model disappeared", async () => {
-  let delegated = 0
-  const error = new Error("Selected model is no longer available: openai/removed")
-  error.code = "model_unavailable"
-  const daemon = { async validateModel() { throw error } }
-  const taskStore = { async get() { return { id: "task-1", agentId: "pi", model: { providerID: "openai", modelID: "removed" } } } }
-  const innerServer = http.createServer((_request, response) => { delegated += 1; response.writeHead(200); response.end("{}") })
-  const server = createAgentModelServer({ innerServer, config: config(), daemon, taskStore })
-  const base = await listen(server)
-  try {
-    const response = await fetch(`${base}/v1/tasks/task-1/launch`, { method: "POST", headers: auth() })
-    assert.equal(response.status, 409)
-    assert.equal(delegated, 0)
-  } finally { await close(server) }
-})
-
-test("task launch delegates after fresh model validation", async () => {
-  let validations = 0
-  let delegated = 0
-  const daemon = { async validateModel() { validations += 1 } }
-  const taskStore = { async get() { return { id: "task-2", agentId: "claude", model: { providerID: "claude", modelID: "sonnet" } } } }
-  const innerServer = http.createServer((_request, response) => { delegated += 1; response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify({ launched: true })) })
-  const server = createAgentModelServer({ innerServer, config: config(), daemon, taskStore })
-  const base = await listen(server)
-  try {
-    const response = await fetch(`${base}/v1/tasks/task-2/launch`, { method: "POST", headers: auth() })
-    assert.equal(response.status, 200)
-    assert.equal(validations, 1)
-    assert.equal(delegated, 1)
   } finally { await close(server) }
 })

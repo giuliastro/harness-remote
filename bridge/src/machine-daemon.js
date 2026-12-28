@@ -11,14 +11,6 @@ import { createBridgeServer } from "./server.js"
 import { createSessionClaimServer } from "./session-claim-server.js"
 import { SessionLinkStore } from "./session-link-store.js"
 import { SessionOperationLedger } from "./session-operation-ledger.js"
-import { createTaskFinishServer } from "./task-finish-server.js"
-import { createTaskLaunchServer } from "./task-launch-server.js"
-import { TaskLauncher } from "./task-launcher.js"
-import { TaskRunController } from "./task-run-controller.js"
-import { TaskRunStore } from "./task-run-store.js"
-import { WorktreeManager } from "./worktree-manager.js"
-import { WorkThreadController } from "./work-thread-controller.js"
-import { createWorkThreadServer } from "./work-thread-server.js"
 
 function daemonError(code, message, options = {}) {
   const error = new Error(message)
@@ -153,11 +145,6 @@ export class MachineDaemon {
     return model
   }
 
-  async validateModel(id, model, options) {
-    if (!model) return
-    await this.resolveModel(id, model, options)
-  }
-
   async startManagedHosts() {
     const eager = [...this.hosts.values()].filter((entry) => entry.eager)
     const settled = await Promise.allSettled(eager.map((entry) => entry.host.start()))
@@ -205,15 +192,7 @@ export function createMachineDaemonServer({
   createClaimServer = createSessionClaimServer,
   createCrossMachineHandoffServerFactory = createCrossMachineHandoffServer,
   createModelServer = createAgentModelServer,
-  createLaunchServer = createTaskLaunchServer,
-  createFinishServer = createTaskFinishServer,
-  createWorkThreadServerFactory = createWorkThreadServer,
-  taskStore,
   projectCatalog,
-  worktreeManager,
-  taskLauncher,
-  taskRunController,
-  workThreadController,
   sessionOperationLedger,
   sessionLinkStore,
   internalFetchTimeoutMs = INTERNAL_FETCH_TIMEOUT_MS
@@ -249,9 +228,7 @@ export function createMachineDaemonServer({
   const machineID = daemon.snapshot().machine.id
   const roots = config.roots?.length ? config.roots : [process.cwd()]
   const stateDirectory = config.stateDirectory ?? process.cwd()
-  const tasks = taskStore ?? new TaskRunStore({ machineID, stateDirectory })
   const projects = projectCatalog ?? (() => discoverProjects({ machineID, roots }))
-  const worktrees = worktreeManager ?? new WorktreeManager({ stateDirectory })
   const operations = sessionOperationLedger ?? new SessionOperationLedger({ machineID, stateDirectory })
   const links = sessionLinkStore ?? new SessionLinkStore({ machineID, stateDirectory })
   const acpService = (agentID) => {
@@ -563,8 +540,9 @@ export function createMachineDaemonServer({
     const sourceEntry = daemon.hostEntry(sourceAgentID)
     if (!sourceEntry) throw daemonError("unknown_agent", `Unknown source agent: ${sourceAgentID}`)
     // Handoff creates a new agent Session with this cwd, so it gets the same --root boundary as
-    // POST /session, plus this daemon's managed Task worktrees and the source Session's own
-    // Project. The caller's string stays the Session identity; only its resolved form is checked.
+    // POST /session, plus the worktrees 2.x Tasks left in the state directory and the source
+    // Session's own Project. The caller's string stays the Session identity; only its resolved form
+    // is checked.
     await assertHandoffDirectory(sourceAgentID, sourceSessionID, directory)
     const targetEntry = daemon.hostEntry(targetAgentID)
     if (!targetEntry) throw daemonError("unknown_agent", `Unknown target agent: ${targetAgentID}`)
@@ -675,18 +653,13 @@ export function createMachineDaemonServer({
     if (typeof checkpoint === "function") await checkpoint(result)
     return result
   }
-  const launcher = taskLauncher ?? new TaskLauncher({ daemon, acpService })
-  const runs = taskRunController ?? new TaskRunController({ taskStore: tasks, taskLauncher: launcher, acpService })
-  const threads = workThreadController ?? new WorkThreadController({ taskStore: tasks, taskRunController: runs })
   const innerServer = createRouter({
     daemon,
     config,
     primaryAgentID,
     bridgeServer,
     acpBridgeServer,
-    taskStore: tasks,
     projectCatalog: projects,
-    worktreeManager: worktrees,
     diagnostics: () => ({
       ...daemon.diagnostics(),
       services: Object.fromEntries([
@@ -725,8 +698,5 @@ export function createMachineDaemonServer({
     createTargetSession: crossMachineTargetRuntime.createTargetSession,
     reconcileTargetSession: crossMachineTargetRuntime.reconcileTargetSession
   })
-  const launchServer = createLaunchServer({ innerServer: crossMachineHandoffServer, config, taskRunController: runs })
-  const modelServer = createModelServer({ innerServer: launchServer, config, daemon, taskStore: tasks, projectCatalog: projects })
-  const finishServer = createFinishServer({ innerServer: modelServer, config, taskStore: tasks, worktreeManager: worktrees, taskRunController: runs })
-  return createWorkThreadServerFactory({ innerServer: finishServer, config, controller: threads })
+  return createModelServer({ innerServer: crossMachineHandoffServer, config, daemon, projectCatalog: projects })
 }

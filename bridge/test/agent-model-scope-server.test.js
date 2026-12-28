@@ -24,7 +24,7 @@ test("model endpoint keeps ACP discovery machine scoped when project or conversa
   const calls = []
   const daemon = { async listModels(agentID, options) { calls.push({ agentID, options }); return modelResult() } }
   const innerServer = http.createServer((_request, response) => { response.writeHead(500); response.end() })
-  const server = createAgentModelServer({ innerServer, config, daemon, taskStore: {} })
+  const server = createAgentModelServer({ innerServer, config, daemon })
   const base = await listen(server)
   try {
     for (const path of [

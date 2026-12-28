@@ -97,10 +97,3 @@ test("Work Thread keeps live state in compact chat chrome and forbids detached w
   assert.match(conversation, /showWaitingIndicator=\{false\}/)
   assert.match(conversation, /ConversationStatePill/)
 })
-
-test("legacy unversioned persisted outcomes fall back to transcript reconstruction", () => {
-  const client = readFileSync(new URL("./taskClient.ts", import.meta.url), "utf8")
-  assert.match(client, /outcomeVersion\?: number/)
-  assert.match(client, /run\.outcomeVersion !== 2/)
-  assert.match(client, /\{ \.\.\.run, outcome: undefined \}/)
-})

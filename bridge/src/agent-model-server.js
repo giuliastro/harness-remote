@@ -3,7 +3,6 @@ import { allowedOrigin, applyCorsHeaders, matchesCredentials, guardRequestHandle
 import { announceMachinePairing, MachinePairingGrants, createPairingServer, watchStartupPairing } from "./pairing-server.js"
 
 const MODEL_ROUTE = /^\/v1\/agents\/([^/]+)\/models$/
-const TASK_LAUNCH_ROUTE = /^\/v1\/tasks\/([^/]+)\/launch$/
 const DEFAULT_MODEL_WAIT_MS = 4_000
 const MAX_MODEL_WAIT_MS = 8_000
 
@@ -50,7 +49,7 @@ async function settleWithin(promise, waitMs) {
   }
 }
 
-export function createAgentModelServer({ innerServer, config, daemon, taskStore, createServer = http.createServer }) {
+export function createAgentModelServer({ innerServer, config, daemon, createServer = http.createServer }) {
   const authenticatedServer = createServer(guardRequestHandler(async (request, response) => {
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`)
     const modelMatch = MODEL_ROUTE.exec(url.pathname)
@@ -90,26 +89,6 @@ export function createAgentModelServer({ innerServer, config, daemon, taskStore,
         return
       }
       writeJSON(response, 200, settled.result)
-      return
-    }
-
-    const launchMatch = TASK_LAUNCH_ROUTE.exec(url.pathname)
-    if (launchMatch && request.method === "POST") {
-      if (!authenticate(request, response, config)) return
-      const taskID = decodeURIComponent(launchMatch[1])
-      try {
-        const task = await taskStore.get(taskID)
-        if (!task) {
-          writeJSON(response, 404, { error: `Unknown task: ${taskID}` })
-          return
-        }
-        if (task.model) await daemon.validateModel(task.agentId, task.model)
-      } catch (error) {
-        const status = error?.code === "model_unavailable" ? 409 : 503
-        writeJSON(response, status, { error: error instanceof Error ? error.message : String(error) })
-        return
-      }
-      innerServer.emit("request", request, response)
       return
     }
 
