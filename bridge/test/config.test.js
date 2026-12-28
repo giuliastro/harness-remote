@@ -42,6 +42,18 @@ test("configures a non-OMP ACP adapter command and arguments", () => {
   }).acpArgs, [])
 })
 
+test("accepts ACP adapter arguments that start with two dashes", () => {
+  // The example in REFERENCE.md.
+  assert.deepEqual(parseConfig([
+    "--acp-command", "npx",
+    "--acp-arg", "--yes",
+    "--acp-arg", "--package=@automatalabs/pi-acp@0.9.4",
+    "--acp-arg", "pi-acp"
+  ], {}).acpArgs, ["--yes", "--package=@automatalabs/pi-acp@0.9.4", "pi-acp"])
+  assert.throws(() => parseConfig(["--acp-arg"], {}), /--acp-arg requires a value/)
+  assert.throws(() => parseConfig(["--acp-command", "--acp-arg", "x"], {}), /--acp-command requires a value/)
+})
+
 test("selects PI defaults for the ACP backend", () => {
   const expectedArgs = ["--yes", "--package=@automatalabs/pi-acp@0.9.4", "pi-acp"]
   assert.deepEqual(parseConfig(["--backend", "pi"], {}).backend, "pi")
