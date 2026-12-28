@@ -129,6 +129,18 @@ function stripFlag(args, option) {
   return args.filter((value) => value !== option)
 }
 
+/**
+ * The launcher appends its own options, and `--acp-arg` accepts values that start with `--`. A
+ * trailing `--acp-arg` would take the first appended option as its value, so reject it up front.
+ */
+export function requireAcpArgValues(args) {
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] !== "--acp-arg") continue
+    if (!args[index + 1]) throw new Error("--acp-arg requires a value")
+    index += 1
+  }
+}
+
 export function buildBridgeArgs(args, { backend, host, port }) {
   let result = stripOptionWithValue(args, "--username")
   result = stripOptionWithValue(result, "--password")
@@ -293,6 +305,7 @@ async function main() {
     process.stdout.write(`${launcherUsage()}\n`)
     return
   }
+  requireAcpArgValues(args)
 
   const plan = resolveLaunchPlan(args)
   const backend = plan.backend
