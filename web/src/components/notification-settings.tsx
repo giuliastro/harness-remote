@@ -9,9 +9,10 @@ import {
 import { requestWebNotificationPermission, webNotificationPermission, type WebNotificationPermission } from "../user-notifications"
 
 /**
- * Settings → Notifications. One master switch and one per kind, stored per device. On the web the
- * browser permission is requested only when the user turns notifications on here, and a blocked
- * permission is said plainly instead of leaving a switch that looks on but does nothing.
+ * Settings → Notifications. One master switch, one per kind and one for the completion sound, which
+ * works without notifications and so stays available when they are off. All are stored per device.
+ * On the web the browser permission is requested only when the user turns notifications on here, and
+ * a blocked permission is said plainly instead of leaving a switch that looks on but does nothing.
  */
 export function NotificationSettingsGroup({ t }: { t: Translator }) {
   const preferences = useNotificationPreferences()
@@ -81,6 +82,10 @@ export function NotificationSettingsGroup({ t }: { t: Translator }) {
       <p role={blocked || unsupported ? "alert" : undefined}>
         {blocked ? t("settings.notificationsBlocked") : unsupported ? t("settings.notificationsUnsupported") : hint}
       </p>
+      <label data-icon="sound">
+        <strong>{t("settings.completionSound")}</strong>
+        <input type="checkbox" data-notifications-sound checked={preferences.sound} onChange={(event) => void change({ sound: event.target.checked })} />
+      </label>
     </div>
   )
 }

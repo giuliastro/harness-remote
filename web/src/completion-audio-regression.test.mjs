@@ -22,6 +22,7 @@ const { sendNativeSessionPrompt, sendNativeSessionCommand } = await import("./na
 const { sendCrossMachineFirstPrompt } = await import("./cross-machine-first-prompt.ts")
 const { stopNativeSession } = await import("./native-session-stop.ts")
 const { resetCompletionAudioForTests } = await import("./completion-audio.ts")
+const { loadNotificationPreferences, saveNotificationPreferences } = await import("./notification-preferences.ts")
 
 const config = { backend: "claude", agentId: "claude", host: "http://machine.test", port: 4097, username: "harness", password: "pw" }
 const target = { machineID: "machine", agentID: "claude", backend: "claude", sessionID: "ses_1", directory: "/repo", config }
@@ -119,6 +120,22 @@ try {
       assert.equal(sounds(), 2, `${label}: a refused prompt never plays`)
     }
   }
+
+  // Settings → Notifications → Completion sound.
+  const preferences = loadNotificationPreferences()
+  refuse = false
+  played.length = 0
+  saveNotificationPreferences({ ...preferences, sound: false })
+  await senders.prompt()
+  await read("busy")
+  await read("idle")
+  assert.deepEqual(played, [], "with the sound off, nothing plays, not even the silent unlock")
+
+  await senders.prompt()
+  await read("busy")
+  saveNotificationPreferences({ ...preferences, enabled: false, sound: true })
+  await read("idle")
+  assert.equal(sounds(), 1, "turning it on applies to the running turn, and needs no notifications")
 } finally {
   globalThis.fetch = originalFetch
   Capacitor.isNativePlatform = originalIsNativePlatform

@@ -1,3 +1,4 @@
+import { loadNotificationPreferences } from "./notification-preferences"
 import type { SessionStatus } from "./types"
 
 /**
@@ -13,8 +14,9 @@ const WORKING_STATES = new Set(["busy", "retry", "waiting", "listening"])
 const armed = new Map<string, boolean>()
 let element: HTMLAudioElement | undefined
 
+/** The audio element, or nothing when the user turned the sound off in Settings → Notifications. */
 function completionAudio(): HTMLAudioElement | undefined {
-  if (typeof Audio === "undefined") return undefined
+  if (typeof Audio === "undefined" || !loadNotificationPreferences().sound) return undefined
   return element ??= new Audio(`${import.meta.env.BASE_URL}audio/staplebops-01.aac`)
 }
 

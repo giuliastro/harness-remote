@@ -353,6 +353,7 @@ export type TranslationKey =
   | 'settings.notificationsReady'
   | 'settings.notificationsFailed'
   | 'settings.notificationsAttention'
+  | 'settings.completionSound'
   | 'settings.notificationsHintDesktop'
   | 'settings.notificationsHintWeb'
   | 'settings.notificationsHintAndroid'
@@ -863,6 +864,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.notificationsReady': 'Session ready',
     'settings.notificationsFailed': 'Session failed',
     'settings.notificationsAttention': 'Needs attention',
+    'settings.completionSound': 'Completion sound',
     'settings.notificationsHintDesktop': 'You can also turn them off in the system notification settings for Harness Remote.',
     'settings.notificationsHintWeb': 'Shown while a Harness Remote tab is open in this browser.',
     'settings.notificationsHintAndroid': 'Shown by the background connection, even with the app closed.',
@@ -1373,6 +1375,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.notificationsReady': 'Session pronta',
     'settings.notificationsFailed': 'Session fallita',
     'settings.notificationsAttention': 'Serve attenzione',
+    'settings.completionSound': 'Suono di completamento',
     'settings.notificationsHintDesktop': 'Puoi anche disattivarle dalle impostazioni notifiche del sistema per Harness Remote.',
     'settings.notificationsHintWeb': 'Mostrate finché una scheda di Harness Remote è aperta in questo browser.',
     'settings.notificationsHintAndroid': 'Mostrate dalla connessione in background, anche con l’app chiusa.',
@@ -1883,6 +1886,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.notificationsReady': '工作階段已就緒',
     'settings.notificationsFailed': '工作階段失敗',
     'settings.notificationsAttention': '需要注意',
+    'settings.completionSound': '完成音效',
     'settings.notificationsHintDesktop': '你也可以在系統的 Harness Remote 通知設定中關閉。',
     'settings.notificationsHintWeb': '在此瀏覽器開著 Harness Remote 分頁時顯示。',
     'settings.notificationsHintAndroid': '由背景連線顯示，即使應用程式已關閉。',
@@ -2393,6 +2397,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.notificationsReady': '会话已就绪',
     'settings.notificationsFailed': '会话失败',
     'settings.notificationsAttention': '需要注意',
+    'settings.completionSound': '完成提示音',
     'settings.notificationsHintDesktop': '你也可以在系统的 Harness Remote 通知设置中关闭。',
     'settings.notificationsHintWeb': '在此浏览器打开 Harness Remote 标签页时显示。',
     'settings.notificationsHintAndroid': '由后台连接显示，即使应用已关闭。',
@@ -2903,6 +2908,7 @@ const translations: Record<LanguageCode, Partial<Record<TranslationKey, string>>
     'settings.notificationsReady': 'Sessão pronta',
     'settings.notificationsFailed': 'Sessão falhou',
     'settings.notificationsAttention': 'Precisa de atenção',
+    'settings.completionSound': 'Som de conclusão',
     'settings.notificationsHintDesktop': 'Você também pode desativá-las nas configurações de notificação do sistema para o Harness Remote.',
     'settings.notificationsHintWeb': 'Exibidas enquanto uma aba do Harness Remote estiver aberta neste navegador.',
     'settings.notificationsHintAndroid': 'Exibidas pela conexão em segundo plano, mesmo com o app fechado.',

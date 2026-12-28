@@ -15,6 +15,8 @@ export type NotificationPreferences = {
   failed: boolean
   /** A permission request, a question or a recoverable error needs the user. */
   attention: boolean
+  /** The completion sound. Independent of `enabled`: it plays in the app and posts no notification. */
+  sound: boolean
 }
 
 export type NotificationPlatform = "desktop" | "android" | "web"
@@ -33,7 +35,7 @@ export function notificationPlatform(): NotificationPlatform {
  * the user turns notifications on, never as a surprise on page load.
  */
 export function defaultNotificationPreferences(platform: NotificationPlatform = notificationPlatform()): NotificationPreferences {
-  return { enabled: platform !== "web", ready: true, failed: true, attention: true }
+  return { enabled: platform !== "web", ready: true, failed: true, attention: true, sound: true }
 }
 
 export function normalizeNotificationPreferences(value: unknown, platform?: NotificationPlatform): NotificationPreferences {
@@ -41,7 +43,7 @@ export function normalizeNotificationPreferences(value: unknown, platform?: Noti
   if (!value || typeof value !== "object") return defaults
   const candidate = value as Partial<Record<keyof NotificationPreferences, unknown>>
   const flag = (key: keyof NotificationPreferences) => typeof candidate[key] === "boolean" ? candidate[key] as boolean : defaults[key]
-  return { enabled: flag("enabled"), ready: flag("ready"), failed: flag("failed"), attention: flag("attention") }
+  return { enabled: flag("enabled"), ready: flag("ready"), failed: flag("failed"), attention: flag("attention"), sound: flag("sound") }
 }
 
 export function loadNotificationPreferences(): NotificationPreferences {
