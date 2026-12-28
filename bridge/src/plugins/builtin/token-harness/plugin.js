@@ -622,7 +622,7 @@ function routingField(routing, installed) {
   }
 }
 
-function buildSettings(context, config, routing, agents) {
+function buildSettings(config, routing, agents) {
   const installed = new Set(
     agents
       .filter((agent) => isRecord(agent) && typeof agent.harnessId === "string" && agent.state !== "absent")
@@ -808,7 +808,7 @@ async function status(params) {
     dependency,
     actions,
     contributions: buildContributions(quota, metrics, usage.supportsObserve),
-    settings: buildSettings(context, config, routing, agents),
+    settings: buildSettings(config, routing, agents),
     diagnostics,
     message: usage.supportsObserve
       ? `Token Harness ${cli.version ?? ""}`.trim()

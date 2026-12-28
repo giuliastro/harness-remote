@@ -32,7 +32,7 @@ test("runtime profiles authorize transport without being persisted", async () =>
     const change = registry.setRuntimeProfile(runtime)
 
     assert.equal(registry.get("runtime-local").password, "ephemeral-secret")
-    assert.equal(registry.has("runtime-local"), true)
+    assert.equal(registry.ids().includes("runtime-local"), true)
     assert.ok(change.changedProfileIDs.includes("runtime-local"))
 
     const persisted = await readFile(path, "utf8")
@@ -65,7 +65,7 @@ test("renderer replacement cannot overwrite or remove a runtime-owned profile", 
     // Omitting a runtime-owned profile from a canonical renderer snapshot cannot remove it either.
     await registry.replace([], 3)
     assert.equal(registry.get("runtime-local").password, "runtime-secret")
-    assert.equal(registry.has("saved"), false)
+    assert.equal(registry.ids().includes("saved"), false)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -81,8 +81,8 @@ test("clearing a runtime profile removes only the volatile entry", async () => {
     const change = registry.clearRuntimeProfile("runtime-local")
 
     assert.deepEqual(change.removedProfileIDs, ["runtime-local"])
-    assert.equal(registry.has("runtime-local"), false)
-    assert.equal(registry.has("saved"), true)
+    assert.equal(registry.ids().includes("runtime-local"), false)
+    assert.equal(registry.ids().includes("saved"), true)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

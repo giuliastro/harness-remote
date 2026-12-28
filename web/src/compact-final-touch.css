@@ -996,26 +996,6 @@
     }
   }
 
-  /* Search filters: harness on its own line (its own container), then Projects on a full line and
-     Sessions and states side by side, so no label is cut down to "Todas · P…". */
-  :root[data-skin="compact"] .hr-native-session-scopes:has(> :nth-child(3)) {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
-    grid-auto-flow: row !important;
-    gap: 6px !important;
-  }
-
-  :root[data-skin="compact"] .hr-native-session-scopes:has(> :nth-child(3)) > .hr-native-scope {
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    grid-column: auto !important;
-  }
-
-  :root[data-skin="compact"] .hr-native-session-scopes:has(> :nth-child(3)) > .hr-native-scope:first-child {
-    grid-column: 1 / -1 !important;
-  }
-
   /* "+N" is a quiet chip of its own, spaced from the logos rather than stacked on them. Opening it
      moves every logo to a full-width row under the status tabs. */
   :root[data-skin="compact"] .hr-filter-agents > .hr-filter-agents-more {

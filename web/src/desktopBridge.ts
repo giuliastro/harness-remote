@@ -1,7 +1,6 @@
 import type {
   DesktopAttentionNotification,
   DesktopAttentionTarget,
-  DesktopCompletionNotification,
   DesktopEvent,
   DesktopEventStatus,
   DesktopEventSubscriptionOptions,
@@ -49,7 +48,6 @@ export type DesktopBridgeAPI = {
     onStatus?: (status: DesktopEventStatus) => void
   ): Promise<string>
   unsubscribeEvents(subscriptionId: string): Promise<void>
-  notifyCompletion(notification: DesktopCompletionNotification): Promise<void>
   notifyAttention(notification: DesktopAttentionNotification): Promise<void>
   onAttentionActivated(callback: (target: DesktopAttentionTarget) => void): () => void
   onMenuCommand(callback: (command: DesktopMenuCommand) => void): () => void
@@ -66,7 +64,6 @@ const acknowledgedProfiles: DesktopProfileInput[] = []
 let acknowledgedRevision = 0
 let pendingProfiles: DesktopProfileInput[] | undefined
 let synchronization: Promise<DesktopProfileSyncResult> | undefined
-let synchronizationError: Error | undefined
 let nextRevision = 0
 let hasSynchronized = false
 let localRuntime: DesktopLocalRuntimeState | null = null
@@ -145,14 +142,6 @@ export function toDesktopProfiles(profiles: readonly DesktopProfileSource[]): De
   })
 }
 
-export function desktopProfileSyncRevision(): number {
-  return acknowledgedRevision
-}
-
-export function desktopProfileSyncError(): Error | undefined {
-  return synchronizationError
-}
-
 export async function awaitDesktopProfileSync(): Promise<DesktopProfileSyncResult> {
   return synchronization ?? emptySyncResult()
 }
@@ -174,7 +163,6 @@ async function drainSynchronization(): Promise<DesktopProfileSyncResult> {
     acknowledgedProfiles.push(...payload.map(({ password: _sent, ...profile }) => profile))
     acknowledgedRevision = result.revision
     hasSynchronized = true
-    synchronizationError = undefined
   }
   return result
 }
@@ -187,8 +175,7 @@ export function syncDesktopProfiles(profiles: readonly DesktopProfileSource[]): 
   pendingProfiles = payload
   if (!synchronization) {
     synchronization = drainSynchronization().catch((error: unknown) => {
-      synchronizationError = error instanceof Error ? error : new Error("Desktop profile synchronization failed")
-      throw synchronizationError
+      throw error instanceof Error ? error : new Error("Desktop profile synchronization failed")
     }).finally(() => {
       synchronization = undefined
     })
@@ -208,10 +195,6 @@ export function desktopPlatform(): DesktopPlatform | null {
 
 export function isDesktopPlatform(): boolean {
   return desktopPlatform() !== null
-}
-
-export function isAndroidPlatform(platform: string): boolean {
-  return platform === "android"
 }
 
 export async function desktopLocalRuntimeState(): Promise<DesktopLocalRuntimeState | null> {
@@ -321,10 +304,6 @@ export function desktopProfileID(config: ServerConfig): string | null {
   const identity = desktopMachineIdentity(config)
   if (!identity) return null
   return acknowledgedProfiles.find((candidate) => desktopMachineIdentity(candidate) === identity)?.id ?? null
-}
-
-export function notifyDesktopCompletion(notification: DesktopCompletionNotification): void {
-  void bridge()?.notifyCompletion(notification).catch(() => undefined)
 }
 
 export function notifyDesktopAttention(notification: DesktopAttentionNotification): void {

@@ -198,10 +198,6 @@ export async function mutatePlugin(
   }
 }
 
-export function invalidatePluginCache(config: ServerConfig): void {
-  cache.delete(key(config))
-}
-
 export function notifyPluginsChanged(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(PLUGINS_CHANGED_EVENT))
 }

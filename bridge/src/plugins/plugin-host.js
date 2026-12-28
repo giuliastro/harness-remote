@@ -456,10 +456,6 @@ export class PluginHost {
     this.#store = new JsonFileStore({ filePath: this.paths.stateFile, stateDirectory: this.paths.pluginsDirectory, warn })
   }
 
-  get statePath() {
-    return this.paths.stateFile
-  }
-
   async #loadState() {
     if (this.#state) return this.#state
     const raw = await this.#store.read()
@@ -514,10 +510,6 @@ export class PluginHost {
     found.sort((left, right) => left.order - right.order || left.name.localeCompare(right.name))
     this.#manifests = found
     return found
-  }
-
-  async manifests() {
-    return (await this.#loadManifests()).map(manifestSummary)
   }
 
   async #manifest(id) {

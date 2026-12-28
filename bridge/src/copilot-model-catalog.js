@@ -316,7 +316,6 @@ export class CopilotModelCatalog extends CachedCatalog {
   }
 
   async resolve(model) { return this.resolveResult(await this.list({ allowStale: false }), model) }
-  async validate(model) { await this.resolve(model) }
   diagnostics() {
     return {
       ...this.diagnosticsBase(this.source),

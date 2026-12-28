@@ -69,7 +69,6 @@ export class TranscriptCache {
     })
   }
 
-  get size() { return this.#lru.size }
   get weight() { return this.#lru.weight }
   has(key) { return this.#lru.has(key) }
 
@@ -92,10 +91,7 @@ export class TranscriptCache {
   grow(key, weight) { return this.#lru.grow(key, weight) }
 
   delete(key) { return this.#lru.delete(key) }
-  clear() { this.#lru.clear() }
-  keys() { return this.#lru.keys() }
   values() { return this.#lru.values() }
-  entries() { return this.#lru.entries() }
 
   refresh(key) { return this.#lru.refresh(key) }
 

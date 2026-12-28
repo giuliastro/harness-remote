@@ -117,27 +117,6 @@ export function modelConfigOptionFromSessionResponse(response) {
   }]
 }
 
-/** Resolve a normalized catalog selection back to the exact value accepted by ACP. */
-export function modelValueForSelection(model, option, fallbackProviderID) {
-  if (!model || !option || !Array.isArray(option.options)) return undefined
-  if (model.variant) {
-    return typeof model.variantValue === "string"
-      && option.options.some((candidate) => candidate?.value === model.variantValue)
-      ? model.variantValue
-      : undefined
-  }
-  const wanted = {
-    providerID: model.providerID === fallbackProviderID ? fallbackProviderID : model.providerID,
-    modelID: model.modelID
-  }
-  return option.options.find((candidate) => {
-    if (typeof candidate?.value !== "string") return false
-    const selectable = selectableAcpModelValue(candidate.value, option, fallbackProviderID)
-    const parsed = splitModelValue(selectable, fallbackProviderID)
-    return parsed.providerID === wanted.providerID && parsed.modelID === wanted.modelID
-  })?.value
-}
-
 /**
  * Some adapters flatten one model and its reasoning choices into sibling values such as
  * `provider/model`, `provider/model/low`, `provider/model/high`. Normalize these as one model.
@@ -614,7 +593,6 @@ export class AcpAgentModelCatalog extends CachedCatalog {
   }
 
   async resolve(model) { return this.resolveResult(await this.list({ allowStale: false }), model) }
-  async validate(model) { await this.resolve(model) }
   diagnostics() {
     return {
       ...this.diagnosticsBase("acp-fresh-session-config-options"),
@@ -704,7 +682,6 @@ export class HttpAgentModelCatalog extends CachedCatalog {
   }
 
   async resolve(model) { return this.resolveResult(await this.list({ allowStale: false }), model) }
-  async validate(model) { await this.resolve(model) }
   diagnostics() {
     return {
       ...this.diagnosticsBase(this.source),

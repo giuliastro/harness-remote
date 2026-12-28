@@ -40,13 +40,6 @@ type InboxEntry = {
   complete: boolean
 }
 
-export type AttentionInboxCounts = {
-  authorization: number
-  recoverable: number
-  rejected: number
-  total: number
-}
-
 const ATTENTION_FALLBACK_MS = 30_000
 const NOTIFICATION_CONTEXT_MAX_PAGES = 4
 // Desktop and web read every harness's Session status list this often to notice a finished turn.
@@ -123,16 +116,6 @@ function attentionPresentation(item: NativeSessionAttentionIndexItem): {
     className: "recoverable",
     label: item.attention.reason === "question" ? "Needs input" : "Needs attention"
   }
-}
-
-export function attentionInboxCounts(items: NativeSessionAttentionIndexItem[]): AttentionInboxCounts {
-  return items.reduce<AttentionInboxCounts>((counts, item) => {
-    if (item.attention.kind === "authorization") counts.authorization += 1
-    else if (item.attention.kind === "recoverable") counts.recoverable += 1
-    else if (item.attention.kind === "rejected") counts.rejected += 1
-    counts.total += 1
-    return counts
-  }, { authorization: 0, recoverable: 0, rejected: 0, total: 0 })
 }
 
 export function mergedAttentionSessionCount(...groups: ReadonlySet<string>[]): number {

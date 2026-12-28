@@ -586,25 +586,6 @@
   opacity: .45;
 }
 
-/* Search panel: reveal or re-hide the Sessions the title patterns keep out of the list. */
-:root[data-skin="compact"] .hr-native-hidden-toggle {
-  align-self: flex-start;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px dashed var(--td3-border-strong);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--td3-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-:root[data-skin="compact"] .hr-native-hidden-toggle.active {
-  border-style: solid;
-  border-color: var(--td3-blue);
-  color: var(--td3-blue);
-}
-
 /* Settings → About: app identity, creator/repository/license rows, contributor avatars. */
 .hr-about-hero {
   display: flex;

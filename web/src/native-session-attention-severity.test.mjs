@@ -1,27 +1,5 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { attentionInboxCounts } from "./components/native-session-home-attention.tsx"
-
-const item = (kind, reason) => ({ attention: { kind, reason } })
-
-assert.deepEqual(attentionInboxCounts([
-  item("authorization", "permission"),
-  item("authorization", "permission"),
-  item("recoverable", "question"),
-  item("rejected", "status")
-]), {
-  authorization: 2,
-  recoverable: 1,
-  rejected: 1,
-  total: 4
-}, "the Inbox summary must preserve distinct authorization, recoverable and rejected counts")
-
-assert.deepEqual(attentionInboxCounts([]), {
-  authorization: 0,
-  recoverable: 0,
-  rejected: 0,
-  total: 0
-}, "an empty Inbox must not synthesize attention")
 
 const source = readFileSync(new URL("./components/native-session-home-attention.tsx", import.meta.url), "utf8")
 assert.match(source, /Authorization required/, "authorization must keep its explicit label")

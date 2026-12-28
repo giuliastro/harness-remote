@@ -140,11 +140,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tdw-work-thread-conversation .uw-message-body > header strong.uw-message-working {
-  color: var(--td3-blue-text);
-  animation: hrsf-working-pulse 1.9s ease-in-out infinite;
-}
-
 .tdw-work-thread-conversation .uw-message-pending .uw-message-body > header {
   margin-bottom: 0;
 }
@@ -541,16 +536,6 @@
     animation: none;
     opacity: 1;
     transform: none;
-  }
-
-  .tdw-work-thread-conversation .uw-message-working {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-
-  .tdw-work-thread-conversation .uw-message-body > header strong.uw-message-working {
-    animation: none;
   }
 
   .tdw-work-thread-conversation .uw-copy-button {

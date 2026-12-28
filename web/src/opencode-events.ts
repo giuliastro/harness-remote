@@ -21,14 +21,6 @@ export type EventStreamStatus =
   | { type: "parse-error", data: string }
   | { type: "closed" }
 
-type EventSourceMessage = { data: string }
-type EventSourceLike = {
-  onopen: ((event: Event) => unknown) | null
-  onmessage: ((event: EventSourceMessage) => unknown) | null
-  onerror: ((event: Event) => unknown) | null
-  close(): void
-}
-
 type ReconnectConfig = {
   initialDelayMs?: number
   maxDelayMs?: number
@@ -36,16 +28,6 @@ type ReconnectConfig = {
 
 type TimerID = ReturnType<typeof setTimeout>
 type LifecycleEventTarget = Pick<EventTarget, "addEventListener" | "removeEventListener">
-type EventSubscriptionOptions = {
-  url: string
-  reconnect?: ReconnectConfig
-  createEventSource?: (url: string) => EventSourceLike
-  schedule?: (callback: () => void, delayMs: number) => TimerID
-  cancel?: (timerID: TimerID) => void
-  onEvent: (event: Extract<ParsedOpenCodeEvent, { ok: true }>) => void
-  onStatus?: (status: EventStreamStatus) => void
-  logger?: (message: string) => void
-}
 
 function validDelay(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
@@ -337,93 +319,6 @@ export function createNativeOpenCodeEventSubscription(options: {
       void NativeLiveEvents.stop({ subscriptionID }).catch(() => undefined)
       void Promise.all(handles.map((handle) => handle.remove())).catch(() => undefined)
       options.onStatus?.({ type: "closed" })
-    }
-  }
-}
-
-/**
- * Isolated EventSource prototype for unauthenticated servers and unit tests.
- * Authenticated app integration uses createFetchOpenCodeEventSubscription above.
- */
-export function createOpenCodeEventSubscription(options: EventSubscriptionOptions): { close(): void } {
-  const initialDelayMs = validDelay(options.reconnect?.initialDelayMs, 1_000)
-  const maxDelayMs = Math.max(initialDelayMs, validDelay(options.reconnect?.maxDelayMs, 30_000))
-  const createEventSource: (url: string) => EventSourceLike = options.createEventSource
-    ?? ((url) => new EventSource(url) as EventSourceLike)
-  const schedule = options.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs))
-  const cancel = options.cancel ?? ((timerID) => clearTimeout(timerID))
-  const logger = options.logger ?? ((message: string) => console.debug(message))
-
-  let source: EventSourceLike | undefined
-  let reconnectTimer: TimerID | undefined
-  let reconnectDelayMs = initialDelayMs
-  let closed = false
-
-  const publishStatus = (status: EventStreamStatus) => options.onStatus?.(status)
-
-  const scheduleReconnect = () => {
-    if (closed || reconnectTimer !== undefined) return
-    const delayMs = reconnectDelayMs
-    reconnectDelayMs = Math.min(maxDelayMs, reconnectDelayMs * 2)
-    publishStatus({ type: "reconnecting", delayMs })
-    logger(`OpenCode SSE reconnect scheduled in ${delayMs}ms`)
-    reconnectTimer = schedule(() => {
-      reconnectTimer = undefined
-      connect()
-    }, delayMs)
-  }
-
-  const connect = () => {
-    if (closed) return
-    logger(`OpenCode SSE connecting: ${options.url}`)
-    let eventSource: EventSourceLike
-    try {
-      eventSource = createEventSource(options.url)
-    } catch (error) {
-      const message = errorMessage(error)
-      publishStatus({ type: "connection-error", error: message })
-      logger(`OpenCode SSE connection failed: ${message}`)
-      scheduleReconnect()
-      return
-    }
-
-    source = eventSource
-    const isCurrent = () => !closed && source === eventSource
-    eventSource.onopen = () => {
-      if (!isCurrent()) return
-      reconnectDelayMs = initialDelayMs
-      publishStatus({ type: "connected" })
-      logger("OpenCode SSE connected")
-    }
-    eventSource.onmessage = (message) => {
-      if (!isCurrent()) return
-      const event = parseOpenCodeEvent(message.data)
-      if (!event.ok) {
-        publishStatus({ type: "parse-error", data: message.data })
-        logger(`OpenCode SSE ignored an unparseable ${event.name} event`)
-        return
-      }
-      options.onEvent(event)
-    }
-    eventSource.onerror = () => {
-      if (!isCurrent()) return
-      eventSource.close()
-      source = undefined
-      scheduleReconnect()
-    }
-  }
-
-  connect()
-  return {
-    close() {
-      if (closed) return
-      closed = true
-      if (reconnectTimer !== undefined) cancel(reconnectTimer)
-      reconnectTimer = undefined
-      source?.close()
-      source = undefined
-      publishStatus({ type: "closed" })
-      logger("OpenCode SSE closed")
     }
   }
 }

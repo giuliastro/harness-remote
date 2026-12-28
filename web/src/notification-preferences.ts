@@ -76,8 +76,3 @@ export function useNotificationPreferences(): NotificationPreferences {
 export function notificationKindEnabled(kind: "ready" | "failed" | "attention", preferences = loadNotificationPreferences()): boolean {
   return preferences.enabled && preferences[kind]
 }
-
-/** Test seam: forget the cached value so a test can change localStorage between cases. */
-export function resetNotificationPreferencesCache(): void {
-  cached = null
-}

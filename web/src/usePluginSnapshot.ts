@@ -83,5 +83,5 @@ export function usePluginSnapshot(machine: WorkspaceMachine | undefined) {
 
   const refresh = useCallback(() => load(true), [load])
 
-  return { snapshot, error, loading, refreshing, refresh, machineKey: key }
+  return { snapshot, error, loading, refreshing, refresh }
 }

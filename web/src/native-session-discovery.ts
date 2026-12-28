@@ -2,7 +2,6 @@ import { api, type NativeSessionLinkRecord } from "./api"
 import { nativeSessionDisplayTitle } from "./native-session-title"
 import { federatedSessionBucket, type FederatedSessionPresentationState } from "./native-session-federation"
 import { liveSessionIndexStatus } from "./session-index-live-state"
-import { sessionActivityTime } from "./session-library"
 import { isBackendKind, type BackendKind, type MachineAgentHost, type MessageEnvelope, type ModelSelection, type ServerConfig, type Session, type SessionStatus } from "./types"
 
 /**
@@ -423,21 +422,4 @@ export async function discoverAgentNativeSessions(
   const sessions = await client.listGlobalSessions(config).catch(() => client.listSessions(config))
   const statuses = await client.listStatuses(config).catch(() => ({} as Record<string, SessionStatus>))
   return nativeSessionRecords(agent, config, sessions, statuses)
-}
-
-/**
- * Discover every harness independently. One broken or lazily unavailable adapter must not hide the
- * Sessions of the other harnesses on the same machine.
- */
-export async function discoverMachineNativeSessions(
-  base: ServerConfig,
-  agents: MachineAgentHost[],
-  client: NativeSessionReadApi = api
-): Promise<NativeSessionRecord[]> {
-  const groups = await Promise.all(agents.map((agent) =>
-    discoverAgentNativeSessions(base, agent, client).catch(() => [] as NativeSessionRecord[])
-  ))
-  return groups
-    .flat()
-    .sort((left, right) => sessionActivityTime(right.session) - sessionActivityTime(left.session))
 }

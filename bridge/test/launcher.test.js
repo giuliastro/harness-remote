@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import path from "node:path"
 import test from "node:test"
-import { bridgeEnvironment, buildBridgeArgs, buildDaemonArgs, canListenForBind, createManagedShutdown, detectBackends, formatStartupSummary, lanAddresses, resolveBackend, resolveLaunchPlan, startManagedOpenCode } from "../src/launcher.js"
+import { bridgeEnvironment, buildBridgeArgs, buildDaemonArgs, canListenForBind, createManagedShutdown, detectBackends, formatStartupSummary, lanAddresses, resolveLaunchPlan, startManagedOpenCode } from "../src/launcher.js"
 
 test("detects executable agent files on PATH without running them", () => {
   const pathValue = ["/bin", "/tools"].join(path.delimiter)
@@ -81,7 +81,6 @@ test("ignores non-executable PATH entries on Unix", () => {
 test("detects OpenCode as a managed direct-HTTP backend", () => {
   const candidate = path.join("/tools", "opencode")
   assert.deepEqual(detectBackends({ pathValue: "/tools", platform: "linux", exists: (value) => value === candidate, access: () => {}, readVersion: () => "1.19.0" }), ["opencode"])
-  assert.equal(resolveBackend([], ["opencode"]), "opencode")
 })
 
 test("delegates OpenCode startup to the managed host", async () => {
@@ -107,12 +106,10 @@ test("escalates a second shutdown signal from SIGTERM to SIGKILL", () => {
 })
 
 test("uses an explicit backend on a fresh environment with no detected CLI", () => {
-  assert.equal(resolveBackend(["--backend", "claude"], []), "claude")
   assert.deepEqual(resolveLaunchPlan(["--backend", "claude"], []), { mode: "single", backend: "claude", detected: [] })
 })
 
 test("auto-selects exactly one detected backend", () => {
-  assert.equal(resolveBackend([], ["omp"]), "omp")
   assert.deepEqual(resolveLaunchPlan([], ["omp"]), { mode: "single", backend: "omp", detected: ["omp"] })
 })
 
@@ -135,10 +132,6 @@ test("keeps explicit OpenCode on the single-host path", () => {
 
 test("starts a daemon without OpenCode when multiple ACP agents are detected", () => {
   assert.deepEqual(resolveLaunchPlan([], ["omp", "claude"]), { mode: "daemon", backend: "claude", detected: ["omp", "claude"], openCode: false })
-})
-
-test("keeps the legacy resolver strict for callers that still require one backend", () => {
-  assert.throws(() => resolveBackend([], ["codex", "claude"]), /Multiple supported agent CLIs were found on PATH/)
 })
 
 test("requires an installed or explicit backend when discovery finds none", () => {

@@ -73,7 +73,6 @@ globalThis.window = {
       calls.unsubscribe.push(subscriptionId)
       return Promise.resolve()
     },
-    notifyCompletion() { return Promise.resolve() },
     notifyAttention(notification) {
       calls.attention.push(notification)
       return Promise.resolve()

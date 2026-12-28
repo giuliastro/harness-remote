@@ -140,7 +140,7 @@ const server = http.createServer(async (request, response) => {
 
   const one = /^\/v1\/agents\/([^/]+)\/session\/([^/]+)$/.exec(path)
   if (one) {
-    const [, agentID, sessionID] = one
+    const [, , sessionID] = one
     const session = sessions.find((candidate) => candidate.id === sessionID)
     if (!session) { json(response, 404, { error: "Session not found" }); return }
     if (request.method === "GET") { json(response, 200, session); return }

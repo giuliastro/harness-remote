@@ -2,7 +2,6 @@ import type { ContextBridge, IpcRenderer } from "electron"
 import type {
   DesktopAttentionNotification,
   DesktopAttentionTarget,
-  DesktopCompletionNotification,
   DesktopEvent,
   DesktopEventMessage,
   DesktopEventStatus,
@@ -38,7 +37,6 @@ const IPC_CHANNELS = Object.freeze({
   setNetworkSettings: "desktop:network:set",
   checkForUpdate: "desktop:update:check",
   openUpdate: "desktop:update:open",
-  notifyCompletion: "desktop:completion:notify",
   notifyAttention: "desktop:attention:notify",
   attentionActivated: "desktop:attention:activated",
   event: "desktop:events:event",
@@ -123,9 +121,6 @@ const harnessDesktop = Object.freeze({
   async unsubscribeEvents(subscriptionId: string): Promise<void> {
     callbacks.delete(subscriptionId)
     await ipcRenderer.invoke(IPC_CHANNELS.unsubscribeEvents, subscriptionId)
-  },
-  notifyCompletion(notification: DesktopCompletionNotification): Promise<void> {
-    return ipcRenderer.invoke(IPC_CHANNELS.notifyCompletion, notification)
   },
   notifyAttention(notification: DesktopAttentionNotification): Promise<void> {
     return ipcRenderer.invoke(IPC_CHANNELS.notifyAttention, notification)

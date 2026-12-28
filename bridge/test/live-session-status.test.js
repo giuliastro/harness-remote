@@ -353,22 +353,22 @@ test("Claude corroboration keeps transcript evidence of a turn the bridge never 
   const now = 1_800_000_000_000
   const journal = { type: "busy", source: "journal" }
   // Bridge reports idle; the transcript proves a terminal turn is running.
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "idle" }, "s", [], 0, now, journal), journal)
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "idle" }, "s", [], now, journal), journal)
   // Stale bridge busy flag without a pending prompt: transcript evidence replaces the forced idle.
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", [], 0, now, journal), journal)
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", [], 0, now), { type: "idle" })
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", [], now, journal), journal)
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", [], now), { type: "idle" })
   // Stale pending prompt: still idle without transcript evidence, transcript evidence when present.
   const stalePrompt = [{ method: "session/prompt", sessionID: "s", idleMs: CLAUDE_REPORTED_BUSY_STALE_MS + 1 }]
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", stalePrompt, 0, now), { type: "idle" })
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", stalePrompt, 0, now, journal), journal)
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", stalePrompt, now), { type: "idle" })
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, "s", stalePrompt, now, journal), journal)
   // A live bridge-owned prompt wins over any transcript state.
   const livePrompt = [{ method: "session/prompt", sessionID: "s", idleMs: 1_000 }]
   assert.deepEqual(
-    corroborateClaudeSessionStatus({ type: "busy" }, "s", livePrompt, 0, now, { type: "attention", source: "journal" }),
+    corroborateClaudeSessionStatus({ type: "busy" }, "s", livePrompt, now, { type: "attention", source: "journal" }),
     { type: "busy" }
   )
   // Idle transcript evidence never manufactures a status.
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "idle" }, "s", [], 0, now, undefined), { type: "idle" })
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "idle" }, "s", [], now, undefined), { type: "idle" })
 })
 
 test("harness contracts declare where live status comes from", () => {

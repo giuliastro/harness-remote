@@ -20,7 +20,7 @@ import { effectiveProjectRoots, ProjectRootsError, ProjectRootsStore, validatePr
 import { executeDesktopRequest } from "./request-transport.js"
 import { resolveDesktopRuntimeEnvironment } from "./shell-path.js"
 import { checkForUpdate, type UpdateStatus } from "./update-check.js"
-import type { DesktopAttentionNotification, DesktopCompletionNotification, DesktopEventSubscriptionOptions, DesktopLocalRuntimeState, DesktopMenuCommand, DesktopRequest } from "./ipc-contract.js"
+import type { DesktopAttentionNotification, DesktopEventSubscriptionOptions, DesktopLocalRuntimeState, DesktopMenuCommand, DesktopRequest } from "./ipc-contract.js"
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, restoredBounds as calculateRestoredBounds } from "./window-state.js"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const isDevelopment = !app.isPackaged
@@ -105,10 +105,6 @@ function trustedSender(event: IpcMainInvokeEvent): boolean {
 
 function ensureTrustedSender(event: IpcMainInvokeEvent): void {
   if (!trustedSender(event)) throw new Error("Untrusted IPC sender")
-}
-
-function notificationText(value: unknown, maxLength: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= maxLength && !/[\u0000-\u001f\u007f]/.test(value)
 }
 
 function localRuntimeError(error: unknown): string {
@@ -217,17 +213,6 @@ function applyApplicationMenu(template: unknown): boolean {
   }
 }
 
-function notifyCompletion(notification: DesktopCompletionNotification): void {
-  if (!mainWindow || mainWindow.isDestroyed() || (mainWindow.isFocused() && !mainWindow.isMinimized())) return
-  if (!Notification.isSupported()) return
-  new Notification({ title: notification.title, body: notification.body }).show()
-  if (!isWindows) return
-  // A PNG, because nativeImage cannot decode SVG: the icon came back empty and the taskbar badge
-  // silently never appeared. Resized down because an overlay is drawn at 16x16.
-  const icon = nativeImage.createFromPath(join(app.getAppPath(), "dist/app-icon.png")).resize({ width: 16, height: 16 })
-  if (!icon.isEmpty()) mainWindow.setOverlayIcon(icon, notification.overlayDescription)
-}
-
 function activateAttention(notification: DesktopAttentionNotification): void {
   const window = mainWindow
   if (!window || window.isDestroyed()) return
@@ -245,6 +230,8 @@ function notifyAttention(notification: DesktopAttentionNotification): void {
   nativeNotification.on("click", () => activateAttention(notification))
   nativeNotification.show()
   if (!isWindows) return
+  // A PNG, because nativeImage cannot decode SVG: the icon came back empty and the taskbar badge
+  // silently never appeared. Resized down because an overlay is drawn at 16x16.
   const icon = nativeImage.createFromPath(join(app.getAppPath(), "dist/app-icon.png")).resize({ width: 16, height: 16 })
   if (!icon.isEmpty()) window.setOverlayIcon(icon, notification.overlayDescription)
 }
@@ -544,15 +531,6 @@ function installIPC(): void {
   ipcMain.handle(IPC_CHANNELS.setMenu, async (event, template: unknown) => {
     ensureTrustedSender(event)
     return applyApplicationMenu(template)
-  })
-  ipcMain.handle(IPC_CHANNELS.notifyCompletion, async (event, notification: unknown) => {
-    ensureTrustedSender(event)
-    if (!notification || typeof notification !== "object") throw new Error("Notification payload is invalid")
-    const candidate = notification as Partial<DesktopCompletionNotification>
-    if (!notificationText(candidate.title, 120) || !notificationText(candidate.body, 1000) || !notificationText(candidate.overlayDescription, 240)) {
-      throw new Error("Notification payload is invalid")
-    }
-    notifyCompletion(candidate as DesktopCompletionNotification)
   })
   ipcMain.handle(IPC_CHANNELS.notifyAttention, async (event, notification: unknown) => {
     ensureTrustedSender(event)

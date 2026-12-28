@@ -3,7 +3,7 @@ import { desktopRequestResult, isDesktopPlatform } from "./desktopBridge"
 import { unwrapPayload } from "./machinePayload"
 import { MachineHttpError } from "./machine-request-error"
 import { authHeader, hasCredentials, machineBaseUrl } from "./serverConfig"
-import { isBackendKind, type ModelOption, type ModelSelection, type ServerConfig } from "./types"
+import { isBackendKind, type ModelOption, type ServerConfig } from "./types"
 
 const BROWSER_MACHINE_REQUEST_TIMEOUT_MS = 12_000
 const MODEL_CATALOG_POLL_MS = 750
@@ -16,83 +16,6 @@ export type MachineProject = {
   path: string
   kind: "git" | "directory" | string
   configured?: boolean
-}
-
-export type TaskWorkspace = {
-  mode: "project" | "worktree" | string
-  path: string
-  branch?: string
-  source?: string
-}
-
-export type MachineTaskRun = {
-  id?: string
-  sequence?: number
-  agentId?: string
-  model?: ModelSelection | null
-  role?: string
-  clientRequestId?: string
-  sessionId?: string | null
-  sessionID?: string | null
-  status?: string
-  transport?: string | null
-  directory?: string
-  prompt?: string
-  outcome?: string
-  contextRevision?: number
-  handoffFromRunId?: string | null
-  resumedFromRunId?: string | null
-  handoffReason?: string
-  workspaceRestoredAt?: string
-  startedAt?: string
-  finishedAt?: string
-}
-
-export type TaskCheckpoint = {
-  id: string
-  label: string
-  kind: string
-  runId?: string | null
-  createdAt: string
-  commit?: string
-  baseHead?: string
-  untrackedFiles?: string[]
-  partial?: boolean
-}
-
-export type TaskContext = {
-  version?: number
-  revision?: number
-  objective?: string
-  currentState?: string
-  latestOutcome?: { status?: string; agentId?: string; role?: string; text?: string; error?: string } | null
-  runSummaries?: Array<Record<string, unknown>>
-  changedFiles?: string[]
-  workspace?: { dirty?: boolean; changeCount?: number; listedChangeCount?: number; truncated?: boolean }
-  restore?: { at?: string; checkpointId?: string | null } | null
-}
-
-export type MachineTask = {
-  id: string
-  machineId: string
-  projectId: string
-  project: { name: string; path: string; kind: string }
-  title?: string
-  agentId: string
-  prompt: string
-  model?: ModelSelection | null
-  status: string
-  workspace: TaskWorkspace
-  run: null | MachineTaskRun
-  runs?: MachineTaskRun[]
-  checkpoints?: TaskCheckpoint[]
-  restoredCheckpointId?: string
-  restoredAt?: string
-  context?: TaskContext
-  error?: { message?: string } | null
-  finishedAt?: string | null
-  createdAt: string
-  updatedAt: string
 }
 
 export type AgentModelCatalog = {
@@ -109,11 +32,6 @@ export type AgentModelCatalog = {
 export type AgentModelScope = {
   projectId?: string
   workThreadId?: string
-}
-
-type TaskRequestOptions = {
-  method?: "GET" | "POST" | "PATCH"
-  body?: unknown
 }
 
 const modelCatalogRequests = new Map<string, Promise<AgentModelCatalog>>()
@@ -147,10 +65,9 @@ function modelCatalogPath(agentId: string, scope: AgentModelScope): string {
   return `/v1/agents/${encodeURIComponent(agentId)}/models?${params.toString()}`
 }
 
-function requestHeaders(config: ServerConfig, body: boolean): Record<string, string> {
+function requestHeaders(config: ServerConfig): Record<string, string> {
   const headers: Record<string, string> = { Accept: "application/json" }
   if (hasCredentials(config)) headers.Authorization = authHeader(config)
-  if (body) headers["Content-Type"] = "application/json"
   return headers
 }
 
@@ -181,10 +98,9 @@ function unauthorizedDetail(config: ServerConfig): string {
     : "HTTP 401: this server requires a username and password, and none were sent."
 }
 
-async function machineRequest<T>(config: ServerConfig, path: string, options: TaskRequestOptions = {}): Promise<T> {
-  const method = options.method ?? "GET"
+async function machineRequest<T>(config: ServerConfig, path: string): Promise<T> {
   if (isDesktopPlatform()) {
-    const result = await desktopRequestResult(config, { path, method, body: options.body })
+    const result = await desktopRequestResult(config, { path, method: "GET" })
     if (!result.ok) {
       if (result.error.code === "http") throw new MachineHttpError(result.error.status === 401 ? unauthorizedDetail(config) : result.error.message, result.error.status)
       throw new Error(result.error.message)
@@ -193,15 +109,14 @@ async function machineRequest<T>(config: ServerConfig, path: string, options: Ta
   }
 
   const target = `${machineBaseUrl(config)}${path}`
-  const headers = requestHeaders(config, options.body !== undefined)
+  const headers = requestHeaders(config)
   if (Capacitor.isNativePlatform()) {
     let response
     try {
       response = await CapacitorHttp.request({
         url: target,
-        method,
+        method: "GET",
         headers,
-        data: options.body,
         connectTimeout: 12_000,
         readTimeout: 30_000
       })
@@ -218,12 +133,7 @@ async function machineRequest<T>(config: ServerConfig, path: string, options: Ta
   const timer = globalThis.setTimeout(() => controller.abort(), BROWSER_MACHINE_REQUEST_TIMEOUT_MS)
   let response: Response
   try {
-    response = await fetch(target, {
-      method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: controller.signal
-    })
+    response = await fetch(target, { method: "GET", headers, signal: controller.signal })
   } catch (error) {
     if (controller.signal.aborted) {
       throw new Error(`${path} at ${config.host}:${config.port} timed out after ${BROWSER_MACHINE_REQUEST_TIMEOUT_MS / 1000}s.`)

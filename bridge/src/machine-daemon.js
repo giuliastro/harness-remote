@@ -140,9 +140,7 @@ export class MachineDaemon {
     const entry = this.hostEntry(id)
     if (!entry) throw new Error(`Unknown agent: ${id}`)
     if (!entry.modelCatalog) throw new Error(`Agent ${id} does not expose model discovery`)
-    if (typeof entry.modelCatalog.resolve === "function") return entry.modelCatalog.resolve(model, options)
-    await entry.modelCatalog.validate(model, options)
-    return model
+    return entry.modelCatalog.resolve(model, options)
   }
 
   async startManagedHosts() {

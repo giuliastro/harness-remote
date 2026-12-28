@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import {
   discoverAgentNativeSessionPage,
   discoverAgentNativeSessions,
-  discoverMachineNativeSessions,
   NativeSessionDiscoveryTimeoutError,
   nativeSessionDiscoveryErrorMessage,
   nativeSessionLaunchFailure,
@@ -350,27 +349,6 @@ await assert.rejects(
 )
 assert.equal(timeoutFallbackReads, 0, "a timed-out global index must not start a second fallback request")
 assert.ok(Date.now() - timeoutStartedAt < 500, "the test harness must observe the configured discovery budget")
-
-const machineClient = {
-  async listGlobalSessions(config) {
-    if (config.agentId === 'broken') throw new Error('adapter failed')
-    return [{
-      id: `${config.agentId}-session`,
-      title: config.agentId,
-      directory: '/repo',
-      time: { created: 1, updated: config.agentId === 'codex' ? 30 : 15 }
-    }]
-  },
-  async listSessions() { return [] },
-  async listStatuses() { return {} }
-}
-
-const records = await discoverMachineNativeSessions(base, [
-  pi,
-  codex,
-  { ...codex, id: 'broken', label: 'Broken', backend: 'claude' }
-], machineClient)
-assert.deepEqual(records.map((record) => record.key), ['codex:codex-session', 'pi:pi-session'])
 
 console.log('native session discovery tests passed')
 

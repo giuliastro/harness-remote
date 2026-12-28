@@ -38,7 +38,6 @@ test("Claude public status stops reporting a finished stale turn as Working", ()
       busy,
       "claude-session",
       recentPrompt,
-      now - CLAUDE_REPORTED_BUSY_STALE_MS - 1,
       now
     ),
     busy
@@ -54,7 +53,6 @@ test("Claude public status stops reporting a finished stale turn as Working", ()
       busy,
       "claude-session",
       stalePrompt,
-      now - CLAUDE_REPORTED_BUSY_STALE_MS - 1,
       now
     ),
     { type: "idle" }
@@ -65,7 +63,6 @@ test("Claude public status stops reporting a finished stale turn as Working", ()
       busy,
       "claude-session",
       [],
-      now - CLAUDE_REPORTED_BUSY_STALE_MS + 1,
       now
     ),
     { type: "idle" }
@@ -75,7 +72,6 @@ test("Claude public status stops reporting a finished stale turn as Working", ()
       { type: "idle" },
       "claude-session",
       stalePrompt,
-      now - CLAUDE_REPORTED_BUSY_STALE_MS * 2,
       now
     ),
     { type: "idle" }

@@ -9,7 +9,6 @@ import {
   CachedCatalog,
   HttpAgentModelCatalog,
   modelConfigOptionFromSessionResponse,
-  modelValueForSelection,
   modelValueIsExcluded,
   modelsFromConfigOptions,
   modelsFromProvidersResponse,
@@ -140,8 +139,6 @@ test("ACP model normalization filters retired prefixes at a path boundary and pr
   const baseDefault = modelsFromConfigOptions([{ ...option, currentValue: "openai/gpt" }], "fallback", [], { inlineVariantValues: variants })
   assert.equal(baseDefault.filter((model) => model.isDefault).length, 1)
   assert.equal(baseDefault.find((model) => model.isDefault)?.variant, undefined)
-  assert.equal(modelValueForSelection(inline, option, "fallback"), "openai/gpt/low")
-  assert.equal(modelValueForSelection(models.find((model) => !model.variant && model.modelID === "gpt"), option, "fallback"), "openai/gpt")
   assert.equal(CachedCatalog.name, "CachedCatalog")
 })
 
@@ -159,8 +156,6 @@ test("DeepSeek Harness model values split at `::` while keeping the native value
     { providerID: "deepseek-official", modelID: "deepseek-flash", modelName: "DeepSeek-V4.1-Flash (DeepSeek)", isDefault: true },
     { providerID: "deepseek-official", modelID: "deepseek-v4-pro", modelName: "DeepSeek-V4-Pro (DeepSeek)", isDefault: false }
   ])
-  assert.equal(modelValueForSelection(models[0], option, "deepseek"), "deepseek-official::deepseek-flash")
-  assert.equal(modelValueForSelection(models[1], option, "deepseek"), "deepseek-official::deepseek-v4-pro")
   assert.deepEqual(normalizedAcpModelCandidates(option).map(({ value, currentValue }) => [value, currentValue]), [
     ["deepseek-official::deepseek-flash", true],
     ["deepseek-official::deepseek-v4-pro", false]
@@ -208,7 +203,7 @@ test("ACP model discovery keeps one warm catalog per adapter lifetime and explic
     assert.deepEqual(refreshed.models.map((model) => model.modelID), ["two", "three"])
     assert.equal(agent.newCalls, 2, "an explicit refresh must use a fresh Session rather than historical configOptions")
     assert.equal(agent.loadCalls, 0)
-    await assert.rejects(() => catalog.validate({ providerID: "provider", modelID: "one" }), /no longer available/)
+    await assert.rejects(() => catalog.resolve({ providerID: "provider", modelID: "one" }), /no longer available/)
   } finally {
     await rm(stateDirectory, { recursive: true, force: true })
   }

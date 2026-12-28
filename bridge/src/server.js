@@ -59,7 +59,7 @@ export function withQuietSince(status, sessionID, pendingRequests, now = Date.no
  * desktop app. It is never forced back to idle by the missing session/prompt, because that prompt was
  * never this bridge's to send. A live, corroborated bridge-owned turn still wins over it.
  */
-export function corroborateClaudeSessionStatus(status, sessionID, pendingRequests, _lastActivityAt, now = Date.now(), journalEvidence) {
+export function corroborateClaudeSessionStatus(status, sessionID, pendingRequests, now = Date.now(), journalEvidence) {
   const external = journalEvidence && (journalEvidence.type === "busy" || journalEvidence.type === "attention" || journalEvidence.type === "listening") ? journalEvidence : undefined
   if (!status || status.type !== "busy") return external ?? status
   const prompts = (Array.isArray(pendingRequests) ? pendingRequests : []).filter(
@@ -290,14 +290,13 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
       liveSessionActivity.set(event.sessionId, Date.now())
     }
   })
-  const publicSessionStatus = (sessionID, fallbackActivityAt = 0, evidence) => {
+  const publicSessionStatus = (sessionID, evidence) => {
     const status = service.status(sessionID)
     const pendingRequests = acp.diagnostics?.()?.pendingRequests ?? []
     if (backend !== "claude") return withQuietSince(overlayLiveStatus(status, evidence), sessionID, pendingRequests)
     // A turn Claude started on its own has no session/prompt to corroborate it; it settles itself.
     if (service.hasAdoptedTurn(sessionID)) return overlayLiveStatus(status, evidence)
-    const lastActivityAt = Math.max(liveSessionActivity.get(sessionID) ?? 0, Number(fallbackActivityAt) || 0)
-    const corroborated = corroborateClaudeSessionStatus(status, sessionID, pendingRequests, lastActivityAt, Date.now(), evidence)
+    const corroborated = corroborateClaudeSessionStatus(status, sessionID, pendingRequests, Date.now(), evidence)
     // The transcript is part of the same presentation: a Session that is reported idle must not keep
     // its Activity sections on Working, which is what correcting the status alone left on screen.
     if (status?.type === "busy" && corroborated.type === "idle") service.settleReportedIdleActivity(sessionID)
@@ -319,7 +318,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
     if (backend === "claude") {
       sessions = sessions.map((session) => ({
         ...session,
-        status: publicSessionStatus(session.id, session.time?.updated, evidence.get(session.id))
+        status: publicSessionStatus(session.id, evidence.get(session.id))
       }))
     } else if (evidence.size) {
       sessions = sessions.map((session) => evidence.has(session.id)
@@ -376,7 +375,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
           const activityAt = Math.max(liveUpdatedAt, service.lastPromptAt(session.sessionId), nativeUpdatedAt)
           const view = listedSessionView(
             session,
-            publicSessionStatus(session.sessionId, activityAt, evidence.get(session.sessionId)),
+            publicSessionStatus(session.sessionId, evidence.get(session.sessionId)),
             activityAt
           )
           return [view.id, titleOverrides.has(view.id) ? { ...view, title: titleOverrides.get(view.id) } : view]
@@ -395,7 +394,7 @@ export function createBridgeServer({ config, acp, serviceOptions, machineRegistr
       } else if (!cursor && !listed) {
         visible.set(session.id, {
           ...session,
-          status: publicSessionStatus(session.id, session.time?.updated, evidence.get(session.id))
+          status: publicSessionStatus(session.id, evidence.get(session.id))
         })
       }
     }

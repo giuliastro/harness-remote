@@ -382,10 +382,6 @@ export class ProfileRegistry {
     return profile
   }
 
-  has(id: string): boolean {
-    return this.runtimeProfiles.has(id) || this.profiles.has(id)
-  }
-
   ids(): string[] {
     return [...this.runtimeProfiles.keys(), ...this.profiles.keys()]
   }

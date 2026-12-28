@@ -16,8 +16,6 @@ class MemoryStorage {
   clear() { this.#values.clear() }
 }
 
-const originalStorage = globalThis.localStorage
-const originalWindow = globalThis.window
 const originalFetch = globalThis.fetch
 const storage = new MemoryStorage()
 globalThis.window ??= globalThis

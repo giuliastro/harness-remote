@@ -4,7 +4,6 @@ import test from "node:test"
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8")
 const standalone = read("./components/standalone-universal-workspace.tsx")
-const mobile = read("./taskdesk-mobile-navigation.css")
 const controlPlane = read("./conversation-control-plane-overrides.css")
 const sessionFirstNavigation = read("./session-first-navigation.css")
 const sessionFirstWorkbench = read("./session-first-workbench.css")
@@ -75,7 +74,6 @@ test("mobile native Session composer stays touch friendly and respects the safe 
   assert.match(sessionFirstWorkbench, /\.hr-native-session-observer \.uw-composer-shell textarea \{[\s\S]*?font-size: 16px !important/)
   assert.match(sessionFirstWorkbench, /padding: 9px 56px 9px 11px !important/)
   assert.match(sessionFirstWorkbench, /\.hr-session-actions > \.tdw-icon-button \{ width: 44px; height: 44px; \}/)
-  assert.match(sessionFirstWorkbench, /\.hr-session-action-field input \{ min-height: 44px; font-size: 16px; \}/)
 })
 
 test("short mobile transport drops keep last-known machine discovery without restoring Conversation UI", () => {

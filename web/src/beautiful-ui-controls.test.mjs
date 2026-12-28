@@ -70,7 +70,6 @@ test("a sub-second call and a missing timestamp show no clock at all", () => {
   assert.match(model, /return ms >= 0 && ms <= 86_400_000 \? ms : undefined/)
   assert.match(timeline, /return ms > 86_400_000 \? "" : formatSpan\(Math\.max\(0, ms\) < 2_000 \? undefined : ms\)/)
   // The clock is fed by the harness's own part timestamps, not by when this component mounted.
-  assert.match(model, /export function startedAt\(parts: MessagePart\[\]\)/)
   assert.match(model, /part\.type === "tool" \? part\.state\?\.time \?\? \{\} : part\.time \?\? \{\}/)
 })
 

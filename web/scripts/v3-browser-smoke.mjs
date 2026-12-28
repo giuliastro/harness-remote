@@ -171,16 +171,6 @@ async function boundingBoxInside(page, selector, label = selector) {
   assert.ok(box.y + box.height <= viewport.height + 1, `${label} is clipped vertically: ${box.y + box.height} > ${viewport.height}`)
 }
 
-async function waitForDrawerSettled(page, selector) {
-  await page.waitForFunction((target) => {
-    const element = document.querySelector(target)
-    if (!element) return false
-    const box = element.getBoundingClientRect()
-    const style = getComputedStyle(element)
-    return box.x >= -1 && Number(style.opacity) >= 0.999 && style.visibility === "visible"
-  }, selector)
-}
-
 async function assertNoDocumentOverflow(page, label) {
   const metrics = await page.evaluate(() => ({
     width: window.innerWidth,

@@ -1,11 +1,9 @@
 import {
-  conversationRuntimeFromTask,
   conversationTurnSessionID,
   conversationTurns,
   type ConversationRuntime,
   type ConversationTurn
 } from "./conversation-runtime"
-import type { MachineTask, MachineTaskRun } from "./taskClient"
 import type { MessageEnvelope, MessagePart } from "./types"
 
 /** Synthetic role for Harness Remote's own timeline lines, distinct from every harness role. */
@@ -31,23 +29,6 @@ type TurnWithError = ConversationTurn & { error?: { message?: string } | string 
 type NativeTurn = {
   user: MessageEnvelope | null
   messages: MessageEnvelope[]
-}
-
-function runsFor(task: MachineTask): MachineTaskRun[] {
-  const runs = Array.isArray(task.runs) && task.runs.length ? task.runs : task.run ? [task.run] : []
-  return [...runs].sort((left, right) => {
-    const sequence = (Number(left.sequence) || 0) - (Number(right.sequence) || 0)
-    if (sequence) return sequence
-    return Date.parse(left.startedAt || "") - Date.parse(right.startedAt || "")
-  })
-}
-
-export function workThreadRuns(task: MachineTask): MachineTaskRun[] {
-  return runsFor(task)
-}
-
-export function runSessionID(run?: MachineTaskRun | ConversationTurn | null): string | null {
-  return conversationTurnSessionID(run)
 }
 
 function textParts(parts: MessagePart[] | undefined): string {
@@ -413,16 +394,4 @@ export function buildConversationTimeline(
   })
 
   return timeline
-}
-
-/**
- * Legacy Task/Run entry point. Task-backed callers adapt inward to the neutral conversation domain;
- * Native Sessions never adapt outward to Task/Run.
- */
-export function buildWorkThreadTimeline(
-  task: MachineTask,
-  messagesBySession: Record<string, MessageEnvelope[]>,
-  agents: WorkThreadAgentMeta
-): WorkThreadMessage[] {
-  return buildConversationTimeline(conversationRuntimeFromTask(task), messagesBySession, agents)
 }
