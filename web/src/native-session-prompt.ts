@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from "@capacitor/core"
 import { desktopRequestResult, isDesktopPlatform } from "./desktopBridge"
 import type { AttachmentPart } from "./attachments"
+import { armCompletionAudio, primeCompletionAudio } from "./completion-audio"
 import type { NativeSessionSurfaceTarget } from "./native-session-discovery"
 import { normalizeModel, sameModel } from "./native-session-model"
 import { authHeader, baseUrl, hasCredentials, routingHeaders } from "./serverConfig"
@@ -226,6 +227,7 @@ export async function sendNativeSessionPrompt(
     createdAt: Date.now()
   }
   persistPending(target, pending)
+  primeCompletionAudio()
 
   const path = `/session/${encodeURIComponent(target.sessionID)}/prompt`
   const body = {
@@ -301,7 +303,10 @@ export async function sendNativeSessionPrompt(
     }
   }
 
-  if (status === "accepted") markPendingNativeSessionPromptAccepted(target)
+  if (status === "accepted") {
+    markPendingNativeSessionPromptAccepted(target)
+    armCompletionAudio(target.sessionID)
+  }
   return { status, clientRequestId: pending.clientRequestId, ...(outcome ? { outcome } : {}) }
 }
 
@@ -386,6 +391,7 @@ export async function sendNativeSessionCommand(
     createdAt: Date.now()
   }
   persistPendingCommand(target, pending)
+  primeCompletionAudio()
 
   const path = `/session/${encodeURIComponent(target.sessionID)}/command`
   const body = {
@@ -457,6 +463,9 @@ export async function sendNativeSessionCommand(
     }
   }
 
-  if (status === "accepted") clearPendingNativeSessionCommand(target)
+  if (status === "accepted") {
+    clearPendingNativeSessionCommand(target)
+    armCompletionAudio(target.sessionID)
+  }
   return { status, clientRequestId: pending.clientRequestId, ...(outcome ? { outcome } : {}) }
 }

@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp } from "@capacitor/core"
+import { observeCompletionStatuses } from "./completion-audio"
 import { desktopRequest, isDesktopPlatform } from "./desktopBridge"
 import { normalizeNativeResponseData } from "./nativeResponse"
 import { MachineHttpError } from "./machine-request-error"
@@ -302,8 +303,11 @@ export const api = {
     return sessions
   },
 
-  listStatuses(config: ServerConfig, directory?: string) {
-    return request<Record<string, SessionStatus>>(config, withDirectory("/session/status", directory))
+  /** Every status read in the app comes through here, so the completion sound sees each one. */
+  async listStatuses(config: ServerConfig, directory?: string) {
+    const statuses = await request<Record<string, SessionStatus>>(config, withDirectory("/session/status", directory))
+    observeCompletionStatuses(statuses)
+    return statuses
   },
 
   listCommands(config: ServerConfig, sessionID?: string) {

@@ -40,7 +40,7 @@
     "test:attachments": "node --experimental-strip-types src/attachments.test.mjs && node scripts/run-vite-test.mjs src/attachment-transport.test.mjs",
     "test:machine-payload": "node --experimental-strip-types src/machine-payload.test.mjs && node --experimental-strip-types src/pairing-qr.test.mjs && node --experimental-strip-types src/machine-pairing.test.mjs && node scripts/run-vite-test.mjs src/machine-client-discovery.test.mjs src/machine-request-error.test.mjs src/machine-pairing-dialog.test.mjs src/credential-vault.test.mjs",
     "test:platform": "node src/platform-regression.test.mjs",
-    "test:completion-audio": "node src/completion-audio-regression.test.mjs",
+    "test:completion-audio": "node scripts/run-vite-test.mjs src/completion-audio-regression.test.mjs",
     "test:completion-timing": "node --experimental-strip-types src/completion-audio-timing.test.mjs",
     "test:native-response": "node --experimental-strip-types src/native-response.test.mjs",
     "test:desktop": "npm run build:electron && node --test --test-concurrency=1 electron/*.test.mjs && node scripts/run-vite-test.mjs src/desktop-workspace-bridge.test.mjs src/workspace-runtime-persistence.test.mjs",
