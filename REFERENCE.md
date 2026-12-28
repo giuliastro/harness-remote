@@ -343,8 +343,9 @@ daemon, `app.getPath("userData")/embedded-daemon/acp-providers/` for the desktop
 }
 ```
 
-- `id` is the backend id: lowercase letters, digits and dashes. It becomes `--backend example-agent`,
-  and the app lists the harness under `label`.
+- `id` is the backend id: at most 64 lowercase letters, digits and dashes, starting with a letter or
+  a digit. The ids of the harnesses Harness Remote ships, `opencode` included, are reserved. It
+  becomes `--backend example-agent`, and the app lists the harness under `label`.
 - `command` and `args` start the adapter. `detectCommands` names the executables whose presence on
   `PATH` means the harness is installed; the daemon then hosts it next to the built-in ones without
   a `--backend` option. `launchPriority` orders the automatic choice of the primary harness.
@@ -357,8 +358,8 @@ daemon, `app.getPath("userData")/embedded-daemon/acp-providers/` for the desktop
 - `environment` optionally sets environment variables for the adapter process.
 
 The file is data: the daemon never runs code from it, and a field it does not know is ignored. A
-file that is malformed, or that claims the id of a built-in harness, is skipped with a warning on
-stderr and the daemon starts without it. A built-in harness always keeps its id.
+file that is malformed, that gives a known field the wrong type, or that claims a reserved id is
+skipped with a warning on stderr that names the reason, and the daemon starts without it. A built-in harness always keeps its id.
 
 An external harness gets no journal reader, model catalog or authenticator of its own: its
 transcript is read back through ACP `session/load`, and its models are the adapter's `model`

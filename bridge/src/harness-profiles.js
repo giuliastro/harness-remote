@@ -8,7 +8,7 @@ import { createAcpProviderRegistry, defineAcpProvider } from "./acp-provider-kit
 import {
   addExternalAcpProviders,
   externalAcpProviderDirectory,
-  loadExternalAcpProviders,
+  readExternalAcpProviders,
   registeredExternalAcpProviders
 } from "./external-acp-providers.js"
 import { resolveOpenCodeCommand } from "./opencode-discovery.js"
@@ -559,9 +559,13 @@ function rebuildAcpProviderRegistry() {
   ])
 }
 
-/** Ids an external provider may not claim: the harnesses this repository ships. */
-export function builtinAcpProviderIDs() {
-  return BUILTIN_ACP_PROVIDERS.map((provider) => provider.id)
+/** The launcher and the daemon give this id to OpenCode Legacy, which is an HTTP host and so has no
+ * ACP profile in `HARNESS_PROFILES`. */
+export const OPENCODE_LEGACY_BACKEND = "opencode"
+
+/** Ids an external provider may not claim: every harness this repository ships. */
+export function reservedBackendIDs() {
+  return [OPENCODE_LEGACY_BACKEND, ...BUILTIN_ACP_PROVIDERS.map((provider) => provider.id)]
 }
 
 /**
@@ -579,16 +583,15 @@ export function registerExternalAcpProviders(providers) {
 }
 
 /**
- * Load the external harnesses of one state directory and register them. Called once at startup,
- * before any option is parsed: `--backend <id>` must already resolve an external id.
+ * Load the external harnesses of one state directory and register them. Every entrypoint calls this
+ * once, before it resolves a backend (see `registerExternalProvidersFromArguments`).
  */
-export async function loadExternalAcpProvidersFromState(stateDirectory, options) {
-  const providers = await loadExternalAcpProviders({
+export function registerExternalAcpProvidersFromState(stateDirectory, options) {
+  return registerExternalAcpProviders(readExternalAcpProviders({
     directory: externalAcpProviderDirectory(stateDirectory),
-    reservedIDs: builtinAcpProviderIDs(),
+    reservedIDs: reservedBackendIDs(),
     ...options
-  })
-  return registerExternalAcpProviders(providers)
+  }))
 }
 
 export function harnessProfile(id) {

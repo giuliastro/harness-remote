@@ -4,16 +4,17 @@ import fs from "node:fs"
 import net from "node:net"
 import { networkInterfaces } from "node:os"
 import path from "node:path"
+import { registerExternalProvidersFromArguments } from "./config.js"
 import { ensureRuntimeExecutablePath } from "./executable-path.js"
 import { findExecutable, findCodexExecutable } from "./executable-discovery.js"
-import { listAcpProviderProfiles } from "./harness-profiles.js"
+import { listAcpProviderProfiles, OPENCODE_LEGACY_BACKEND } from "./harness-profiles.js"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { ManagedOpenCodeHost } from "./opencode-host.js"
 import { discoverOpenCodeExecutables, resolveOpenCodeCommand } from "./opencode-discovery.js"
 import { allowNodeThroughWindowsFirewall } from "./windows-firewall-rule.js"
 
-const OPENCODE_BACKEND = { id: "opencode", detectCommands: ["opencode"] }
+const OPENCODE_BACKEND = { id: OPENCODE_LEGACY_BACKEND, detectCommands: ["opencode"] }
 
 function acpProviderProfiles() {
   return listAcpProviderProfiles()
@@ -287,6 +288,7 @@ async function main() {
   // per-user installer directories before choosing a backend, or an installed harness looks absent.
   ensureRuntimeExecutablePath()
   const args = process.argv.slice(2)
+  registerExternalProvidersFromArguments(args)
   if (hasOption(args, "--help")) {
     process.stdout.write(`${launcherUsage()}\n`)
     return

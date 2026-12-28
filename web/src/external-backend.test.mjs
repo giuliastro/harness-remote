@@ -38,6 +38,19 @@ assert.equal(isBackendKind(''), false)
 assert.equal(isBackendKind('opencode/../etc'), false)
 assert.equal(isBackendKind('a'.repeat(65)), false, 'a backend id is bounded like a daemon agent id')
 
+// The bridge decides which external ids exist and this client decides which ids it can route to, so
+// the two rules, and the copy in serverProfiles.ts, must be the same one.
+const { ACP_PROVIDER_ID } = await import('../../bridge/src/acp-provider-kit.js')
+for (const file of ['types.ts', 'serverProfiles.ts']) {
+  assert.ok(read(file).includes(String(ACP_PROVIDER_ID)), `${file} applies another backend id rule than the bridge`)
+}
+assert.equal(isBackendKind('a'.repeat(64)), true)
+
+// Every harness this client ships with is an id an external profile cannot claim.
+const { BACKEND_KINDS } = await import('./types.ts')
+const { reservedBackendIDs } = await import('../../bridge/src/harness-profiles.js')
+assert.deepEqual([...BACKEND_KINDS].sort(), reservedBackendIDs().sort())
+
 const { loadServerProfiles } = await import('./serverProfiles.ts')
 storage.set('opencode.remote.serverProfiles', JSON.stringify([
   { id: 'p1', name: 'Example Agent server', config: { backend: 'example-agent', host: '127.0.0.1', port: 4097, username: 'harness', password: 'secret', agentId: 'example-agent' } }

@@ -1,3 +1,7 @@
+/** What a backend id may be. The web client and the desktop transports apply the same rule
+ * (`isBackendKind` in web/src/types.ts), so an id accepted here is an id they can route to. */
+export const ACP_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+
 const REQUIRED_LIFECYCLE_CONTRACT_FIELDS = ["sessionAuthority", "create", "resume", "stop", "reconnect"]
 
 const REQUIRED_SESSION_CONTRACT_FIELDS = [
@@ -33,7 +37,7 @@ function stringArray(values, field) {
 export function defineAcpProvider(definition) {
   if (!definition || typeof definition !== "object") throw new Error("ACP provider definition is required")
   const id = requireNonEmptyString(definition.id, "id")
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`ACP provider id '${id}' is invalid`)
+  if (!ACP_PROVIDER_ID.test(id)) throw new Error(`ACP provider id '${id}' is invalid`)
   const label = requireNonEmptyString(definition.label, "label")
   const command = requireNonEmptyString(definition.command, "command")
   const args = stringArray(definition.args ?? [], "args")

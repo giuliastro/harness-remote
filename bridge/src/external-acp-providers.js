@@ -1,4 +1,3 @@
-import { readdir, readFile } from "node:fs/promises"
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { defineAcpProvider } from "./acp-provider-kit.js"
@@ -22,98 +21,108 @@ import { defineAcpProvider } from "./acp-provider-kit.js"
 export const EXTERNAL_PROVIDER_SCHEMA_VERSION = 1
 const MAX_PROVIDER_FILE_BYTES = 64 * 1024
 
-/** Fields a JSON profile may set. Anything else is dropped before validation sees it. */
-const EXTERNAL_PROVIDER_FIELDS = [
-  "id",
-  "label",
-  "command",
-  "args",
-  "detectCommands",
-  "launchPriority",
-  "authenticate",
-  "authMethod",
-  "environment",
-  "permissionMode",
-  "capabilities",
-  "sessionContract",
-  "lifecycleContract",
-  "modelVariantConfigIDs",
-  "modelVariantDefaultValues",
-  "excludedModelValuePrefixes",
-  "inlineModelVariantValues",
-  "modelProviderOrder",
-  "modelProviderLabels",
-  "packageStartupTimeoutMs",
-  "sessionListScope",
-  "preserveListedTimestamps",
-  "reloadOnHistoryRefresh",
-  "replaySettleMs",
-  "promptSettleMs",
-  "requireExistingDirectory",
-  "requireAssistantResponse",
-  "recoverMissingSessionOnPrompt",
-  "assistantMessageIDsSeparateReplies",
-  "preferListedTitles",
-  "listedTitle"
-]
-
-export function externalAcpProviderDirectory(stateDirectory) {
-  return path.join(stateDirectory, "acp-providers")
-}
+const MAX_TIMER_MS = 2 ** 31 - 1
 
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value)
 }
 
-function pickProviderFields(value) {
-  return Object.fromEntries(Object.entries(value).filter(([key]) => EXTERNAL_PROVIDER_FIELDS.includes(key)))
+const rule = (expected, accepts) => ({ expected, accepts })
+// A NUL byte cannot be part of a command line or an environment: spawn() throws on it.
+const isText = (value) => typeof value === "string" && !value.includes("\0")
+const isName = (value) => isText(value) && Boolean(value.trim())
+
+const NAME = rule("a non-empty string", isName)
+const FLAG = rule("true or false", (value) => typeof value === "boolean")
+const TEXT_LIST = rule("an array of strings", (value) => Array.isArray(value) && value.every(isText))
+const NAME_LIST = rule("an array of non-empty strings", (value) => Array.isArray(value) && value.every(isName))
+const TEXT_MAP = rule("an object of strings", (value) => isRecord(value) && Object.values(value).every(isText))
+const CONTRACT = rule("an object of non-empty strings", (value) => isRecord(value) && Object.values(value).every(isName))
+const DELAY = rule("a whole number of milliseconds", (value) => Number.isInteger(value) && value >= 0 && value <= MAX_TIMER_MS)
+const TIMEOUT = rule("a whole number of milliseconds above 0", (value) => DELAY.accepts(value) && value > 0)
+const oneOf = (...values) => rule(values.map((value) => JSON.stringify(value)).join(" or "), (value) => values.includes(value))
+
+/**
+ * Fields a JSON profile may set, each with the shape the runtime relies on. Anything else is
+ * dropped. The runtime reads these fields without checking them, because a built-in profile is
+ * code reviewed with it; a file on the user's machine is not, so a field cannot be allowed here
+ * without a rule. Hooks that a built-in profile declares as functions have no JSON form.
+ */
+const EXTERNAL_PROVIDER_FIELDS = Object.freeze({
+  id: NAME,
+  label: NAME,
+  command: NAME,
+  args: TEXT_LIST,
+  detectCommands: NAME_LIST,
+  launchPriority: rule("a finite number", Number.isFinite),
+  authenticate: FLAG,
+  authMethod: NAME,
+  environment: TEXT_MAP,
+  permissionMode: oneOf("prompt", "allow"),
+  capabilities: rule('an object of true/false values (midTurnPrompt: "queue" or "steer")', (value) => isRecord(value)
+    && Object.entries(value).every(([name, item]) => name === "midTurnPrompt" ? item === "queue" || item === "steer" : typeof item === "boolean")),
+  sessionContract: CONTRACT,
+  lifecycleContract: CONTRACT,
+  modelVariantConfigIDs: NAME_LIST,
+  modelVariantDefaultValues: NAME_LIST,
+  excludedModelValuePrefixes: NAME_LIST,
+  inlineModelVariantValues: NAME_LIST,
+  modelProviderOrder: NAME_LIST,
+  modelProviderLabels: TEXT_MAP,
+  packageStartupTimeoutMs: TIMEOUT,
+  sessionListScope: oneOf("project"),
+  preserveListedTimestamps: FLAG,
+  reloadOnHistoryRefresh: FLAG,
+  replaySettleMs: DELAY,
+  promptSettleMs: DELAY,
+  requireExistingDirectory: FLAG,
+  requireAssistantResponse: FLAG,
+  recoverMissingSessionOnPrompt: FLAG,
+  assistantMessageIDsSeparateReplies: FLAG,
+  preferListedTitles: FLAG
+})
+
+/** The names of the fields a JSON profile may set. */
+export const EXTERNAL_PROVIDER_FIELD_NAMES = Object.freeze(Object.keys(EXTERNAL_PROVIDER_FIELDS))
+
+export function externalAcpProviderDirectory(stateDirectory) {
+  return path.join(stateDirectory, "acp-providers")
 }
+
+/** Keep the known fields of a profile, and refuse the profile when one has the wrong shape. */
+function pickProviderFields(value) {
+  const definition = {}
+  for (const [name, { expected, accepts }] of Object.entries(EXTERNAL_PROVIDER_FIELDS)) {
+    if (!Object.hasOwn(value, name)) continue
+    if (!accepts(value[name])) throw new Error(`'${name}' must be ${expected}`)
+    definition[name] = value[name]
+  }
+  return definition
+}
+
+const defaultWarn = (message) => process.stderr.write(`[acp-providers] ${message}\n`)
 
 /**
  * Read every valid external provider from `directory`.
  *
- * A file that is unreadable, malformed, or that claims the id of a built-in harness is skipped
- * and reported through `warn`: one bad file must neither stop the daemon from starting nor hide
- * the valid providers next to it.
+ * A file that is unreadable, malformed, or that claims a reserved id is skipped and reported
+ * through `warn`: one bad file must neither stop the daemon from starting nor hide the valid
+ * providers next to it. Synchronous, because it runs before options are parsed.
  */
-const defaultWarn = (message) => process.stderr.write(`[acp-providers] ${message}\n`)
-
-export async function loadExternalAcpProviders({
+export function readExternalAcpProviders({
   directory,
   warn = defaultWarn,
   reservedIDs = [],
-  readDirectory = (target) => readdir(target, { withFileTypes: true })
-} = {}) {
-  if (typeof directory !== "string" || !directory.trim()) throw new Error("External ACP providers require a directory")
+  readDirectory = (target) => readdirSync(target, { withFileTypes: true })
+}) {
   let entries
   try {
-    entries = await readDirectory(directory)
+    entries = readDirectory(directory)
   } catch (error) {
-    if (error?.code === "ENOENT") return []
-    warn(`Cannot read external ACP provider directory ${directory}: ${error.message}`)
+    if (error?.code !== "ENOENT") warn(`Cannot read external ACP provider directory ${directory}: ${error.message}`)
     return []
   }
-  return readExternalAcpProviderFiles(directory, { entries, warn, reservedIDs })
-}
-
-/**
- * Synchronous form of the reader, for option parsing. `entries` saves a second directory read
- * when the caller already has one.
- */
-export function readExternalAcpProviderFiles(directory, { entries, warn = defaultWarn, reservedIDs = [], readDirectory } = {}) {
-  const list = entries ?? readProviderDirectorySync(directory, warn, readDirectory)
-  if (!list) return []
-  return parseExternalAcpProviderFiles(directory, list, { warn, reservedIDs })
-}
-
-function readProviderDirectorySync(directory, warn, readDirectory = (target) => readdirSync(target, { withFileTypes: true })) {
-  try {
-    return readDirectory(directory)
-  } catch (error) {
-    if (error?.code === "ENOENT") return null
-    warn(`Cannot read external ACP provider directory ${directory}: ${error.message}`)
-    return []
-  }
+  return parseExternalAcpProviderFiles(directory, entries, { warn, reservedIDs })
 }
 
 function parseExternalAcpProviderFiles(directory, entries, { warn, reservedIDs }) {
@@ -147,7 +156,7 @@ function parseExternalAcpProviderFiles(directory, entries, { warn, reservedIDs }
       }
       const definition = pickProviderFields(parsed)
       if (reservedIDs.includes(definition.id)) {
-        skip(`id '${definition.id}' belongs to a built-in harness`)
+        skip(`id '${definition.id}' belongs to a harness Harness Remote ships`)
         continue
       }
       provider = defineAcpProvider(definition)
@@ -183,9 +192,8 @@ export function registeredExternalAcpProviders() {
  * Returns a function that removes exactly the providers that were added.
  */
 export function addExternalAcpProviders(providers) {
-  // The same file is read twice on purpose: once while parsing options, once at daemon startup.
-  // The first profile registered for an id is the one that stays, so the second read changes
-  // nothing and the restore function of either call removes only what that call added.
+  // The first profile registered for an id stays, so the restore function of a call removes only
+  // what that call added.
   const known = new Set(externalProviders.map((provider) => provider.id))
   const added = providers.filter((provider) => !known.has(provider.id))
   externalProviders = Object.freeze([...externalProviders, ...added])

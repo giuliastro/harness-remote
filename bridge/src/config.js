@@ -1,7 +1,6 @@
 import { homedir } from "node:os"
 import path from "node:path"
-import { builtinAcpProviderIDs, harnessProfile, listAcpProviderProfiles, registerExternalAcpProviders, resolveAcpLaunch } from "./harness-profiles.js"
-import { externalAcpProviderDirectory, readExternalAcpProviderFiles } from "./external-acp-providers.js"
+import { harnessProfile, listAcpProviderProfiles, registerExternalAcpProvidersFromState, resolveAcpLaunch } from "./harness-profiles.js"
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"])
 
@@ -37,19 +36,23 @@ function parseBackend(value) {
   return harnessProfile(value).id
 }
 
+/** The state directory these options select. The one place that decides it, for startup and for the
+ * external harnesses that have to be known before the other options can be parsed. */
+export function resolveStateDirectory(args, environment = process.env) {
+  const index = args.lastIndexOf("--state-dir")
+  return (index >= 0 ? args[index + 1] : undefined)
+    ?? environmentValue(environment, "STATE_DIR")
+    ?? path.join(homedir(), ".harness-remote")
+}
+
 /**
- * `--backend <id>` must resolve an external harness (see `external-acp-providers.js`), and the
- * state directory that holds it is itself an option. Option parsing is synchronous, so the
- * directory is read here synchronously, once, before the first backend lookup. The daemon loads
- * the same providers again asynchronously at startup; registering a provider twice is a no-op.
+ * Register the external harnesses (see `external-acp-providers.js`) of the state directory these
+ * options select. Every entrypoint calls this before it detects harnesses, resolves a backend or
+ * prints its usage, so an external id works wherever a built-in one does.
+ * Returns a function that unregisters them.
  */
-export function registerExternalProvidersFromArguments(args, environment) {
-  let stateDirectory = environmentValue(environment, "STATE_DIR")
-  for (let index = 0; index + 1 < args.length; index += 1) {
-    if (args[index] === "--state-dir") stateDirectory = args[index + 1]
-  }
-  if (!stateDirectory) return
-  registerExternalAcpProviders(readExternalAcpProviderFiles(externalAcpProviderDirectory(stateDirectory), { reservedIDs: builtinAcpProviderIDs() }))
+export function registerExternalProvidersFromArguments(args, environment = process.env) {
+  return registerExternalAcpProvidersFromState(resolveStateDirectory(args, environment))
 }
 
 function parseNonNegativeInteger(value, name) {
@@ -65,7 +68,6 @@ function environmentValue(environment, name) {
 
 
 export function parseConfig(args, environment = process.env, { resolveLaunch = resolveAcpLaunch } = {}) {
-  registerExternalProvidersFromArguments(args, environment)
   const backend = parseBackend(environmentValue(environment, "BACKEND") ?? "omp")
   const profile = harnessProfile(backend)
   const launch = resolveLaunch(profile)
@@ -85,7 +87,7 @@ export function parseConfig(args, environment = process.env, { resolveLaunch = r
     corsOrigins: cors ? [cors] : [],
     logRequests: environmentValue(environment, "LOG_REQUESTS") === "1",
     verbose: environmentValue(environment, "VERBOSE") === "1",
-    stateDirectory: environmentValue(environment, "STATE_DIR") ?? path.join(homedir(), ".harness-remote")
+    stateDirectory: resolveStateDirectory([], environment)
   }
   const idleUnloadMs = environmentValue(environment, "IDLE_UNLOAD_MS")
   const maxLoadedSessions = environmentValue(environment, "MAX_LOADED_SESSIONS")
