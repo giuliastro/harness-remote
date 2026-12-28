@@ -6,7 +6,6 @@ import { authHeader, hasCredentials, machineBaseUrl } from "./serverConfig"
 import { isBackendKind, type ModelOption, type ModelSelection, type ServerConfig } from "./types"
 
 const BROWSER_MACHINE_REQUEST_TIMEOUT_MS = 12_000
-const LIST_STALE_GRACE_MS = 45_000
 const MODEL_CATALOG_POLL_MS = 750
 const MODEL_CATALOG_LOAD_TIMEOUT_MS = 120_000
 
@@ -117,8 +116,6 @@ type TaskRequestOptions = {
   body?: unknown
 }
 
-type TimedCache<T> = { value: T; at: number }
-const projectListCache = new Map<string, TimedCache<MachineProject[]>>()
 const modelCatalogRequests = new Map<string, Promise<AgentModelCatalog>>()
 
 function cacheKey(config: ServerConfig): string {
@@ -148,17 +145,6 @@ function modelCatalogPath(agentId: string, scope: AgentModelScope): string {
   if (scope.workThreadId) params.set("workThreadId", scope.workThreadId)
   else if (scope.projectId) params.set("projectId", scope.projectId)
   return `/v1/agents/${encodeURIComponent(agentId)}/models?${params.toString()}`
-}
-
-function readRecent<T>(cache: Map<string, TimedCache<T>>, key: string): T | null {
-  const cached = cache.get(key)
-  if (!cached || Date.now() - cached.at > LIST_STALE_GRACE_MS) return null
-  return cached.value
-}
-
-function remember<T>(cache: Map<string, TimedCache<T>>, key: string, value: T): T {
-  cache.set(key, { value, at: Date.now() })
-  return value
 }
 
 function requestHeaders(config: ServerConfig, body: boolean): Record<string, string> {
@@ -255,13 +241,6 @@ async function machineRequest<T>(config: ServerConfig, path: string, options: Ta
   return parseTaskPayload<T>(await response.text(), path)
 }
 
-function requireArray<T>(value: unknown, key: string, path: string): T[] {
-  if (!value || typeof value !== "object" || !Array.isArray((value as Record<string, unknown>)[key])) {
-    throw new Error(`${path} returned an incompatible response.`)
-  }
-  return (value as Record<string, unknown>)[key] as T[]
-}
-
 function requireModelCatalog(value: unknown, path: string): AgentModelCatalog {
   if (!value || typeof value !== "object" || !Array.isArray((value as AgentModelCatalog).models)) {
     throw new Error(`${path} returned an incompatible response.`)
@@ -303,18 +282,6 @@ async function loadAgentModelCatalog(config: ServerConfig, agentId: string, scop
 }
 
 export const taskClient = {
-  async listProjects(config: ServerConfig): Promise<MachineProject[]> {
-    const key = cacheKey(config)
-    try {
-      const payload = await machineRequest<unknown>(config, "/v1/projects")
-      return remember(projectListCache, key, requireArray<MachineProject>(payload, "projects", "/v1/projects"))
-    } catch (error) {
-      const cached = readRecent(projectListCache, key)
-      if (cached) return cached
-      throw error
-    }
-  },
-
   async listAgentModels(config: ServerConfig, agentId: string, scope: AgentModelScope = {}): Promise<AgentModelCatalog> {
     const selectedConfig = modelCatalogConfig(config, agentId)
     const key = `${cacheKey(selectedConfig)}|${agentId}|${modelScopeKey(scope)}`
