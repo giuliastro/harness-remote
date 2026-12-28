@@ -3,7 +3,7 @@ import { nativeSessionDisplayTitle } from "./native-session-title"
 import { federatedSessionBucket, type FederatedSessionPresentationState } from "./native-session-federation"
 import { liveSessionIndexStatus } from "./session-index-live-state"
 import { sessionActivityTime } from "./session-library"
-import type { BackendKind, MachineAgentHost, MessageEnvelope, ModelSelection, ServerConfig, Session, SessionStatus } from "./types"
+import { isBackendKind, type BackendKind, type MachineAgentHost, type MessageEnvelope, type ModelSelection, type ServerConfig, type Session, type SessionStatus } from "./types"
 
 /**
  * Choose machine sources whose own connection probe has settled. Session discovery can start as
@@ -122,12 +122,6 @@ export type NativeSessionSurfaceTarget = {
   canStop: boolean
 }
 
-function supportedBackend(value: string, fallback: BackendKind): BackendKind {
-  return value === "opencode" || value === "opencode2" || value === "omp" || value === "pi" || value === "claude" || value === "codex" || value === "copilot" || value === "mimo" || value === "deepseek" || value === "antigravity"
-    ? value
-    : fallback
-}
-
 function supportedStopCapability(value: string | undefined): boolean {
   return value === "owned-session-native-cancel" || value === "native-abort"
 }
@@ -150,7 +144,9 @@ function sessionModel(session: Session): ModelSelection | null {
 export function nativeSessionConfig(base: ServerConfig, agent: MachineAgentHost): ServerConfig {
   return {
     ...base,
-    backend: supportedBackend(agent.backend || agent.id, base.backend),
+    // The daemon advertises this agent under this id; a harness it hosts that this client does not
+    // ship with is still addressed by it. Only a malformed id falls back.
+    backend: isBackendKind(agent.backend || agent.id) ? agent.backend || agent.id : base.backend,
     agentId: agent.id
   }
 }

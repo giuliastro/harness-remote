@@ -208,6 +208,9 @@ For Antigravity, install `agy`, check `agy acp --help`, and sign in with `agy` o
 
 Harness Remote surfaces capabilities advertised by the harness instead of inventing controls the harness does not support.
 
+An ACP agent that is not in this table can be added on one machine without changing Harness Remote: see
+[Add an ACP harness that Harness Remote does not ship](REFERENCE.md#add-an-acp-harness-that-harness-remote-does-not-ship).
+
 A turn runs inside the harness process that the gateway started, so stopping or restarting the gateway interrupts any turn still in progress. The Session itself is kept by the harness: open it again to see what was done and continue from there.
 
 See the [capability matrix](docs/V3_HARNESS_CAPABILITY_MATRIX.md) for the detailed runtime contract.

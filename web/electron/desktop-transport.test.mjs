@@ -256,6 +256,23 @@ test('every harness the renderer knows is a valid desktop profile and request ro
   }
 })
 
+test('a harness the daemon hosts outside this repository is a valid desktop profile and request route', async () => {
+  // The daemon is the authority on which harnesses exist (bridge/src/external-acp-providers.js).
+  const scoped = { ...localProfile, id: 'test-example-agent', backend: 'example-agent', agentId: 'example-agent' }
+  assert.deepEqual(validateDesktopProfile(scoped), scoped)
+  const routed = await executeDesktopRequest(localProfile, { path: '/echo/session', route: { backend: 'example-agent', agentId: 'example-agent' } })
+  assert.equal(routed.ok, true, routed.error?.message)
+  assert.deepEqual(routed.response.data, { url: '/v1/agents/example-agent/echo/session', backend: 'example-agent' })
+})
+
+test('a backend that cannot be an id is still refused by the desktop profile and request route', async () => {
+  for (const backend of ['', 'Bad Id', 'a\r\nX-Injected: 1', '../etc', 'a'.repeat(65)]) {
+    assert.throws(() => validateDesktopProfile({ ...localProfile, id: 'test-invalid', backend }), /Profile backend is invalid/, JSON.stringify(backend))
+    const routed = await executeDesktopRequest(localProfile, { path: '/echo/session', route: { backend, agentId: 'x' } })
+    assert.equal(routed.ok, false, JSON.stringify(backend))
+  }
+})
+
 test('HTTP errors expose status without matching prose', async () => {
   const missing = await executeDesktopRequest(localProfile, { path: '/missing' })
   assert.equal(missing.error.code, 'http')

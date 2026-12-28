@@ -1,6 +1,19 @@
+/** The harnesses this client ships with. A machine daemon may also host one installed outside the
+ * Harness Remote repository (bridge/src/external-acp-providers.js), under an id this list does not
+ * and cannot know, so this is not the set of valid backend ids: `isBackendKind` decides that. */
 export const BACKEND_KINDS = ["opencode", "opencode2", "omp", "pi", "claude", "codex", "copilot", "mimo", "deepseek", "antigravity"] as const
 
-export type BackendKind = (typeof BACKEND_KINDS)[number]
+export type BuiltinBackendKind = (typeof BACKEND_KINDS)[number]
+
+/** Any backend id: a harness this client ships with, or one a daemon advertises. */
+export type BackendKind = BuiltinBackendKind | (string & {})
+
+const BACKEND_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+
+/** Whether a value can be a backend id at all. The daemon is the authority on which ids exist. */
+export function isBackendKind(value: unknown): value is BackendKind {
+  return typeof value === "string" && BACKEND_ID.test(value)
+}
 
 export type ServerConfig = {
   backend: BackendKind

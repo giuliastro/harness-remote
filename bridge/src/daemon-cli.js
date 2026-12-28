@@ -4,7 +4,7 @@ import { HttpAgentModelCatalog } from "./agent-model-catalog.js"
 import { createAcpProviderRuntime, resolveAcpProviderIDs, resolveAcpProviderLaunch } from "./acp-provider-runtime.js"
 import { ApprovalDecisionStore } from "./approval-decision-store.js"
 import { createApprovalDecisionServer } from "./approval-decision-server.js"
-import { parseConfig, usage as bridgeUsage } from "./config.js"
+import { parseConfig, registerExternalProvidersFromArguments, usage as bridgeUsage } from "./config.js"
 import { ensureRuntimeExecutablePath } from "./executable-path.js"
 import { openCodeCapabilityContract } from "./harness-capability-contract.js"
 import { createHarnessLogWriter } from "./harness-log.js"
@@ -109,6 +109,7 @@ async function main() {
   // The embedded daemon owns harness discovery and launch. Recover the user-level install
   // directories here as well, so a desktop/service launch never hides OMP, OpenCode or Claude.
   ensureRuntimeExecutablePath()
+  registerExternalProvidersFromArguments(process.argv.slice(2))
   let parsed
   try {
     parsed = parseDaemonOptions(process.argv.slice(2))

@@ -1,4 +1,4 @@
-import type { BackendKind, ServerConfig } from "./types"
+import type { BackendKind, BuiltinBackendKind, ServerConfig } from "./types"
 
 /** Every server storage key lives here: the crash-recovery reset in storageKeys.ts composes them,
     and only this module reads or writes them. Keep this file free of runtime sibling imports so the
@@ -31,7 +31,7 @@ export type SavedServerProfile = {
   config: ServerConfig
 }
 
-const BACKENDS: BackendKind[] = ["opencode", "opencode2", "omp", "pi", "claude", "codex", "copilot", "mimo", "deepseek", "antigravity"]
+const BACKENDS: BuiltinBackendKind[] = ["opencode", "opencode2", "omp", "pi", "claude", "codex", "copilot", "mimo", "deepseek", "antigravity"]
 
 function defaultConfig(backend: BackendKind): ServerConfig {
   return {
@@ -43,8 +43,11 @@ function defaultConfig(backend: BackendKind): ServerConfig {
   }
 }
 
+/** Same rule as `isBackendKind` in types.ts, repeated because this module stays free of runtime
+ * sibling imports. A daemon may host a harness this client does not ship with, so any well-formed
+ * id is accepted; the daemon is the authority on which ids exist. */
 function isBackend(value: unknown): value is BackendKind {
-  return value === "opencode" || value === "opencode2" || value === "omp" || value === "pi" || value === "claude" || value === "codex" || value === "copilot" || value === "mimo" || value === "deepseek" || value === "antigravity"
+  return typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value)
 }
 
 function parseConfig(value: unknown, fallbackBackend: BackendKind): ServerConfig | null {

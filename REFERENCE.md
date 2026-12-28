@@ -299,6 +299,72 @@ The preferred environment variables are `HARNESS_REMOTE_ACP_COMMAND` and
 Existing `OMP_BRIDGE_*` names remain aliases for one compatibility release.
 The PI setup below selects the adapter and the matching app backend automatically.
 
+### Add an ACP harness that Harness Remote does not ship
+
+`--acp-command` runs another adapter behind the id of a harness Harness Remote ships with, so the
+app labels that harness's Sessions as the built-in one. A harness of your own — a community agent,
+an in-house one, or an adapter maintained somewhere else — gets an id of its own instead. Put one
+JSON file per harness in `<state-dir>/acp-providers/` (`~/.harness-remote/acp-providers/` for a CLI
+daemon, `app.getPath("userData")/embedded-daemon/acp-providers/` for the desktop app):
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example-agent",
+  "label": "Example Agent",
+  "command": "example-agent-acp",
+  "args": ["acp"],
+  "detectCommands": ["example-agent"],
+  "launchPriority": 95,
+  "permissionMode": "prompt",
+  "lifecycleContract": {
+    "sessionAuthority": "native-harness",
+    "create": "native-session",
+    "resume": "native-session-when-supported",
+    "stop": "native-abort",
+    "reconnect": "daemon-reconciliation"
+  },
+  "sessionContract": {
+    "authority": "native-harness",
+    "discovery": "native-list",
+    "transcript": "session-load",
+    "externalWriterObservation": "unverified",
+    "continuation": "session-load",
+    "writerOwnership": "adapter-defined",
+    "stop": "owned-session-native-cancel"
+  },
+  "capabilities": {
+    "sessions": true,
+    "prompt": true,
+    "abort": true,
+    "streaming": true,
+    "models": true
+  }
+}
+```
+
+- `id` is the backend id: at most 64 lowercase letters, digits and dashes, starting with a letter or
+  a digit. The ids of the harnesses Harness Remote ships, `opencode` included, are reserved. It
+  becomes `--backend example-agent`, and the app lists the harness under `label`.
+- `command` and `args` start the adapter. `detectCommands` names the executables whose presence on
+  `PATH` means the harness is installed; the daemon then hosts it next to the built-in ones without
+  a `--backend` option. `launchPriority` orders the automatic choice of the primary harness.
+- `permissionMode` is `prompt` (the app asks before each tool call the adapter does not decide
+  itself) or `allow`.
+- `lifecycleContract` and `sessionContract` state what the adapter does; the values above are the
+  conservative ones, and the meaning of each field is in
+  [docs/V3_HARNESS_CAPABILITY_MATRIX.md](docs/V3_HARNESS_CAPABILITY_MATRIX.md).
+- `capabilities` declares what the app may show. Declare only what the adapter implements.
+- `environment` optionally sets environment variables for the adapter process.
+
+The file is data: the daemon never runs code from it, and a field it does not know is ignored. A
+file that is malformed, that gives a known field the wrong type, or that claims a reserved id is
+skipped with a warning on stderr that names the reason, and the daemon starts without it. A built-in harness always keeps its id.
+
+An external harness gets no journal reader, model catalog or authenticator of its own: its
+transcript is read back through ACP `session/load`, and its models are the adapter's `model`
+config option. An adapter that needs more than that is a change to this repository, not a file.
+
 The default bind address is `127.0.0.1`. Use `0.0.0.0` only for a trusted LAN or VPN. The bridge refuses a non-loopback bind without both username and password.
 
 #### Configure the app

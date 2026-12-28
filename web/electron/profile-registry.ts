@@ -3,10 +3,9 @@ import { constants } from "node:fs"
 import { copyFile, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { baseUrl } from "../src/serverConfig.js"
-import { BACKEND_KINDS, type BackendKind } from "../src/types.js"
+import { isBackendKind, type BackendKind } from "../src/types.js"
 import type { DesktopProfile } from "./ipc-contract.js"
 
-const BACKENDS: readonly BackendKind[] = BACKEND_KINDS
 const MAX_PROFILE_COUNT = 100
 const MAX_PROFILE_ID_LENGTH = 128
 const MAX_HOST_LENGTH = 2048
@@ -40,7 +39,7 @@ export class DesktopProfileError extends Error {
 }
 
 function isBackend(value: unknown): value is BackendKind {
-  return typeof value === "string" && BACKENDS.includes(value as BackendKind)
+  return isBackendKind(value)
 }
 
 function hasControlCharacters(value: string): boolean {

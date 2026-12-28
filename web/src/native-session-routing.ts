@@ -12,7 +12,7 @@ import {
   nativeSessionTransferredContext,
   sendNativeSessionPrompt
 } from "./native-session-prompt"
-import type { MachineAgentHost, ModelSelection, ServerConfig } from "./types"
+import { isBackendKind, type MachineAgentHost, type ModelSelection, type ServerConfig } from "./types"
 
 export type NativeSessionRouteMachine = {
   machineID: string
@@ -121,9 +121,7 @@ function targetRecord(source: NativeSessionSurfaceTarget, ref: NativeSessionRef,
     key: `${agent.id}:${ref.sessionID}`,
     agentId: agent.id,
     agentLabel: agent.label || agent.id,
-    backend: agent.backend === "opencode" || agent.backend === "opencode2" || agent.backend === "omp" || agent.backend === "pi" || agent.backend === "claude" || agent.backend === "codex" || agent.backend === "copilot" || agent.backend === "mimo" || agent.backend === "deepseek" || agent.backend === "antigravity"
-      ? agent.backend
-      : "opencode",
+    backend: isBackendKind(agent.backend) ? agent.backend : "opencode",
     transport: agent.transport,
     stopCapability: agent.contract?.sessions?.stop,
     abortSupported: agent.capabilities?.abort === true,

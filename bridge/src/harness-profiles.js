@@ -5,6 +5,12 @@ import { createOmpHistoryLoader, withoutTitleCard } from "./omp-session-history.
 import { createPiHistoryLoader } from "./pi-session-history.js"
 import { OMP_EXTENSION_ACTION_PROVIDERS } from "./extension-actions.js"
 import { createAcpProviderRegistry, defineAcpProvider } from "./acp-provider-kit.js"
+import {
+  addExternalAcpProviders,
+  externalAcpProviderDirectory,
+  readExternalAcpProviders,
+  registeredExternalAcpProviders
+} from "./external-acp-providers.js"
 import { resolveOpenCodeCommand } from "./opencode-discovery.js"
 import { CopilotModelCatalog } from "./copilot-model-catalog.js"
 import { createOpenCode2HistoryLoader } from "./opencode2-session-history.js"
@@ -543,18 +549,61 @@ export const HARNESS_PROFILES = {
   })
 }
 
-const ACP_PROVIDER_REGISTRY = createAcpProviderRegistry(Object.values(HARNESS_PROFILES))
+const BUILTIN_ACP_PROVIDERS = Object.freeze(Object.values(HARNESS_PROFILES))
+let acpProviderRegistry = createAcpProviderRegistry(BUILTIN_ACP_PROVIDERS)
+
+function rebuildAcpProviderRegistry() {
+  acpProviderRegistry = createAcpProviderRegistry([
+    ...BUILTIN_ACP_PROVIDERS,
+    ...registeredExternalAcpProviders()
+  ])
+}
+
+/** The launcher and the daemon give this id to OpenCode Legacy, which is an HTTP host and so has no
+ * ACP profile in `HARNESS_PROFILES`. */
+export const OPENCODE_LEGACY_BACKEND = "opencode"
+
+/** Ids an external provider may not claim: every harness this repository ships. */
+export function reservedBackendIDs() {
+  return [OPENCODE_LEGACY_BACKEND, ...BUILTIN_ACP_PROVIDERS.map((provider) => provider.id)]
+}
+
+/**
+ * Register harnesses that live outside this repository (see `external-acp-providers.js`). They
+ * become ordinary backends for the rest of this process; a built-in harness always wins its id.
+ * Returns a function that unregisters exactly the providers that were added.
+ */
+export function registerExternalAcpProviders(providers) {
+  const restore = addExternalAcpProviders(providers)
+  rebuildAcpProviderRegistry()
+  return () => {
+    restore()
+    rebuildAcpProviderRegistry()
+  }
+}
+
+/**
+ * Load the external harnesses of one state directory and register them. Every entrypoint calls this
+ * once, before it resolves a backend (see `registerExternalProvidersFromArguments`).
+ */
+export function registerExternalAcpProvidersFromState(stateDirectory, options) {
+  return registerExternalAcpProviders(readExternalAcpProviders({
+    directory: externalAcpProviderDirectory(stateDirectory),
+    reservedIDs: reservedBackendIDs(),
+    ...options
+  }))
+}
 
 export function harnessProfile(id) {
-  return ACP_PROVIDER_REGISTRY.get(id)
+  return acpProviderRegistry.get(id)
 }
 
 export function acpProviderProfile(id) {
-  return ACP_PROVIDER_REGISTRY.get(id)
+  return acpProviderRegistry.get(id)
 }
 
 export function listAcpProviderProfiles() {
-  return ACP_PROVIDER_REGISTRY.list()
+  return acpProviderRegistry.list()
 }
 
 /**

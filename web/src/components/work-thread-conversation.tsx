@@ -14,17 +14,7 @@ import { nativeSessionRouteChanged, type NativeSessionRouteContinueInput, type N
 import type { SavedServerProfile } from "../serverProfiles"
 import { taskClient, type AgentModelScope } from "../taskClient"
 import { startTaskDeskSessionLiveRefresh } from "../taskdesk-session-live-refresh"
-import type {
-  BackendKind,
-  CommandInfo,
-  MachineAgentHost,
-  MessageEnvelope,
-  ModelOption,
-  ModelSelection,
-  PermissionRequest,
-  QuestionRequest,
-  ServerConfig
-} from "../types"
+import { isBackendKind, type CommandInfo, type MachineAgentHost, type MessageEnvelope, type ModelOption, type ModelSelection, type PermissionRequest, type QuestionRequest, type ServerConfig } from "../types"
 import {
   buildConversationTimeline,
   CONVERSATION_EVENT_ROLE,
@@ -128,17 +118,11 @@ function assistantMessageHasSignal(message: WorkThreadMessage): boolean {
   })
 }
 
-function supportedBackend(value: string, fallback: BackendKind): BackendKind {
-  return value === "opencode" || value === "opencode2" || value === "omp" || value === "pi" || value === "claude" || value === "codex" || value === "copilot" || value === "mimo" || value === "deepseek" || value === "antigravity"
-    ? value
-    : fallback
-}
-
 function configForAgent(base: ServerConfig, agents: MachineAgentHost[], agentID: string): ServerConfig {
   const agent = agents.find((candidate) => candidate.id === agentID)
   return {
     ...base,
-    backend: supportedBackend(agent?.backend || agentID, base.backend),
+    backend: isBackendKind(agent?.backend || agentID) ? agent?.backend || agentID : base.backend,
     agentId: agentID
   }
 }

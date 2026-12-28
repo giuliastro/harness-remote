@@ -2,7 +2,7 @@
 import path from "node:path"
 import { AcpClient } from "./acp-client.js"
 import { createAcpProviderRuntime } from "./acp-provider-runtime.js"
-import { parseConfig, usage } from "./config.js"
+import { parseConfig, registerExternalProvidersFromArguments, usage } from "./config.js"
 import { ensureRuntimeExecutablePath } from "./executable-path.js"
 import { createHarnessLogWriter } from "./harness-log.js"
 import { harnessProfile } from "./harness-profiles.js"
@@ -11,6 +11,7 @@ import { createBridgeServer } from "./server.js"
 
 let config
 ensureRuntimeExecutablePath()
+registerExternalProvidersFromArguments(process.argv.slice(2))
 try {
   config = parseConfig(process.argv.slice(2))
 } catch (error) {

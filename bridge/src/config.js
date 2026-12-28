@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import path from "node:path"
-import { harnessProfile, listAcpProviderProfiles, resolveAcpLaunch } from "./harness-profiles.js"
+import { harnessProfile, listAcpProviderProfiles, registerExternalAcpProvidersFromState, resolveAcpLaunch } from "./harness-profiles.js"
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"])
 
@@ -36,6 +36,25 @@ function parseBackend(value) {
   return harnessProfile(value).id
 }
 
+/** The state directory these options select. The one place that decides it, for startup and for the
+ * external harnesses that have to be known before the other options can be parsed. */
+export function resolveStateDirectory(args, environment = process.env) {
+  const index = args.lastIndexOf("--state-dir")
+  return (index >= 0 ? args[index + 1] : undefined)
+    ?? environmentValue(environment, "STATE_DIR")
+    ?? path.join(homedir(), ".harness-remote")
+}
+
+/**
+ * Register the external harnesses (see `external-acp-providers.js`) of the state directory these
+ * options select. Every entrypoint calls this before it detects harnesses, resolves a backend or
+ * prints its usage, so an external id works wherever a built-in one does.
+ * Returns a function that unregisters them.
+ */
+export function registerExternalProvidersFromArguments(args, environment = process.env) {
+  return registerExternalAcpProvidersFromState(resolveStateDirectory(args, environment))
+}
+
 function parseNonNegativeInteger(value, name) {
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < 0) throw new Error(`${name} must be a non-negative integer`)
@@ -68,7 +87,7 @@ export function parseConfig(args, environment = process.env, { resolveLaunch = r
     corsOrigins: cors ? [cors] : [],
     logRequests: environmentValue(environment, "LOG_REQUESTS") === "1",
     verbose: environmentValue(environment, "VERBOSE") === "1",
-    stateDirectory: environmentValue(environment, "STATE_DIR") ?? path.join(homedir(), ".harness-remote")
+    stateDirectory: resolveStateDirectory([], environment)
   }
   const idleUnloadMs = environmentValue(environment, "IDLE_UNLOAD_MS")
   const maxLoadedSessions = environmentValue(environment, "MAX_LOADED_SESSIONS")
