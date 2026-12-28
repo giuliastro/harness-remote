@@ -45,6 +45,18 @@ test("daemon forwards bridge options and consumes OpenCode-specific options", ()
   assert.equal(parsed.openCodeCommand, "/tools/opencode")
 })
 
+test("daemon forwards ACP adapter arguments that start with two dashes", () => {
+  const parsed = parseDaemonOptions([
+    "--acp-command", "npx",
+    "--acp-arg", "--yes",
+    "--acp-arg", "pi-acp",
+    "--no-opencode"
+  ], loopbackEnv)
+  assert.deepEqual(parsed.config.acpArgs, ["--yes", "pi-acp"])
+  assert.equal(parsed.openCode, false)
+  assert.throws(() => parseDaemonOptions(["--acp-arg"], loopbackEnv), /--acp-arg requires a value/)
+})
+
 test("daemon can explicitly disable OpenCode during migration", () => {
   const parsed = parseDaemonOptions(["--no-opencode"], loopbackEnv)
   assert.equal(parsed.openCode, false)
