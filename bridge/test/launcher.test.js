@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import path from "node:path"
 import test from "node:test"
-import { bridgeEnvironment, buildBridgeArgs, buildDaemonArgs, canListenForBind, createManagedShutdown, detectBackends, formatStartupSummary, lanAddresses, resolveLaunchPlan, startManagedOpenCode } from "../src/launcher.js"
+import { fileURLToPath } from "node:url"
+import { bridgeEnvironment, buildBridgeArgs, buildDaemonArgs, canListenForBind, createManagedShutdown, detectBackends, formatStartupSummary, lanAddresses, requireAcpArgValues, resolveLaunchPlan, startManagedOpenCode } from "../src/launcher.js"
 
 test("detects executable agent files on PATH without running them", () => {
   const pathValue = ["/bin", "/tools"].join(path.delimiter)
@@ -233,4 +235,19 @@ test("--allow-firewall is handled by the launcher and never reaches the runtime"
     buildDaemonArgs(["--allow-firewall", "--root", "/work"], { backend: "codex", host: "0.0.0.0", port: 4097, openCode: false }),
     ["--root", "/work", "--backend", "codex", "--host", "0.0.0.0", "--port", "4097", "--no-opencode"]
   )
+})
+
+test("rejects an --acp-arg without a value before appending launcher options", () => {
+  for (const args of [["--acp-arg"], ["--backend", "omp", "--acp-arg"], ["--acp-arg", "--yes", "--acp-arg"], ["--acp-arg", ""]]) {
+    assert.throws(() => requireAcpArgValues(args), /--acp-arg requires a value/)
+  }
+  for (const args of [[], ["--acp-arg", "--yes", "--acp-arg", "pi-acp"], ["--acp-arg", "--acp-arg"]]) {
+    assert.doesNotThrow(() => requireAcpArgValues(args))
+  }
+  // The invalid port keeps the launcher from starting anything if the check is ever missing.
+  const launcher = fileURLToPath(new URL("../src/launcher.js", import.meta.url))
+  const result = spawnSync(process.execPath, [launcher, "--backend", "omp", "--port", "invalid", "--acp-arg"], { encoding: "utf8", windowsHide: true })
+  assert.equal(result.status, 1)
+  assert.equal(result.stderr, "--acp-arg requires a value\n")
+  assert.equal(result.stdout, "")
 })

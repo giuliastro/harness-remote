@@ -19,7 +19,8 @@ import { createPluginServer } from "./plugins/plugin-server.js"
 
 function requireValue(args, index, option) {
   const value = args[index + 1]
-  if (!value || value.startsWith("--")) throw new Error(`${option} requires a value`)
+  // An adapter argument may look like an option itself, as in `--acp-arg --yes`.
+  if (!value || (option !== "--acp-arg" && value.startsWith("--"))) throw new Error(`${option} requires a value`)
   return value
 }
 

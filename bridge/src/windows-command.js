@@ -21,6 +21,18 @@ export function windowsShimInvocation(command, args, environment = process.env) 
   }
 }
 
+/**
+ * Resolve a bare command name to its npm shim. Windows' own process lookup only tries `.exe`, so
+ * `npx` fails with ENOENT although `npx.cmd` is on PATH. A name that lookup can start is unchanged.
+ */
+export function resolveWindowsCommand(command, environment = process.env) {
+  if (/[\\/]/.test(command) || path.extname(command)) return command
+  const options = { pathValue: environment.PATH ?? environment.Path ?? "", platform: "win32" }
+  if (findExecutable(`${command}.exe`, options)) return command
+  const found = findExecutable(command, options)
+  return found && /\.(cmd|bat)$/i.test(found) ? path.resolve(found) : command
+}
+
 function quoteWindowsArgument(value) {
   // A quote or line break would end the argument (or the whole command) inside cmd.exe.
   // shortcut: cmd.exe still expands %NAME% inside quotes, as Node's own `shell: true` does.
