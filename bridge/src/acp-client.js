@@ -5,7 +5,7 @@ import path from "node:path"
 import { withoutGatewayCredentials } from "./child-environment.js"
 import { ConsoleOutputDecoder } from "./console-output-decoder.js"
 import { closeOwnedChildProcess, ownChildProcess } from "./managed-child-process.js"
-import { windowsShimInvocation } from "./windows-command.js"
+import { resolveWindowsCommand, windowsShimInvocation } from "./windows-command.js"
 
 // An adapter launched through `npx` downloads itself on first use, which takes far longer
 // than a warm start. Ten seconds failed on a cold PI adapter while npm was still fetching.
@@ -240,11 +240,13 @@ export class AcpClient extends EventEmitter {
       if (value <= 0) throw new Error(`ACP adapter startup timed out during ${phase}`)
       return value
     }
-    const throughShell = process.platform === "win32" && this.#spawn === spawn && /\.(cmd|bat)$/i.test(this.#command)
     const environment = withoutGatewayCredentials({ ...process.env, ...this.#environment })
+    const onWindows = process.platform === "win32" && this.#spawn === spawn
+    const command = onWindows ? resolveWindowsCommand(this.#command, environment) : this.#command
+    const throughShell = onWindows && /\.(cmd|bat)$/i.test(command)
     const launch = throughShell
-      ? windowsShimInvocation(this.#command, this.#args, environment)
-      : { command: this.#command, args: this.#args }
+      ? windowsShimInvocation(command, this.#args, environment)
+      : { command, args: this.#args }
     const child = this.#spawn(launch.command, launch.args, {
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
