@@ -1017,7 +1017,7 @@ test("keeps the submitted prompt in history when the session is reopened", async
 test("gives every OMP session a distinguishable title", async () => {
   const bridge = await startServer({ acp: new RealisticOmpAcp() })
   try {
-    const named = await readJSON(bridge.baseURL, "/session", {
+    await readJSON(bridge.baseURL, "/session", {
       method: "POST",
       headers: jsonHeaders(),
       body: JSON.stringify({ title: "Named by the app" })

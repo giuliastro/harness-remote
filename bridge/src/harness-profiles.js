@@ -598,10 +598,6 @@ export function harnessProfile(id) {
   return acpProviderRegistry.get(id)
 }
 
-export function acpProviderProfile(id) {
-  return acpProviderRegistry.get(id)
-}
-
 export function listAcpProviderProfiles() {
   return acpProviderRegistry.list()
 }

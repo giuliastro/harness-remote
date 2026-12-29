@@ -15,7 +15,6 @@ export const IPC_CHANNELS = Object.freeze({
   setNetworkSettings: "desktop:network:set",
   checkForUpdate: "desktop:update:check",
   openUpdate: "desktop:update:open",
-  notifyCompletion: "desktop:completion:notify",
   notifyAttention: "desktop:attention:notify",
   attentionActivated: "desktop:attention:activated",
   event: "desktop:events:event",
@@ -54,19 +53,16 @@ export type DesktopUpdateStatus =
   | { status: "available"; currentVersion: string; latestVersion: string; releaseUrl: string }
   | { status: "error"; currentVersion: string }
 
-export type DesktopCompletionNotification = {
-  title: string
-  body: string
-  overlayDescription: string
-}
-
 export type DesktopAttentionTarget = {
   machineID: string
   agentID: string
   sessionID: string
 }
 
-export type DesktopAttentionNotification = DesktopCompletionNotification & {
+export type DesktopAttentionNotification = {
+  title: string
+  body: string
+  overlayDescription: string
   target: DesktopAttentionTarget
 }
 

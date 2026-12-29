@@ -14,8 +14,6 @@
   --bg: #f4f6fa;
   --surface: #ffffff;
   --surface-subtle: #f2f4f9;
-  --surface-strong: #e8ecf4;
-  --surface-inset: #eef1f7;
   --border: #e3e7f0;
   --border-strong: #c7d0e0;
 
@@ -29,47 +27,10 @@
   --primary: #2f66f5;
   --primary-strong: #1e4fd0;
   --primary-soft: #e9effe;
-  --primary-border: #c6d7fd;
-
-  /* The second accent exists for states that are neither the primary action nor a warning — a
-     session waiting on a subagent is working, so it must read as active without borrowing the
-     colour that means "this session is running its own turn". */
-  --secondary: #7c3aed;
-  --secondary-soft: #f2eaff;
-
-  --success: #0f7a52;
-  --success-soft: #e4f4ed;
-  --danger: #c53434;
-  --danger-soft: #fbeaea;
-  --danger-border: #f2c8c8;
-  --warning: #92640a;
-  --warning-soft: #fdf1d4;
-
-  /* Chrome that floats over content and needs its own translucency. */
-  --nav-bg: rgba(255, 255, 255, 0.86);
-  --bottom-nav-bg: rgba(255, 255, 255, 0.94);
-  --overlay-blur: saturate(180%) blur(20px);
-
-  /* One hue per harness, so the badge alone says which backend you are driving. */
-  --harness-omp: #6d28d9;
-  --harness-omp-soft: #f2eaff;
-  --harness-omp-border: #ddccff;
-  --harness-pi: #0e7490;
-  --harness-pi-soft: #e0f5fa;
-  --harness-pi-border: #b9e3ed;
-  --harness-claude: #b45309;
-  --harness-claude-soft: #fdefdb;
-  --harness-claude-border: #f5d9ae;
-  --harness-codex: #047857;
-  --harness-codex-soft: #e2f5ec;
-  --harness-codex-border: #c1e9d5;
 
   --focus-ring: rgba(47, 102, 245, 0.34);
   --selection: rgba(47, 102, 245, 0.18);
-  --code-bg: #0f1524;
-  --code-text: #e8edf7;
   --modal-backdrop: rgba(13, 21, 38, 0.4);
-  --sheet-backdrop: rgba(13, 21, 38, 0.36);
 
   /* Typography. Inter when it is installed, the platform UI face otherwise. */
   --font-family: Inter, "Inter var", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
@@ -81,19 +42,16 @@
   --font-md: 0.875rem;
   --font-lg: 0.9375rem;
   --font-xl: 1.0625rem;
-  --font-2xl: 1.25rem;
   --tracking-caps: 0.06em;
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
-  --space-5: 1.25rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
 
   --radius-xs: 0.25rem;
-  --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
@@ -109,15 +67,10 @@
   --control-h: 2rem;
   --control-h-lg: 2.25rem;
   --control-px: 0.625rem;
-  --tap-min: 2rem;
-  --menubar-h: 2.5rem;
 
   --motion-fast: 110ms;
-  --motion-base: 180ms;
   --ease: cubic-bezier(0.2, 0.8, 0.3, 1);
 
-  --z-sticky: 20;
-  --z-menu: 30;
   --z-modal-backdrop: 40;
   --z-modal: 50;
 }
@@ -127,8 +80,6 @@
   --bg: #090c13;
   --surface: #10141d;
   --surface-subtle: #161b26;
-  --surface-strong: #1f2634;
-  --surface-inset: #0c1017;
   --border: #222a3a;
   --border-strong: #3a4557;
 
@@ -140,41 +91,10 @@
   --primary: #7ea6ff;
   --primary-strong: #a7c2ff;
   --primary-soft: rgba(126, 166, 255, 0.14);
-  --primary-border: rgba(126, 166, 255, 0.32);
-
-  --secondary: #c4b5fd;
-  --secondary-soft: rgba(124, 58, 237, 0.24);
-
-  --success: #45d6a0;
-  --success-soft: rgba(15, 122, 82, 0.24);
-  --danger: #ff8a8a;
-  --danger-soft: rgba(197, 52, 52, 0.24);
-  --danger-border: rgba(255, 138, 138, 0.36);
-  --warning: #f3ba3f;
-  --warning-soft: rgba(146, 100, 10, 0.28);
-
-  --nav-bg: rgba(16, 20, 29, 0.84);
-  --bottom-nav-bg: rgba(16, 20, 29, 0.94);
-
-  --harness-omp: #c4b5fd;
-  --harness-omp-soft: rgba(124, 58, 237, 0.22);
-  --harness-omp-border: rgba(196, 181, 253, 0.36);
-  --harness-pi: #67e8f9;
-  --harness-pi-soft: rgba(14, 116, 144, 0.28);
-  --harness-pi-border: rgba(103, 232, 249, 0.38);
-  --harness-claude: #f6ad55;
-  --harness-claude-soft: rgba(180, 83, 9, 0.26);
-  --harness-claude-border: rgba(246, 173, 85, 0.34);
-  --harness-codex: #34d399;
-  --harness-codex-soft: rgba(4, 120, 87, 0.24);
-  --harness-codex-border: rgba(52, 211, 153, 0.32);
 
   --focus-ring: rgba(126, 166, 255, 0.4);
   --selection: rgba(126, 166, 255, 0.22);
-  --code-bg: #070a11;
-  --code-text: #e7ecf6;
   --modal-backdrop: rgba(2, 5, 12, 0.68);
-  --sheet-backdrop: rgba(2, 5, 12, 0.6);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
@@ -473,7 +393,6 @@ a:focus-visible,
     --control-h: 2.75rem;
     --control-h-lg: 2.875rem;
     --control-px: 0.875rem;
-    --tap-min: 2.75rem;
     --font-sm: 0.875rem;
     --font-md: 0.9375rem;
   }

@@ -142,48 +142,6 @@
   padding: 14px 10px 20px;
 }
 
-.hr-native-home-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 2px 4px 12px;
-}
-
-.hr-native-home-heading > div:first-child {
-  min-width: 0;
-}
-
-.hr-native-home-heading h2 {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.25;
-}
-
-.hr-native-home-heading > div:first-child > span {
-  display: block;
-  margin-top: 3px;
-  color: var(--tdw-muted, #9299a8);
-  font-size: 11px;
-}
-
-.hr-native-home-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.hr-native-new-session {
-  min-height: 34px;
-  white-space: nowrap;
-}
-
-.hr-native-new-session > span {
-  color: inherit;
-  margin: 0;
-  font-size: inherit;
-}
-
 .hr-native-create-panel {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -552,8 +510,6 @@
   }
   .hr-native-session-eyebrow { font-size: 9.5px; }
   .hr-native-home { padding: 12px 8px 84px; }
-  .hr-native-home-heading { align-items: flex-start; }
-  .hr-native-home-actions { flex: none; }
   .hr-native-project-heading small { max-width: 62vw; }
   .hr-native-session-row { min-height: 56px; padding-block: 8px; }
   .hr-native-project-more { min-height: 44px; }

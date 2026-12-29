@@ -100,21 +100,8 @@ export class BoundedLru {
     return true
   }
 
-  clear() {
-    this.#entries.clear()
-    this.#weight = 0
-  }
-
-  keys() {
-    return this.#entries.keys()
-  }
-
   values() {
     return Array.from(this.#entries.values(), (entry) => entry.value).values()
-  }
-
-  entries() {
-    return Array.from(this.#entries, ([key, entry]) => [key, entry.value]).values()
   }
 
   #weightFor(value, key) {

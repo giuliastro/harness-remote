@@ -1,5 +1,5 @@
 import { normalizeLanguage, type LanguageCode } from "./i18n"
-import { DEFAULT_SKIN_ID, isKnownSkin, SKINS } from "./skins"
+import { DEFAULT_SKIN_ID, isKnownSkin } from "./skins"
 
 /**
  * Appearance and language are one product preference, not one per shell. Classic 2.x already owned
@@ -15,8 +15,6 @@ export const APP_PREFERENCES_CHANGED_EVENT = "harness-remote:preferences-changed
 
 export type ThemePreference = "system" | "light" | "dark"
 export type ResolvedTheme = "light" | "dark"
-
-export const themePreferences: ThemePreference[] = ["system", "light", "dark"]
 
 export function isThemePreference(value: unknown): value is ThemePreference {
   return value === "system" || value === "light" || value === "dark"
@@ -37,8 +35,6 @@ export function loadThemePreference(): ThemePreference {
  */
 /** A skin id from the registry in skins.ts. */
 export type SkinPreference = string
-
-export const skinPreferences: SkinPreference[] = SKINS.map((skin) => skin.id)
 
 export function isSkinPreference(value: unknown): value is SkinPreference {
   return isKnownSkin(value)

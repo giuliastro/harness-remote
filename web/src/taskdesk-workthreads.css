@@ -1,11 +1,9 @@
 .tdw-shell {
   --tdw-bg: var(--td3-bg);
   --tdw-panel: var(--td3-panel);
-  --tdw-panel-2: var(--td3-panel-2);
   --tdw-border: var(--td3-border);
   --tdw-text: var(--td3-text);
   --tdw-muted: var(--td3-muted);
-  --tdw-blue: var(--td3-blue-text);
   height: 100vh;
   min-height: 100vh;
   overflow: hidden;

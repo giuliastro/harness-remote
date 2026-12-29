@@ -5,7 +5,6 @@ import type { DesktopLocalRuntimeState } from "../electron/ipc-contract"
 import { installAppPreferences } from "./appPreferences"
 import { syncBackgroundAttention } from "./background-attention"
 import { useNotificationPreferences } from "./notification-preferences"
-import { installCompletionAudioGuard } from "./completion-audio"
 import { initNativeCredentials, nativeCredentialsActive, storeMachinePasswords } from "./credentialVault"
 import { StandaloneUniversalWorkspace } from "./components/standalone-universal-workspace"
 import {
@@ -68,7 +67,6 @@ import "./plugin-center.css"
 import "./session-toolbar.css"
 
 installAppPreferences()
-installCompletionAudioGuard()
 
 type PairingNotice = {
   kind: "working" | "success" | "error"

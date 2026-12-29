@@ -1,36 +1,23 @@
 import { Capacitor, CapacitorHttp } from "@capacitor/core"
+import { observeCompletionStatuses } from "./completion-audio"
 import { desktopRequest, isDesktopPlatform } from "./desktopBridge"
 import { normalizeNativeResponseData } from "./nativeResponse"
 import { MachineHttpError } from "./machine-request-error"
 import { streamURL } from "./opencode-events"
-import { authHeader, baseUrl, hasCredentials, isValidServerConfig, routingHeaders } from "./serverConfig"
-import type { AttachmentPart } from "./attachments"
+import { authHeader, baseUrl, hasCredentials, routingHeaders } from "./serverConfig"
 import type {
-  AgentOption,
   CommandInfo,
-  DiffFile,
-  FileStatusEntry,
-  FileEntry,
-  HealthResponse,
   HarnessCapabilities,
-  HarnessAction,
-  HarnessActionResult,
   MessageEnvelope,
   ModelOption,
   ModelSelection,
-  ProjectCurrent,
-  PathInfo,
   QuestionRequest,
   PermissionRequest,
   ServerConfig,
   Session,
   SessionModeState,
-  SessionStatus,
-  TodoItem,
-  VcsStatus
+  SessionStatus
 } from "./types"
-
-export { baseUrl, isValidServerConfig }
 
 // A 401 says the server wants credentials, not that the ones given are wrong, and the app can tell
 // the two apart because it knows whether it sent any. The connection test enables itself without a
@@ -95,15 +82,6 @@ export type NativeSessionLinkRecord = {
   transferredContext?: string
 }
 
-export type NativeSessionHandoffMutationResponse = {
-  status: "accepted" | "pending" | "uncertain"
-  duplicate?: boolean
-  result?: {
-    target: NativeSessionIdentityPayload
-    link?: NativeSessionLinkRecord
-  }
-}
-
 function sessionModelHeader(value: string | undefined): ModelSelection | undefined {
   if (!value) return undefined
   try {
@@ -162,14 +140,6 @@ type ConfigProvidersResponse = {
   }>
   default?: Record<string, string>
 }
-
-type AgentResponse = Array<{
-  id?: string
-  name?: string
-  description?: string
-  mode: "primary" | "subagent" | "all"
-  hidden?: boolean
-}>
 
 async function requestWithHeaders<T>(config: ServerConfig, path: string, options: RequestOptions = {}): Promise<ResponseWithHeaders<T>> {
   const method = options.method ?? "GET"
@@ -272,30 +242,9 @@ async function request<T>(config: ServerConfig, path: string, options: RequestOp
   return (await requestWithHeaders<T>(config, path, options)).data
 }
 
-function toAgentOption(agent: AgentResponse[number]): AgentOption {
-  const id = agent.id || agent.name || ""
-  return {
-    id,
-    name: agent.name || id,
-    description: agent.description,
-    mode: agent.mode,
-    hidden: agent.hidden
-  }
-}
-
-function toModelBody(model?: ModelSelection) {
-  if (!model) return undefined
-  return { providerID: model.providerID, modelID: model.modelID }
-}
-
 function toCreateSessionModel(model?: ModelSelection) {
   if (!model) return undefined
   return { providerID: model.providerID, id: model.modelID, variant: model.variant || undefined }
-}
-
-function modelWireName(model?: ModelSelection) {
-  if (!model) return undefined
-  return `${model.providerID}/${model.modelID}`
 }
 
 const sessionPageReads = new Map<string, ReturnType<typeof requestWithHeaders<Session[]>>>()
@@ -311,10 +260,6 @@ export const api = {
     const headers: Record<string, string> = { ...routingHeaders(config) }
     if (hasCredentials(config)) headers.Authorization = authHeader(config)
     return { url: streamURL(baseUrl(config), "global"), headers }
-  },
-
-  health(config: ServerConfig) {
-    return request<HealthResponse>(config, "/global/health")
   },
 
   capabilities(config: ServerConfig) {
@@ -358,26 +303,16 @@ export const api = {
     return sessions
   },
 
-  listStatuses(config: ServerConfig, directory?: string) {
-    return request<Record<string, SessionStatus>>(config, withDirectory("/session/status", directory))
-  },
-
-  loadPath(config: ServerConfig, directory?: string) {
-    return request<PathInfo>(config, withDirectory("/path", directory))
-  },
-
-  listFiles(config: ServerConfig, path: string, directory?: string) {
-    return request<FileEntry[]>(config, withDirectory(`/file?path=${encodeURIComponent(path)}`, directory))
+  /** Every status read in the app comes through here, so the completion sound sees each one. */
+  async listStatuses(config: ServerConfig, directory?: string) {
+    const statuses = await request<Record<string, SessionStatus>>(config, withDirectory("/session/status", directory))
+    observeCompletionStatuses(statuses)
+    return statuses
   },
 
   listCommands(config: ServerConfig, sessionID?: string) {
     const path = sessionID ? `/command?sessionID=${encodeURIComponent(sessionID)}` : "/command"
     return request<CommandInfo[]>(config, path, longStartReadOptions(config))
-  },
-
-  async listAgents(config: ServerConfig, directory?: string) {
-    const agents = await request<AgentResponse>(config, withDirectory("/agent", directory))
-    return agents.map(toAgentOption).filter((agent) => agent.id && !agent.hidden)
   },
 
   async listModels(config: ServerConfig, directory?: string, sessionID?: string) {
@@ -482,86 +417,6 @@ export const api = {
     }
   },
 
-  async loadMessages(config: ServerConfig, sessionID: string, directory?: string, refreshHistory = false) {
-    return (await this.loadMessagePage(config, sessionID, directory, undefined, 100, refreshHistory)).messages
-  },
-
-  loadLatestMessage(config: ServerConfig, sessionID: string, directory?: string) {
-    return request<MessageEnvelope[]>(config, withDirectory(`/session/${sessionID}/message?limit=1`, directory))
-  },
-
-  loadTodo(config: ServerConfig, sessionID: string, directory?: string) {
-    return request<TodoItem[]>(config, withDirectory(`/session/${sessionID}/todo`, directory))
-  },
-
-  loadDiff(config: ServerConfig, sessionID: string, directory?: string) {
-    return request<DiffFile[]>(config, withDirectory(`/session/${sessionID}/diff`, directory))
-  },
-
-  loadMessageDiff(config: ServerConfig, sessionID: string, messageID: string, directory?: string) {
-    return request<DiffFile[]>(config, withDirectory(`/session/${sessionID}/diff?messageID=${encodeURIComponent(messageID)}`, directory))
-  },
-
-  loadProjectCurrent(config: ServerConfig, directory?: string) {
-    return request<ProjectCurrent>(config, withDirectory("/project/current", directory))
-  },
-
-  loadVcs(config: ServerConfig, directory?: string) {
-    return request<VcsStatus>(config, withDirectory("/vcs", directory))
-  },
-
-  loadFileStatus(config: ServerConfig, directory?: string) {
-    return request<FileStatusEntry[] | Record<string, FileStatusEntry>>(config, withDirectory("/file/status", directory))
-  },
-
-  listActions(config: ServerConfig, sessionID: string, directory?: string) {
-    return request<HarnessAction[]>(config, withDirectory(`/session/${sessionID}/action`, directory))
-  },
-
-  invokeAction(config: ServerConfig, sessionID: string, actionID: string, directory?: string) {
-    return request<HarnessActionResult>(config, withDirectory(`/session/${sessionID}/action/${encodeURIComponent(actionID)}`, directory), {
-      method: "POST",
-      body: {},
-      readTimeout: 300_000
-    })
-  },
-
-  sendPrompt(config: ServerConfig, sessionID: string, text: string, directory?: string, model?: ModelSelection, agentID?: string, attachments: AttachmentPart[] = []) {
-    return request<boolean>(config, withDirectory(`/session/${sessionID}/prompt_async`, directory), {
-      method: "POST",
-      body: { parts: [{ type: "text", text }, ...attachments], model: toModelBody(model), agent: agentID, variant: model?.variant || undefined }
-    })
-  },
-
-  sendCommand(config: ServerConfig, sessionID: string, command: string, argumentsText: string, directory?: string, model?: ModelSelection, agentID?: string) {
-    return request<MessageEnvelope>(config, withDirectory(`/session/${sessionID}/command`, directory), {
-      method: "POST",
-      body: { command, arguments: argumentsText, agent: agentID, model: modelWireName(model), variant: model?.variant || undefined },
-      readTimeout: 300_000
-    })
-  },
-
-  revertMessage(config: ServerConfig, sessionID: string, messageID: string, directory?: string) {
-    return request<Session>(config, withDirectory(`/session/${sessionID}/revert`, directory), {
-      method: "POST",
-      body: { messageID }
-    })
-  },
-
-  unrevertSession(config: ServerConfig, sessionID: string, directory?: string) {
-    return request<Session>(config, withDirectory(`/session/${sessionID}/unrevert`, directory), {
-      method: "POST",
-      body: {}
-    })
-  },
-
-  abort(config: ServerConfig, sessionID: string, directory?: string) {
-    return request<boolean>(config, withDirectory(`/session/${sessionID}/abort`, directory), {
-      method: "POST",
-      body: {}
-    })
-  },
-
   loadQuestions(config: ServerConfig, directory?: string) {
     return request<QuestionRequest[]>(config, withDirectory("/question", directory))
   },
@@ -570,13 +425,6 @@ export const api = {
     return request<boolean>(config, withDirectory(`/question/${requestID}/reply`, directory), {
       method: "POST",
       body: { answers }
-    })
-  },
-
-  rejectQuestion(config: ServerConfig, requestID: string, directory?: string) {
-    return request<boolean>(config, withDirectory(`/question/${requestID}/reject`, directory), {
-      method: "POST",
-      body: {}
     })
   },
 

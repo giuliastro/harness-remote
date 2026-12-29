@@ -1,11 +1,3 @@
-/* Focus Chat is the default TaskDesk desktop/tablet layout.
-   Workspace navigation stays narrow and stable; the task list is a contextual drawer. */
-
-@media (min-width: 781px) {
-  .tdw-shell { --tdw-workspace-width: 268px; }
-
-}
-
 @keyframes tdw-connect-dot {
   0%, 100% {
     background: var(--td3-muted);

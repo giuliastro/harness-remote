@@ -54,8 +54,3 @@ export function classifyNativeSessionAttention({ status, questions = [], permiss
 
   return { kind: "none", requiresUserAction: false, failClosed: false, reason: "none" }
 }
-
-export function sessionNeedsAttention(input: AttentionInput): boolean {
-  const kind = classifyNativeSessionAttention(input).kind
-  return kind === "recoverable" || kind === "authorization" || kind === "rejected"
-}

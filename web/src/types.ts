@@ -132,24 +132,10 @@ export type MachineSnapshot = {
   agents: MachineAgentHost[]
 }
 
-export type HealthResponse = {
-  healthy: boolean
-  version: string
-  backend?: BackendKind
-}
-
 export type ModelSelection = {
   providerID: string
   modelID: string
   variant?: string
-}
-
-export type AgentOption = {
-  id: string
-  name: string
-  description?: string
-  mode: "primary" | "subagent" | "all"
-  hidden?: boolean
 }
 
 export type ModelOption = ModelSelection & {
@@ -341,85 +327,8 @@ export type PermissionRequest = {
   }
 }
 
-export type DiffFile = {
-  file: string
-  additions: number
-  deletions: number
-  patch?: string
-  status?: "added" | "deleted" | "modified"
-}
-
-export type ProjectCurrent = Record<string, unknown> & {
-  name?: string
-  path?: string
-  directory?: string
-  root?: string
-}
-
-export type VcsStatus = Record<string, unknown> & {
-  branch?: string
-  status?: string
-  ahead?: number
-  behind?: number
-}
-
-export type FileStatusEntry = Record<string, unknown> & {
-  path?: string
-  file?: string
-  status?: string
-}
-
-export type FileEntry = {
-  name: string
-  path: string
-  absolute: string
-  type: "file" | "directory"
-  ignored?: boolean
-}
-
-export type PathInfo = {
-  home: string
-  state: string
-  config: string
-  worktree: string
-  directory: string
-}
-
-export type ProjectDashboard = {
-  project: ProjectCurrent | null
-  vcs: VcsStatus | null
-  files: FileStatusEntry[]
-}
-
-export type SessionView = {
-  id: string
-  title: string
-  directory: string
-  updated: number
-  status: string
-  files: number
-  additions: number
-  deletions: number
-  model?: ModelSelection
-  revertMessageID?: string
-  external?: boolean
-}
-
 export type CommandInfo = {
   name: string
   description?: string
   source?: "command" | "mcp" | "skill"
-}
-
-export type HarnessAction = {
-  id: string
-  source?: string
-  enabled: boolean
-}
-
-export type HarnessActionResult = {
-  action: string
-  applied: boolean | null
-  actions: HarnessAction[]
-  sessionRevision?: string
 }

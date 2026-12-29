@@ -32,10 +32,7 @@ function passthroughServerOptions(daemon, primaryAcp, service, sessionLinkStore 
     createServer: () => ({ acpService: service, emit() {} }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
   return claimOptions
 }

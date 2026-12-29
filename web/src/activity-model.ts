@@ -290,10 +290,6 @@ export function toolStatus(part: MessagePart): "running" | "completed" | "error"
   return "incomplete"
 }
 
-export function isThoughtRunning(parts: MessagePart[]): boolean {
-  return parts.some((part) => typeof part.time?.start === "number" && part.time.start > 0 && !part.time.end)
-}
-
 function partTime(part: MessagePart): { start?: number; end?: number } {
   return part.type === "tool" ? part.state?.time ?? {} : part.time ?? {}
 }
@@ -310,14 +306,6 @@ export function spanMs(parts: MessagePart[]): number | undefined {
   if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
   const ms = end - start
   return ms >= 0 && ms <= 86_400_000 ? ms : undefined
-}
-
-export function startedAt(parts: MessagePart[]): number | undefined {
-  for (const part of parts) {
-    const start = partTime(part).start
-    if (typeof start === "number" && start > 0) return start
-  }
-  return undefined
 }
 
 /** Sub-second spans stay unlabelled: "0.4s" on every row is noise rather than information. */

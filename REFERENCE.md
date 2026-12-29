@@ -81,7 +81,8 @@ offering a control that fails.
   [desktop build](#desktop-app) for Windows, macOS and Linux that also gets a native notification
   when a session finishes while you are working elsewhere
 - jump to the top or the bottom of a long transcript or session list without dragging through it
-- play a completion sound when a running session finishes
+- play a completion sound when a turn you started on this device finishes; **Settings → Notifications**
+  turns it off
 - switch UI language between English, Italian, Traditional Chinese, and Simplified Chinese, and the theme between light,
   dark, and system
 

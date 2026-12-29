@@ -16,6 +16,12 @@ test("crash recovery clears the configuration the Session-first shell actually b
   assert.match(keys, /^\s*WORKSPACE_MACHINES_STORAGE_KEY,$/m)
 })
 
+test("the reset also clears what a 2.x install left behind", () => {
+  assert.match(keys, /^\s*SERVER_PROFILES_STORAGE_KEY,$/m)
+  assert.match(keys, /^\s*ACTIVE_PROFILE_STORAGE_KEY,?$/m)
+  assert.doesNotMatch(keys, /"opencode\.remote\.(serverProfiles|activeServerProfile)"/, "storage keys must have a single definition")
+})
+
 test("the current Session rail layout key is resettable", () => {
   assert.match(workspace, /RAIL_WIDTH_STORAGE_KEY = "harness-remote\.sessionRailWidth\.v1"/)
   assert.ok(keys.includes('"harness-remote.sessionRailWidth.v1"'))

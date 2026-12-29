@@ -1261,13 +1261,6 @@ export function registerNativeSessionV3Adapter(
   }
 }
 
-export function isNativeSessionConversationID(conversationId: string): boolean {
-  return conversationId.startsWith(NATIVE_CONVERSATION_ID_PREFIX)
-}
-
-/** @deprecated Compatibility alias for callers not yet migrated to the neutral runtime name. */
-export const isNativeSessionV3Projection = isNativeSessionConversationID
-
 /**
  * Record a model that was recovered from native metadata after this Session was already mounted.
  *

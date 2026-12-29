@@ -1,4 +1,3 @@
-import type { MachineTask, MachineTaskRun, TaskCheckpoint } from "./taskClient"
 import type { ModelSelection } from "./types"
 
 export type ConversationTurn = {
@@ -36,40 +35,10 @@ export type ConversationRuntime = {
   directory: string
   currentTurn: ConversationTurn | null
   turns: ConversationTurn[]
-  checkpoints?: TaskCheckpoint[]
-  workspaceMode?: string
   error?: { message?: string } | null
   finishedAt?: string | null
   createdAt: string
   updatedAt: string
-}
-
-/**
- * Legacy Task-backed surfaces can enter the neutral conversation domain here. Native Sessions never
- * travel in the opposite direction: they stay native from discovery through rendering and mutation.
- */
-export function conversationRuntimeFromTask(task: MachineTask): ConversationRuntime {
-  const turns = Array.isArray(task.runs) && task.runs.length
-    ? task.runs.map((run) => ({ ...run }))
-    : task.run ? [{ ...task.run }] : []
-  return {
-    id: task.id,
-    machineId: task.machineId,
-    title: task.title,
-    agentId: task.agentId,
-    initialPrompt: task.prompt,
-    model: task.model,
-    status: task.status,
-    directory: task.workspace.path,
-    currentTurn: task.run ? { ...task.run } : null,
-    turns,
-    checkpoints: task.checkpoints,
-    workspaceMode: task.workspace.mode,
-    error: task.error,
-    finishedAt: task.finishedAt,
-    createdAt: task.createdAt,
-    updatedAt: task.updatedAt
-  }
 }
 
 export function conversationTurns(conversation: ConversationRuntime): ConversationTurn[] {
@@ -83,6 +52,6 @@ export function conversationTurns(conversation: ConversationRuntime): Conversati
   })
 }
 
-export function conversationTurnSessionID(turn?: ConversationTurn | MachineTaskRun | null): string | null {
+export function conversationTurnSessionID(turn?: ConversationTurn | null): string | null {
   return turn?.sessionId || turn?.sessionID || null
 }

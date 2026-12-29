@@ -139,7 +139,7 @@ test("failed eager startup is isolated and reported in the machine snapshot", as
   assert.equal(daemon.snapshot().agents.find((host) => host.id === "codex").state, "configured")
 })
 
-test("machine server wires registry, routing, native Session operations, task lifecycle, finish, and Work Thread wrappers", () => {
+test("machine server wires registry, routing, native Session operations, cross-machine handoff, and model discovery", () => {
   const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
   const acp = new FakeAcp()
   const openCode = new FakeHttpHost()
@@ -150,18 +150,12 @@ test("machine server wires registry, routing, native Session operations, task li
   let routerOptions
   let claimOptions
   let crossMachineHandoffOptions
-  let launchOptions
   let modelOptions
-  let finishOptions
-  let workThreadOptions
   const bridgeServer = { marker: "bridge", acpService: { async claimSession() { return true }, async prompt() {}, async abort() {} } }
   const routedServer = { marker: "router" }
   const claimServer = { marker: "session-claim" }
   const crossMachineHandoffServer = { marker: "cross-machine-handoff" }
-  const launchServer = { marker: "launch" }
   const modelServer = { marker: "models" }
-  const finishServer = { marker: "finish" }
-  const workThreadServer = { marker: "work-threads" }
   const fakeLedger = { marker: "operation-ledger" }
   const value = createMachineDaemonServer({
     daemon,
@@ -174,13 +168,10 @@ test("machine server wires registry, routing, native Session operations, task li
     createRouter: (options) => { routerOptions = options; return routedServer },
     createClaimServer: (options) => { claimOptions = options; return claimServer },
     createCrossMachineHandoffServerFactory: (options) => { crossMachineHandoffOptions = options; return crossMachineHandoffServer },
-    createLaunchServer: (options) => { launchOptions = options; return launchServer },
-    createModelServer: (options) => { modelOptions = options; return modelServer },
-    createFinishServer: (options) => { finishOptions = options; return finishServer },
-    createWorkThreadServerFactory: (options) => { workThreadOptions = options; return workThreadServer }
+    createModelServer: (options) => { modelOptions = options; return modelServer }
   })
 
-  assert.equal(value, workThreadServer)
+  assert.equal(value, modelServer)
   assert.equal(bridgeOptions.machineRegistry, daemon.registry)
   assert.equal(bridgeOptions.acp, acp)
   assert.equal(routerOptions.daemon, daemon)
@@ -198,17 +189,8 @@ test("machine server wires registry, routing, native Session operations, task li
   assert.equal(crossMachineHandoffOptions.operationLedger, fakeLedger)
   assert.equal(typeof crossMachineHandoffOptions.createTargetSession, "function")
   assert.equal(typeof crossMachineHandoffOptions.reconcileTargetSession, "function")
-  assert.equal(launchOptions.innerServer, crossMachineHandoffServer)
-  assert.equal(typeof launchOptions.taskRunController.launch, "function")
-  assert.equal(modelOptions.innerServer, launchServer)
+  assert.equal(modelOptions.innerServer, crossMachineHandoffServer)
   assert.equal(modelOptions.daemon, daemon)
-  assert.equal(modelOptions.taskStore, routerOptions.taskStore)
-  assert.equal(finishOptions.innerServer, modelServer)
-  assert.equal(finishOptions.taskStore, routerOptions.taskStore)
-  assert.equal(finishOptions.worktreeManager, routerOptions.worktreeManager)
-  assert.equal(workThreadOptions.innerServer, finishServer)
-  assert.equal(typeof workThreadOptions.controller.reconcile, "function")
-  assert.equal(workThreadOptions.controller.taskStore, routerOptions.taskStore)
   assert.deepEqual(bridgeOptions.machineRegistry.snapshot().agents.map((host) => host.id), ["pi", "opencode"])
 })
 
@@ -251,10 +233,7 @@ test("machine handoff checkpoints a created target before link enrichment can fa
     }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
 
   const checkpoints = []
@@ -305,10 +284,7 @@ test("machine handoff reconciles one ACP Session created behind a lost session/n
     }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
 
   let recovery
@@ -332,7 +308,7 @@ test("machine handoff reconciles one ACP Session created behind a lost session/n
   assert.equal(creates, 1, "read-only reconciliation must not replay session/new")
 })
 
-test("machine handoff only creates target Sessions inside the roots or managed Task worktrees", async () => {
+test("machine handoff only creates target Sessions inside the roots or worktrees 2.x Tasks left behind", async () => {
   const daemon = new MachineDaemon({ id: "machine_test", name: "workstation" })
   const codex = new FakeAcp()
   const pi = new FakeAcp()
@@ -366,10 +342,7 @@ test("machine handoff only creates target Sessions inside the roots or managed T
     }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
   const handoff = (directory) => claimOptions.handoffSession("codex", "source-native-1", { targetAgentID: "pi", directory })
 
@@ -430,10 +403,7 @@ test("machine handoff continues a Session that lives outside the roots in its ow
     }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
   const handoff = (sourceSessionID, directory) => claimOptions.handoffSession("codex", sourceSessionID, { targetAgentID: "pi", directory })
 
@@ -479,10 +449,7 @@ test("machine handoff does not trust an HTTP Session listing without a reported 
     }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
   const originalFetch = globalThis.fetch
   globalThis.fetch = async () => Response.json({ sessions: [{ id: "source-native-1" }] })
@@ -524,10 +491,7 @@ test("machine Session mutations acquire ACP ownership lazily and reuse it", asyn
     }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
 
   await claimOptions.stopSession("pi", "native-pi-1", { directory: "/repo" })
@@ -606,10 +570,7 @@ test("hung internal OpenCode mutations time out as uncertain instead of staying 
     createServer: () => ({ acpService: {}, emit() {} }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
 
   const signals = []
@@ -666,10 +627,7 @@ test("hung daemon handoff listing and creation time out instead of wedging on pe
     createServer: () => ({ acpService: {}, emit() {} }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
 
   const neverAnswers = (options) => new Promise((_resolve, reject) => {
@@ -737,10 +695,7 @@ test("machine Session claim fails if the native Session disappears before owners
     }),
     createRouter: () => ({ marker: "router" }),
     createClaimServer: (options) => { claimOptions = options; return { marker: "claim" } },
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
 
   await assert.rejects(
@@ -769,10 +724,7 @@ test("machine server creates an isolated bridge service for every registered ACP
     },
     createRouter: (options) => { routerOptions = options; return {} },
     createClaimServer: ({ innerServer }) => innerServer,
-    createLaunchServer: ({ innerServer }) => innerServer,
-    createModelServer: ({ innerServer }) => innerServer,
-    createFinishServer: ({ innerServer }) => innerServer,
-    createWorkThreadServerFactory: ({ innerServer }) => innerServer
+    createModelServer: ({ innerServer }) => innerServer
   })
   assert.equal(created.length, 1)
   const piBridge = routerOptions.acpBridgeServer("pi")

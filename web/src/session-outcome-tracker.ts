@@ -66,11 +66,4 @@ export class SessionOutcomeTracker {
     const keep = new Set(scopes)
     for (const scope of [...this.scopes.keys()]) if (!keep.has(scope)) this.scopes.delete(scope)
   }
-
-  hasWork(scope: string): boolean {
-    const statuses = this.scopes.get(scope)
-    if (!statuses) return false
-    for (const trace of statuses.values()) if (WORKING.has(trace.type)) return true
-    return false
-  }
 }

@@ -60,16 +60,6 @@ export function detectBackends(options = {}) {
     .map((provider) => provider.id)
 }
 
-export function resolveBackend(args, detected = detectBackends()) {
-  const explicit = optionValue(args, "--backend")
-  if (explicit) return explicit
-  if (detected.length === 1) return detected[0]
-  if (detected.length > 1) {
-    throw new Error(`Multiple supported agent CLIs were found on PATH (${detected.join(", ")}). Re-run with --backend <${detected.join("|")}>.`)
-  }
-  throw new Error(`No supported agent CLI was found on PATH. Install/select one of: ${supportedBackendText()}, then re-run with --backend if needed.`)
-}
-
 /** Choose the startup shape; only OpenCode needs a bounded --version probe to select transport. */
 export function resolveLaunchPlan(args, detected = detectBackends()) {
   const explicit = optionValue(args, "--backend")

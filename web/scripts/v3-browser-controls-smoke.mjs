@@ -46,49 +46,13 @@ const fixtures = [
     id: "machine-a-controls",
     name: "Windows Workstation",
     port: 4411,
-    project: { id: "project-a-controls", machineId: "machine-a-controls", name: "harness-win", path: "C:\\work\\harness-win", kind: "git", configured: true },
-    conversation: {
-      id: "conversation-a-controls",
-      machineId: "machine-a-controls",
-      projectId: "project-a-controls",
-      project: { name: "harness-win", path: "C:\\work\\harness-win", kind: "git" },
-      title: "Audit Windows UI",
-      agentId: "pi",
-      prompt: "Audit the Windows UI",
-      model: null,
-      status: "completed",
-      workspace: { mode: "project", path: "C:\\work\\harness-win" },
-      run: null,
-      runs: [],
-      error: null,
-      finishedAt: null,
-      createdAt: now,
-      updatedAt: now
-    }
+    project: { id: "project-a-controls", machineId: "machine-a-controls", name: "harness-win", path: "C:\\work\\harness-win", kind: "git", configured: true }
   },
   {
     id: "machine-b-controls",
     name: "Linux Workstation",
     port: 4412,
-    project: { id: "project-b-controls", machineId: "machine-b-controls", name: "harness-linux", path: "/work/harness-linux", kind: "git", configured: true },
-    conversation: {
-      id: "conversation-b-controls",
-      machineId: "machine-b-controls",
-      projectId: "project-b-controls",
-      project: { name: "harness-linux", path: "/work/harness-linux", kind: "git" },
-      title: "Audit Linux UI",
-      agentId: "codex",
-      prompt: "Audit the Linux UI",
-      model: null,
-      status: "completed",
-      workspace: { mode: "project", path: "/work/harness-linux" },
-      run: null,
-      runs: [],
-      error: null,
-      finishedAt: null,
-      createdAt: now,
-      updatedAt: now
-    }
+    project: { id: "project-b-controls", machineId: "machine-b-controls", name: "harness-linux", path: "/work/harness-linux", kind: "git", configured: true }
   }
 ]
 
@@ -119,18 +83,6 @@ function fakeDaemon(fixture) {
     }
     if (request.method === "GET" && url.pathname === "/v1/projects") {
       json(response, 200, { projects: [fixture.project] })
-      return
-    }
-    if (request.method === "GET" && url.pathname === "/v1/work-threads") {
-      json(response, 200, { workThreads: [fixture.conversation] })
-      return
-    }
-    if (request.method === "GET" && url.pathname === "/v1/tasks") {
-      json(response, 200, { tasks: [fixture.conversation] })
-      return
-    }
-    if (request.method === "GET" && url.pathname === `/v1/work-threads/${fixture.conversation.id}`) {
-      json(response, 200, fixture.conversation)
       return
     }
     const model = /^\/v1\/agents\/([^/]+)\/models$/.exec(url.pathname)
@@ -197,18 +149,6 @@ async function insideViewport(page, locator, label) {
   assert.ok(box.x >= -1 && box.y >= -1, `${label}: starts outside viewport`)
   assert.ok(box.x + box.width <= viewport.width + 1, `${label}: clipped horizontally`)
   assert.ok(box.y + box.height <= viewport.height + 1, `${label}: clipped vertically`)
-}
-
-async function waitForDrawerSettled(page) {
-  await page.waitForFunction(() => {
-    const workspace = document.querySelector(".tdw-project-column")
-    const drawer = document.querySelector(".tdw-thread-column")
-    if (!workspace || !drawer) return false
-    const workspaceBox = workspace.getBoundingClientRect()
-    const drawerBox = drawer.getBoundingClientRect()
-    const style = getComputedStyle(drawer)
-    return drawerBox.left >= workspaceBox.right - 1 && Number(style.opacity) >= 0.999 && style.visibility === "visible"
-  })
 }
 
 async function noOverflow(page, label) {

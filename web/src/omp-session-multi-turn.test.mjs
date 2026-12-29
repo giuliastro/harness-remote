@@ -23,7 +23,7 @@ globalThis.localStorage ??= {
 }
 
 const { mergeLatestMessagePage } = await import('./message-pages.ts')
-const { buildWorkThreadTimeline } = await import('./work-thread-timeline.ts')
+const { buildConversationTimeline } = await import('./work-thread-timeline.ts')
 
 const SESSION = 'omp-1'
 const AGENTS = { omp: { label: 'Oh My Pi', backend: 'omp' } }
@@ -41,7 +41,7 @@ function assistant(id, { reasoning, tool, text }) {
 }
 
 /** A projected native Session: one Run per accepted prompt, exactly as the v3 adapter mints them. */
-function task(prompts, { status = 'completed', model = null } = {}) {
+function conversationFor(prompts, { status = 'completed', model = null } = {}) {
   const runs = prompts.map((prompt, index) => ({
     id: `native-session-v3:omp:${SESSION}:request:${index + 1}`,
     sequence: index + 1,
@@ -57,30 +57,28 @@ function task(prompts, { status = 'completed', model = null } = {}) {
   return {
     id: `native-session-v3:omp:${SESSION}`,
     machineId: 'machine',
-    projectId: 'native:/repo',
-    project: { name: 'repo', path: '/repo', kind: 'directory' },
     title: 'Session',
     agentId: 'omp',
-    prompt: prompts[0] ?? '',
+    initialPrompt: prompts[0] ?? '',
     model,
     status: status === 'running' ? 'running' : 'completed',
-    workspace: { mode: 'project', path: '/repo' },
-    run: runs[runs.length - 1] ?? null,
-    runs,
+    directory: '/repo',
+    currentTurn: runs[runs.length - 1] ?? null,
+    turns: runs,
     error: null,
     createdAt: new Date(1000).toISOString(),
     updatedAt: new Date(2000).toISOString()
   }
 }
 
-function assistantFor(timeline, task) {
-  const runID = task.run?.id
+function assistantFor(timeline, conversation) {
+  const runID = conversation.currentTurn?.id
   return timeline.find((message) => message.info.role === 'assistant' && message.taskdesk?.runId === runID) ?? null
 }
 
 /** The one the conversation reads to decide between "getting started" and the live Activity row. */
-function hasAssistantSignal(timeline, task) {
-  const message = assistantFor(timeline, task)
+function hasAssistantSignal(timeline, conversation) {
+  const message = assistantFor(timeline, conversation)
   return Boolean(message?.parts.some((part) => {
     if (part.type === 'tool') return true
     if (part.type === 'reasoning') return Boolean(part.text?.trim())
@@ -88,8 +86,8 @@ function hasAssistantSignal(timeline, task) {
   }))
 }
 
-function answerText(timeline, task) {
-  return (assistantFor(timeline, task)?.parts ?? [])
+function answerText(timeline, conversation) {
+  return (assistantFor(timeline, conversation)?.parts ?? [])
     .filter((part) => part.type === 'text')
     .map((part) => part.text)
     .join('')
@@ -103,21 +101,21 @@ test('five consecutive OMP turns each keep their own Activity and complete answe
     prompts.push(`Prompt ${turn}`)
     // Send: the turn's prompt is on the transcript, nothing has answered it yet.
     feed = mergeLatestMessagePage(feed, [...feed, user(`u${turn}`, `Prompt ${turn}`)])
-    const working = task(prompts, { status: 'running' })
-    let timeline = buildWorkThreadTimeline(working, { [SESSION]: feed }, AGENTS)
+    const working = conversationFor(prompts, { status: 'running' })
+    let timeline = buildConversationTimeline(working, { [SESSION]: feed }, AGENTS)
     assert.equal(hasAssistantSignal(timeline, working), false, `turn ${turn} starts with nothing from the agent yet`)
 
     // Reasoning arrives, then the tool, then the answer in two chunks - one message throughout.
     feed = mergeLatestMessagePage(feed, [...feed.slice(0, -1), feed.at(-1), assistant(`a${turn}`, { reasoning: `Thinking ${turn}` })])
-    timeline = buildWorkThreadTimeline(working, { [SESSION]: feed }, AGENTS)
+    timeline = buildConversationTimeline(working, { [SESSION]: feed }, AGENTS)
     assert.equal(hasAssistantSignal(timeline, working), true, `turn ${turn} must leave "getting started" as soon as it reasons`)
 
     feed = mergeLatestMessagePage(feed, [assistant(`a${turn}`, { reasoning: `Thinking ${turn}`, tool: 'read' })])
     feed = mergeLatestMessagePage(feed, [assistant(`a${turn}`, { reasoning: `Thinking ${turn}`, tool: 'read', text: `Answer ${turn} ` })])
     feed = mergeLatestMessagePage(feed, [assistant(`a${turn}`, { reasoning: `Thinking ${turn}`, tool: 'read', text: `Answer ${turn} part two` })])
 
-    const ready = task(prompts)
-    timeline = buildWorkThreadTimeline(ready, { [SESSION]: feed }, AGENTS)
+    const ready = conversationFor(prompts)
+    timeline = buildConversationTimeline(ready, { [SESSION]: feed }, AGENTS)
     assert.equal(answerText(timeline, ready), `Answer ${turn} part two`, `turn ${turn} must show its complete answer`)
     assert.ok(
       assistantFor(timeline, ready).parts.some((part) => part.type === 'tool'),
@@ -125,8 +123,8 @@ test('five consecutive OMP turns each keep their own Activity and complete answe
     )
   }
 
-  const settled = task(prompts)
-  const timeline = buildWorkThreadTimeline(settled, { [SESSION]: feed }, AGENTS)
+  const settled = conversationFor(prompts)
+  const timeline = buildConversationTimeline(settled, { [SESSION]: feed }, AGENTS)
   assert.deepEqual(
     timeline.filter((message) => message.info.role === 'user').map((message) => message.parts[0].text),
     prompts,
@@ -148,8 +146,8 @@ test('repeated identical prompts stay separate turns with their own answers', ()
     user('u2', 'Same question'),
     assistant('a2', { text: 'Second answer' })
   ]
-  const settled = task(['Same question', 'Same question'])
-  const timeline = buildWorkThreadTimeline(settled, { [SESSION]: feed }, AGENTS)
+  const settled = conversationFor(['Same question', 'Same question'])
+  const timeline = buildConversationTimeline(settled, { [SESSION]: feed }, AGENTS)
   assert.equal(answerText(timeline, settled), 'Second answer', 'the newest Run must bind to the newest turn')
   assert.deepEqual(
     timeline.filter((message) => message.info.role === 'assistant').map((message) => message.parts.map((part) => part.text)),
@@ -163,9 +161,9 @@ test('a complete reply is never replaced by a shorter one that arrives afterward
     [user('u1', 'Prompt 1'), assistant('a1', { text: 'Answer with its last words' })],
     [assistant('a1', { text: 'Answer with its' })]
   )
-  const settled = task(['Prompt 1'])
+  const settled = conversationFor(['Prompt 1'])
   assert.equal(
-    answerText(buildWorkThreadTimeline(settled, { [SESSION]: complete }, AGENTS), settled),
+    answerText(buildConversationTimeline(settled, { [SESSION]: complete }, AGENTS), settled),
     'Answer with its last words'
   )
 })
@@ -178,8 +176,8 @@ test('handing the same turn a second identity is what makes a live turn read as 
     [user('journal-u1', 'Prompt 1'), assistant('journal-a1', { text: 'Answer 1' })]
   )
   const feed = mergeLatestMessagePage(withDuplicate, [...withDuplicate, user('u2', 'Prompt 2')])
-  const working = task(['Prompt 1', 'Prompt 2'], { status: 'running' })
-  const timeline = buildWorkThreadTimeline(working, { [SESSION]: feed }, AGENTS)
+  const working = conversationFor(['Prompt 1', 'Prompt 2'], { status: 'running' })
+  const timeline = buildConversationTimeline(working, { [SESSION]: feed }, AGENTS)
   assert.equal(
     answerText(timeline, working),
     '',

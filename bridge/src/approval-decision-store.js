@@ -82,7 +82,6 @@ function normalizedRecord(value, machineID) {
  */
 export class ApprovalDecisionStore {
   #machineID
-  #stateDirectory
   #path
   #store
   #loading
@@ -91,7 +90,6 @@ export class ApprovalDecisionStore {
 
   constructor({ machineID, stateDirectory, limit = APPROVAL_DECISION_LIMIT }) {
     this.#machineID = machineID
-    this.#stateDirectory = stateDirectory
     this.#path = path.join(stateDirectory, "approval-decisions.json")
     this.#limit = Number.isInteger(limit) && limit > 0 ? limit : APPROVAL_DECISION_LIMIT
     this.#store = new JsonFileStore({ filePath: this.#path, stateDirectory })

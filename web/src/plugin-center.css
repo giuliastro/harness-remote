@@ -311,15 +311,6 @@
   min-width: 0;
 }
 
-.hr-plugin-eyebrow {
-  display: block;
-  color: var(--td3-muted);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: .07em;
-  text-transform: uppercase;
-}
-
 .hr-plugin-section h4 {
   margin: 2px 0 0;
   color: var(--td3-text);
@@ -1298,18 +1289,6 @@
 .hr-plugin-detail-section {
   display: grid;
   gap: 10px;
-}
-
-.hr-plugin-detail-section-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.hr-plugin-detail-section-head h3 {
-  margin: 2px 0 0;
-  font-size: 14px;
 }
 
 .hr-plugin-background-only {

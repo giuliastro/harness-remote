@@ -9,8 +9,6 @@ class MemoryStorage {
   clear() { this.#values.clear() }
 }
 
-const originalStorage = globalThis.localStorage
-const originalWindow = globalThis.window
 const storage = new MemoryStorage()
 globalThis.window ??= globalThis
 globalThis.localStorage = storage

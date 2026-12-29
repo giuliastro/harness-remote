@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { buildWorkThreadTimeline } from "./work-thread-timeline.ts"
+import { buildConversationTimeline } from "./work-thread-timeline.ts"
 
 function message(sessionID, id, role, created, text) {
   return {
@@ -9,19 +9,17 @@ function message(sessionID, id, role, created, text) {
   }
 }
 
-function baseTask(run) {
+function baseConversation(run) {
   return {
     id: "task-1",
     machineId: "machine-1",
-    projectId: "project-1",
-    project: { name: "Harness Remote", path: "/repo", kind: "git" },
     agentId: run.agentId,
-    prompt: run.prompt,
+    initialPrompt: run.prompt,
     model: run.model,
     status: "completed",
-    workspace: { mode: "worktree", path: "/repo-task" },
-    run,
-    runs: [run],
+    directory: "/repo-task",
+    currentTurn: run,
+    turns: [run],
     createdAt: run.startedAt,
     updatedAt: run.finishedAt
   }
@@ -47,7 +45,7 @@ test("a delayed assistant fragment remains inside the single logical assistant t
   }
   const start = Date.parse(run.startedAt)
   const late = Date.parse(run.finishedAt) + 45_000
-  const timeline = buildWorkThreadTimeline(baseTask(run), {
+  const timeline = buildConversationTimeline(baseConversation(run), {
     "session-omp": [
       message("session-omp", "user-1", "user", start + 1, run.prompt),
       message("session-omp", "assistant-1", "assistant", start + 20_000, "First part"),
@@ -75,7 +73,7 @@ test("an unrelated native-session turn is not silently absorbed into the Task", 
     startedAt: "2026-08-21T10:00:00.000Z",
     finishedAt: "2026-08-21T10:01:00.000Z"
   }
-  const timeline = buildWorkThreadTimeline(baseTask(run), {
+  const timeline = buildConversationTimeline(baseConversation(run), {
     "session-omp": [
       message("session-omp", "user-task", "user", 1, run.prompt),
       message("session-omp", "assistant-task", "assistant", 2, "Task answer"),

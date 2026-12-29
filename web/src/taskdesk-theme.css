@@ -20,17 +20,11 @@
   --td3-panel: #0b121d;
   --td3-panel-2: #0f1825;
   --td3-panel-3: #131e2e;
-  --td3-elevated: #0c1420;
-  --td3-inset: #070c13;
   --td3-control: #101927;
   --td3-control-hover: #152133;
   --td3-chrome: rgba(8, 14, 23, .9);
   --td3-chrome-strong: rgba(8, 14, 23, .92);
-  --td3-rail: rgba(7, 12, 20, .94);
-  --td3-rail-mobile: rgba(7, 12, 20, .96);
-  --td3-rail-soft: rgba(8, 14, 23, .54);
   --td3-veil: rgba(8, 14, 23, .58);
-  --td3-veil-soft: rgba(8, 14, 23, .42);
   --td3-card: rgba(12, 19, 31, .74);
   --td3-card-raised: linear-gradient(145deg, rgba(18, 29, 45, .82), rgba(10, 17, 28, .82));
   --td3-sunken: rgba(15, 24, 37, .65);
@@ -38,7 +32,6 @@
   --td3-sunken-soft: rgba(15, 24, 37, .55);
   --td3-field: rgba(15, 24, 37, .85);
   --td3-scrim: rgba(2, 6, 12, .76);
-  --td3-page-glow: radial-gradient(circle at 58% -20%, rgba(79, 124, 255, .11), transparent 35%);
 
   /* Text */
   --td3-text: #edf3fb;
@@ -47,8 +40,6 @@
   --td3-muted: #9aa8bc;
   --td3-muted-2: #8f9cb0;
   --td3-on-accent: #fff;
-  /* Foreground for a label sitting on --td3-blue-soft rather than on a solid accent fill. */
-  --td3-accent-on-soft: #fff;
 
   /* Borders */
   --td3-border: rgba(148, 163, 184, .13);
@@ -67,13 +58,11 @@
   --td3-blue-strong: #4166e0;
   --td3-blue-deep: #2f52c4;
   --td3-blue-text: #a9bcff;
-  --td3-blue-link: #8cacff;
   --td3-blue-soft: rgba(79, 124, 255, .14);
   --td3-blue-soft-2: rgba(79, 124, 255, .08);
   --td3-blue-border: rgba(79, 124, 255, .35);
   --td3-blue-border-soft: rgba(79, 124, 255, .24);
   --td3-focus: rgba(79, 124, 255, .62);
-  --td3-selection-wash: linear-gradient(90deg, rgba(79, 124, 255, .14), rgba(79, 124, 255, .035));
 
   /* Status */
   --td3-green: #4ade80;
@@ -87,12 +76,8 @@
   --td3-red-soft: rgba(239, 68, 68, .12);
   --td3-red-border: rgba(248, 113, 113, .26);
   --td3-attention-text: #fbd38d;
-  --td3-attention-soft: rgba(234, 88, 12, .14);
 
-  --td3-brand-mark: linear-gradient(145deg, rgba(63, 108, 228, .35), rgba(27, 50, 111, .45));
   --td3-shadow-panel: 0 28px 100px rgba(0, 0, 0, .5);
-  --td3-shadow-pane: -18px 0 50px rgba(0, 0, 0, .16);
-  --td3-shadow-startup: 0 18px 48px rgba(0, 0, 0, .12);
 }
 
 :root[data-theme="light"] {
@@ -100,17 +85,11 @@
   --td3-panel: #fff;
   --td3-panel-2: #f8fafd;
   --td3-panel-3: #edf1f7;
-  --td3-elevated: #fff;
-  --td3-inset: #f2f5fa;
   --td3-control: #fff;
   --td3-control-hover: #eff3fa;
   --td3-chrome: rgba(255, 255, 255, .92);
   --td3-chrome-strong: rgba(255, 255, 255, .96);
-  --td3-rail: rgba(255, 255, 255, .95);
-  --td3-rail-mobile: rgba(255, 255, 255, .97);
-  --td3-rail-soft: rgba(246, 248, 252, .9);
   --td3-veil: rgba(248, 250, 253, .92);
-  --td3-veil-soft: rgba(246, 249, 252, .8);
   --td3-card: #fff;
   --td3-card-raised: linear-gradient(145deg, #fff, #f5f8fc);
   --td3-sunken: #f7f9fd;
@@ -118,7 +97,6 @@
   --td3-sunken-soft: #f8fafd;
   --td3-field: #fff;
   --td3-scrim: rgba(15, 23, 42, .38);
-  --td3-page-glow: radial-gradient(circle at 58% -20%, rgba(47, 102, 245, .07), transparent 35%);
 
   /* The dark ramp is four steps of near-white. Light needs real separation between them or the
      secondary text reads as the same weight as the heading. */
@@ -128,7 +106,6 @@
   --td3-muted: #55617a;
   --td3-muted-2: #5f6b85;
   --td3-on-accent: #fff;
-  --td3-accent-on-soft: #1c47bd;
 
   --td3-border: rgba(15, 23, 42, .12);
   --td3-border-strong: rgba(15, 23, 42, .22);
@@ -142,13 +119,11 @@
   --td3-blue-strong: #2f66f5;
   --td3-blue-deep: #1e4fd0;
   --td3-blue-text: #1c47bd;
-  --td3-blue-link: #1e4fd0;
   --td3-blue-soft: rgba(47, 102, 245, .1);
   --td3-blue-soft-2: rgba(47, 102, 245, .06);
   --td3-blue-border: rgba(47, 102, 245, .34);
   --td3-blue-border-soft: rgba(47, 102, 245, .22);
   --td3-focus: rgba(47, 102, 245, .5);
-  --td3-selection-wash: linear-gradient(90deg, rgba(47, 102, 245, .12), rgba(47, 102, 245, .03));
 
   /* Status hues move to their readable-on-white variants rather than being tinted versions of the
      dark ones, which would fail contrast against a white card. */
@@ -163,13 +138,8 @@
   --td3-red-soft: rgba(197, 52, 52, .09);
   --td3-red-border: rgba(197, 52, 52, .28);
   --td3-attention-text: #92500a;
-  --td3-attention-soft: rgba(234, 88, 12, .1);
 
-  /* Darker than the accent so the white monogram on it clears 4.5:1. */
-  --td3-brand-mark: linear-gradient(145deg, #3a63d8, #2246a8);
   --td3-shadow-panel: 0 24px 70px rgba(15, 23, 42, .16);
-  --td3-shadow-pane: -18px 0 50px rgba(15, 23, 42, .06);
-  --td3-shadow-startup: 0 18px 48px rgba(15, 23, 42, .08);
 }
 
 .uw-button {

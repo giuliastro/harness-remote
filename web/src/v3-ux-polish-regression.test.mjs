@@ -7,7 +7,6 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (name) => fs.readFileSync(path.join(here, name), "utf8")
 const exists = (name) => fs.existsSync(path.join(here, name))
 
-const profiles = read("serverProfiles.ts")
 const main = read("main.tsx")
 const standalone = read("components/standalone-universal-workspace.tsx")
 const home = read("components/native-session-home-base.tsx")
@@ -24,9 +23,7 @@ const machineClient = read("machineClient.ts")
 const machineLiveRefresh = read("machine-live-refresh.ts")
 
 
-// Legacy profile defaults remain readable for 2.x compatibility, while 3.0 boots from machines.
-assert.match(profiles, /port: 4097/)
-assert.match(profiles, /username: "harness"/)
+// 3.0 boots from machines, not from the 2.x server profiles.
 assert.doesNotMatch(main, /loadServerProfiles/)
 assert.match(main, /loadWorkspaceMachines/)
 assert.match(main, /import "\.\/conversation-control-plane-overrides\.css"/)

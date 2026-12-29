@@ -8,8 +8,8 @@ const config = { backend: "claude", host: "127.0.0.1", port: 4914, username: "",
 const originalFetch = globalThis.fetch
 const originalWindow = globalThis.window
 const requests = [
-  () => api.sendPrompt(config, "claude-test", "Test prompt"),
-  () => taskClient.getWorkThread(config, "test-thread")
+  () => api.createSession(config, "Test session"),
+  () => taskClient.listAgentModels(config, "claude")
 ]
 const upstreamError = "Internal error: Network error. Please check your internet connection."
 

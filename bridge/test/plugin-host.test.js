@@ -188,7 +188,7 @@ test("plugin host detects an external Token Harness, auto-enables it and exposes
     assert.equal(exact.value, 123456)
     const routing = plugin.settings.sections.find((section) => section.id === "routing")
     assert.equal(routing.fields.find((field) => field.id === "routing.claude").value, true)
-    const stored = JSON.parse(await readFile(host.statePath, "utf8"))
+    const stored = JSON.parse(await readFile(host.paths.stateFile, "utf8"))
     assert.equal(stored.plugins["token-harness"].enabled, true)
     const opened = await host.runAction("token-harness", "open")
     assert.match(opened.message, /ready/)
@@ -244,7 +244,7 @@ test("plugin host persists settings, hides views while disabled and keeps an ext
     const log = await readFile(env.log, "utf8")
     assert.match(log, /plan --harness claude --provider none --agent-routing --json/)
     assert.match(log, /apply --plan plan-1 --yes --json/)
-    const stored = JSON.parse(await readFile(host.statePath, "utf8"))
+    const stored = JSON.parse(await readFile(host.paths.stateFile, "utf8"))
     assert.equal(stored.plugins["token-harness"].config.window, "30d")
 
     const disabled = await host.disable("token-harness")

@@ -136,6 +136,7 @@ Harness Remote tells you when a Session needs you, finishes or fails, without ke
 - **Android** keeps a connection to your paired machines while the app is in the background. Permission requests arrive with **Review request** and **Deny**: denying works from the notification, while allowing requires opening the Session and reviewing what it will run. The ongoing notification shows the connection state with a **Stop** action.
 - **Desktop** stays in the system tray when you close its window, so the embedded daemon and notifications keep running.
 - **Web** can show browser notifications too. Each device keeps its own notification settings.
+- A **completion sound** plays in the app when a turn you started there ends. Turn it off under **Settings → Notifications**.
 
 Everything runs between your devices and your own machines: no push service or account is involved.
 

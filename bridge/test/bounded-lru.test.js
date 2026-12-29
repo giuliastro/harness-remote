@@ -37,9 +37,6 @@ test("replacing and deleting entries keep the tracked weight exact", () => {
   assert.equal(cache.weight, 5)
   assert.equal(cache.delete("a"), true)
   assert.equal(cache.weight, 3)
-  cache.clear()
-  assert.equal(cache.weight, 0)
-  assert.equal(cache.size, 0)
 })
 
 test("protected active entries survive pressure while inactive entries are evicted", () => {

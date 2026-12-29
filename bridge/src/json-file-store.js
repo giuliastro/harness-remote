@@ -35,14 +35,6 @@ export class JsonFileStore {
     this.#warn = warn
   }
 
-  get path() {
-    return this.#filePath
-  }
-
-  get stateDirectory() {
-    return this.#stateDirectory
-  }
-
   serial(operation) {
     const next = this.#serialPromise.then(operation, operation)
     this.#serialPromise = next.catch(() => undefined)

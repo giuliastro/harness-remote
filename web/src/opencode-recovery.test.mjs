@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { buildWorkThreadTimeline } from "./work-thread-timeline.ts"
+import { buildConversationTimeline } from "./work-thread-timeline.ts"
 import { openCodeAssistantHasActivity, openCodeAssistantProvesTurnCompleted } from "./native-session-opencode-reconciliation.ts"
 
 function message(id, role, text, error) {
@@ -16,7 +16,7 @@ function message(id, role, text, error) {
   }
 }
 
-function task(status = "completed") {
+function conversation(status = "completed") {
   const run = {
     id: "run-1",
     sequence: 1,
@@ -33,15 +33,13 @@ function task(status = "completed") {
   return {
     id: "task-opencode",
     machineId: "machine-1",
-    projectId: "project-1",
-    project: { name: "Harness Remote", path: "/repo", kind: "git" },
     agentId: "opencode",
-    prompt: run.prompt,
+    initialPrompt: run.prompt,
     model: run.model,
     status,
-    workspace: { mode: "inplace", path: "/repo" },
-    run,
-    runs: [run],
+    directory: "/repo",
+    currentTurn: run,
+    turns: [run],
     createdAt: run.startedAt,
     updatedAt: run.finishedAt || run.startedAt
   }
@@ -144,7 +142,7 @@ test("OpenCode activity keeps empty assistant envelopes in the silent phase", ()
 })
 
 test("a later successful OpenCode assistant envelope clears an earlier interrupted attempt", () => {
-  const timeline = buildWorkThreadTimeline(task(), {
+  const timeline = buildConversationTimeline(conversation(), {
     "session-opencode": [
       message("u1", "user", "Explain the change"),
       message("a2", "assistant", undefined, "response interrupted"),
@@ -157,7 +155,7 @@ test("a later successful OpenCode assistant envelope clears an earlier interrupt
 })
 
 test("a genuinely terminal OpenCode interruption remains visible", () => {
-  const timeline = buildWorkThreadTimeline(task("failed"), {
+  const timeline = buildConversationTimeline(conversation("failed"), {
     "session-opencode": [
       message("u1", "user", "Explain the change"),
       message("a2", "assistant", undefined, "response interrupted")

@@ -7,7 +7,7 @@ import { agentLoadAfterRead, sessionPresentation, appendCursorPage, compareProje
 import { mergedAttentionSessionCount } from "./components/native-session-home-attention.tsx"
 import { canCreateNativeSession } from "./native-session-create.ts"
 import { secondarySessionReason } from "./session-library.ts"
-import { classifyNativeSessionAttention, sessionNeedsAttention } from "./native-session-attention.ts"
+import { classifyNativeSessionAttention } from "./native-session-attention.ts"
 
 const byID = (record) => record.id
 assert.equal(sameCursorPageLineage({ firstPageCursor: "page-2", nextCursor: "page-4" }, { firstPageCursor: "page-2", nextCursor: "page-4" }), true,
@@ -305,11 +305,9 @@ for (const type of ["rejected", "permission-denied", "forbidden", "fail_closed"]
 }
 for (const type of ["error", "failed", "needs-attention", "blocked", "disconnected", "offline"]) {
   assert.equal(classifyNativeSessionAttention({ status: { type } }).kind, "recoverable", `${type} must surface as recoverable attention`)
-  assert.equal(sessionNeedsAttention({ status: { type } }), true)
 }
 for (const type of ["completed", "done", "finished", "succeeded"]) {
   assert.equal(classifyNativeSessionAttention({ status: { type } }).kind, "informational", `${type} is informational rather than a request for action`)
-  assert.equal(sessionNeedsAttention({ status: { type } }), false)
 }
 for (const type of ["working", "waiting", "retry", "busy", "running", "in_progress", "ready", "something-new"]) {
   assert.equal(classifyNativeSessionAttention({ status: { type } }).kind, "none", `${type} must not be promoted into attention without evidence`)
@@ -365,7 +363,6 @@ assert.doesNotMatch(source, /sf\.harnessRetryingState/, "Retrying must not be sh
 assert.match(source, /sf\.harnessFailedState[\s\S]*<code>\{load\.error\}<\/code>/, "the harness connection box must show the launch error")
 assert.match(source, /machine\.config\.username,[\s\S]*machine\.config\.password/, "a corrected machine credential must invalidate the Session index")
 assert.match(source, /onRefreshCompleteRef\.current\?\.\(refreshToken\)/, "a requested Session refresh must settle only after its index read completes")
-assert.doesNotMatch(source, /discoverMachineNativeSessions/, "the recurring rail must not eagerly flatten every Session page")
 assert.match(source, /entry\.nextCursor[\s\S]*loadOlderSessions/, "older native Session pages must require an explicit user action")
 assert.match(source, /while \(cursor && !cancelled\)[\s\S]*records\.some\(matchesActiveFilters\)/, "active filters must scan later pages only until a matching older Session is cached")
 assert.match(source, /firstMatchingOlderPage\(entry\.olderProbePages \|\| \[\], matchesActiveFilters\)/, "the load-older button must require a cached older page that matches every active filter")

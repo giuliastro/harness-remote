@@ -26,7 +26,6 @@ function operationKey(agentID, sessionID, clientRequestId) {
  */
 export class SessionOperationLedger {
   #machineID
-  #stateDirectory
   #path
   #store
   #loading
@@ -35,7 +34,6 @@ export class SessionOperationLedger {
 
   constructor({ machineID, stateDirectory }) {
     this.#machineID = machineID
-    this.#stateDirectory = stateDirectory
     this.#path = path.join(stateDirectory, "session-operations.json")
     this.#store = new JsonFileStore({ filePath: this.#path, stateDirectory })
   }

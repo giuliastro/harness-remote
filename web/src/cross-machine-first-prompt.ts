@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp } from "@capacitor/core"
+import { armCompletionAudio, primeCompletionAudio } from "./completion-audio"
 import { desktopRequestResult, isDesktopPlatform } from "./desktopBridge"
 import type { NativeSessionSurfaceTarget } from "./native-session-discovery"
 import { authHeader, baseUrl, hasCredentials, routingHeaders } from "./serverConfig"
@@ -73,6 +74,7 @@ export async function sendCrossMachineFirstPrompt({
   const normalized = text.trim()
   if (!requestId) throw new Error("A durable cross-machine prompt request id is required.")
   if (!normalized) throw new Error("A text prompt is required")
+  primeCompletionAudio()
 
   const path = `/session/${encodeURIComponent(target.sessionID)}/prompt`
   const body = {
@@ -131,6 +133,7 @@ export async function sendCrossMachineFirstPrompt({
     }
   }
 
+  if (status === "accepted") armCompletionAudio(target.sessionID)
   return { status, clientRequestId: requestId }
 }
 

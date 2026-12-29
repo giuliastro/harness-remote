@@ -45,7 +45,6 @@ function normalizedTransferredContext(value) {
  */
 export class SessionLinkStore {
   #machineID
-  #stateDirectory
   #path
   #store
   #loading
@@ -53,7 +52,6 @@ export class SessionLinkStore {
 
   constructor({ machineID, stateDirectory }) {
     this.#machineID = machineID
-    this.#stateDirectory = stateDirectory
     this.#path = path.join(stateDirectory, "session-links.json")
     this.#store = new JsonFileStore({ filePath: this.#path, stateDirectory })
   }

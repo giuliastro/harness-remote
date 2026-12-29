@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp } from "@capacitor/core"
+import { cancelCompletionAudio } from "./completion-audio"
 import { desktopRequestResult, isDesktopPlatform } from "./desktopBridge"
 import type { NativeSessionSurfaceTarget } from "./native-session-discovery"
 import { authHeader, baseUrl, hasCredentials, routingHeaders } from "./serverConfig"
@@ -44,6 +45,8 @@ export async function stopNativeSession(
 ): Promise<{ status: NativeSessionStopStatus; clientRequestId: string }> {
   const token = operationToken.trim()
   if (!token) throw new Error("Cannot stop this Session without an active turn identity")
+  // Before the request: a status read can see the turn idle while the Stop is still in flight.
+  cancelCompletionAudio(target.sessionID)
 
   const clientRequestId = requestID()
   const path = `/session/${encodeURIComponent(target.sessionID)}/stop`

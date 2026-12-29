@@ -4,11 +4,12 @@ import { AGENT_EVENT_MULTIPLEX_PATH, parseRequestedAgents, serveAgentEventMultip
 import { ManagedEventFanout } from "./managed-event-fanout.js"
 import { inspectGitProjectIdentity } from "./project-identity.js"
 import { inspectGitProjectOutcome } from "./project-outcome.js"
-import { normalizeTaskModel } from "./task-model.js"
 
 const AGENT_ROUTE = /^\/v1\/agents\/([^/]+)(\/.*)?$/
-const TASK_WORKTREE_ROUTE = /^\/v1\/tasks\/([^/]+)\/worktree$/
-const MACHINE_ROUTES = new Set(["/v1/machine", "/global/machine", "/v1/projects", "/v1/project-identity", "/v1/project-outcome", "/v1/tasks", "/v1/diagnostics"])
+const MACHINE_ROUTES = new Set(["/v1/machine", "/global/machine", "/v1/projects", "/v1/project-identity", "/v1/project-outcome", "/v1/diagnostics"])
+// 2.x apps still call these. OpenCode forwards paths it does not know to its hosted web app, so routing
+// them by X-Harness-Backend like any other unknown path would send a Task prompt off this machine.
+const RETIRED_TASK_ROUTE = /^\/v1\/(?:tasks|work-threads)(?:\/|$)/
 const HOP_BY_HOP = new Set([
   "connection",
   "keep-alive",
@@ -53,16 +54,6 @@ function forwardResponseHeaders(upstream, response) {
 function internalAuthorization(host) {
   if (!host.username && !host.password) return undefined
   return `Basic ${Buffer.from(`${host.username ?? ""}:${host.password ?? ""}`).toString("base64")}`
-}
-
-async function readJSONBody(request) {
-  request.setEncoding("utf8")
-  let body = ""
-  for await (const chunk of request) {
-    body += chunk
-    if (body.length > 1_000_000) throw new Error("Request body is too large")
-  }
-  return body ? JSON.parse(body) : {}
 }
 
 function authenticateMachineRequest(request, response, config) {
@@ -203,11 +194,9 @@ export function createAgentRoutingServer({
   primaryAgentID,
   bridgeServer,
   acpBridgeServer,
-  taskStore,
   projectCatalog,
   projectIdentity = inspectGitProjectIdentity,
   projectOutcome = inspectGitProjectOutcome,
-  worktreeManager,
   diagnostics,
   createServer = http.createServer,
   proxyRequest = proxyManagedHttpRequest,
@@ -278,8 +267,13 @@ export function createAgentRoutingServer({
       return
     }
 
-    const worktreeMatch = TASK_WORKTREE_ROUTE.exec(requestURL.pathname)
-    if (MACHINE_ROUTES.has(requestURL.pathname) || worktreeMatch) {
+    if (RETIRED_TASK_ROUTE.test(requestURL.pathname)) {
+      if (!authenticateMachineRequest(request, response, config)) return
+      writeJSON(response, 410, { error: "Tasks were removed from Harness Remote. Update the app and start a Session instead." })
+      return
+    }
+
+    if (MACHINE_ROUTES.has(requestURL.pathname)) {
       if (!authenticateMachineRequest(request, response, config)) return
       try {
         if (request.method === "GET" && (requestURL.pathname === "/v1/machine" || requestURL.pathname === "/global/machine")) {
@@ -334,51 +328,7 @@ export function createAgentRoutingServer({
           writeJSON(response, 200, { projectId: project.id, outcome })
           return
         }
-        if (request.method === "GET" && requestURL.pathname === "/v1/tasks") {
-          writeJSON(response, 200, { tasks: await taskStore.list() })
-          return
-        }
-        if (request.method === "POST" && requestURL.pathname === "/v1/tasks") {
-          const body = await readJSONBody(request)
-          const projects = await projectCatalog()
-          const project = projects.find((candidate) => candidate.id === body.projectId)
-          if (!project) {
-            writeJSON(response, 404, { error: `Unknown project: ${body.projectId ?? "missing"}` })
-            return
-          }
-          const agentID = typeof body.agentId === "string" ? body.agentId : ""
-          if (!agentID || !daemon.registry.host(agentID)) {
-            writeJSON(response, 404, { error: `Unknown agent: ${agentID || "missing"}` })
-            return
-          }
-          const prompt = typeof body.prompt === "string" ? body.prompt.trim() : ""
-          if (!prompt) {
-            writeJSON(response, 400, { error: "A task prompt is required" })
-            return
-          }
-          const model = normalizeTaskModel(body.model)
-          writeJSON(response, 201, await taskStore.create({ project, agentId: agentID, prompt, model }))
-          return
-        }
-        if (request.method === "POST" && worktreeMatch) {
-          const taskID = decodeURIComponent(worktreeMatch[1])
-          const task = await taskStore.get(taskID)
-          if (!task) {
-            writeJSON(response, 404, { error: `Unknown task: ${taskID}` })
-            return
-          }
-          const workspace = await worktreeManager.prepare(task)
-          try {
-            const updated = await taskStore.setWorkspace(taskID, workspace)
-            writeJSON(response, 200, updated)
-          } catch (error) {
-            await worktreeManager.rollback(workspace)
-            throw error
-          }
-          return
-        }
-        const allow = worktreeMatch ? "POST, OPTIONS" : requestURL.pathname === "/v1/tasks" ? "GET, POST, OPTIONS" : "GET, OPTIONS"
-        response.writeHead(405, { Allow: allow })
+        response.writeHead(405, { Allow: "GET, OPTIONS" })
         response.end()
       } catch (error) {
         writeJSON(response, 500, { error: error instanceof Error ? error.message : String(error) })

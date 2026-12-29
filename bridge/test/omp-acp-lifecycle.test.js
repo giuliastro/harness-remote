@@ -247,7 +247,7 @@ test("continuing on the same model sends no model mutation, and a real change se
 })
 
 test("the reported model carries the reasoning variant the Session holds", async () => {
-  const { acp, service, cleanup } = await harness()
+  const { service, cleanup } = await harness()
   try {
     const sessionID = (await service.createSession({ directory: "/repo" })).id
     await service.setModel(sessionID, "openai/gpt-5.6", { configId: "thinking", value: "high" })

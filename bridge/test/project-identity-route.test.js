@@ -31,10 +31,8 @@ function serverWith({ projects, projectIdentity }) {
     config: { username: "", password: "", corsOrigins: [] },
     primaryAgentID: "codex",
     bridgeServer: new BridgeServer(),
-    taskStore: { async list() { return [] } },
     projectCatalog: async () => projects,
-    projectIdentity,
-    worktreeManager: {}
+    projectIdentity
   })
 }
 

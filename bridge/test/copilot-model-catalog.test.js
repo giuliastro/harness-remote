@@ -113,9 +113,9 @@ test("Copilot model catalog filters disabled entries and preserves native IDs an
     isFree: true,
     billingMultiplier: 0
   })
-  await catalog.validate({ providerID: "copilot", modelID: "gpt-4.1-native/id" })
-  await assert.rejects(catalog.validate({ providerID: "copilot", modelID: "invented" }), /no longer available/)
-  await assert.rejects(catalog.validate({ providerID: "copilot", modelID: "gpt-4.1-native/id", variant: "high" }), /no longer available/)
+  await catalog.resolve({ providerID: "copilot", modelID: "gpt-4.1-native/id" })
+  await assert.rejects(catalog.resolve({ providerID: "copilot", modelID: "invented" }), /no longer available/)
+  await assert.rejects(catalog.resolve({ providerID: "copilot", modelID: "gpt-4.1-native/id", variant: "high" }), /no longer available/)
   assert.deepEqual(await catalog.preloadState(), new Set())
   assert.equal(catalog.diagnostics().hiddenSessionCount, 0)
 })
@@ -166,8 +166,8 @@ test("an authenticated Auto-only Copilot account does not need a new login or in
   assert.deepEqual(models.map((model) => model.modelID), ["auto"])
   assert.equal(models[0].isDefault, true)
   assert.equal(models[0].isFree, undefined, "Auto pricing depends on the account; do not invent zero cost")
-  await catalog.validate({ providerID: "copilot", modelID: "auto" })
-  await assert.rejects(catalog.validate({ providerID: "copilot", modelID: "gpt-invented" }), /no longer available/)
+  await catalog.resolve({ providerID: "copilot", modelID: "auto" })
+  await assert.rejects(catalog.resolve({ providerID: "copilot", modelID: "gpt-invented" }), /no longer available/)
   assert.deepEqual(calls, ["models.list", "auth.getStatus"])
 })
 

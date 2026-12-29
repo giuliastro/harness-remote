@@ -325,6 +325,10 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E");
   }
 
+  :root[data-skin="compact"] .hr-mobile-settings-group > [data-icon="sound"]::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14'/%3E%3C/svg%3E");
+  }
+
   :root[data-skin="compact"] .hr-mobile-settings-group > [data-icon="reasoning"]::before {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z'/%3E%3C/svg%3E");
   }
@@ -994,26 +998,6 @@
       gap: 5px;
       padding: 0 8px !important;
     }
-  }
-
-  /* Search filters: harness on its own line (its own container), then Projects on a full line and
-     Sessions and states side by side, so no label is cut down to "Todas · P…". */
-  :root[data-skin="compact"] .hr-native-session-scopes:has(> :nth-child(3)) {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
-    grid-auto-flow: row !important;
-    gap: 6px !important;
-  }
-
-  :root[data-skin="compact"] .hr-native-session-scopes:has(> :nth-child(3)) > .hr-native-scope {
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    grid-column: auto !important;
-  }
-
-  :root[data-skin="compact"] .hr-native-session-scopes:has(> :nth-child(3)) > .hr-native-scope:first-child {
-    grid-column: 1 / -1 !important;
   }
 
   /* "+N" is a quiet chip of its own, spaced from the logos rather than stacked on them. Opening it

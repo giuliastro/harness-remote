@@ -303,15 +303,15 @@ test('desktop requests carry the profile scope the browser sends, and leave mach
   const agentRequest = await executeDesktopRequest(scoped, { path: '/echo/session' })
   assert.deepEqual(agentRequest.response.data, { url: '/v1/agents/pi/echo/session', backend: 'codex' })
 
-  // TaskDesk and machine discovery are answered by the daemon itself; scoping them to the
+  // Project and machine discovery are answered by the daemon itself; scoping them to the
   // profile's agent aims them at a bridge where those routes do not exist.
-  for (const path of ['/v1/machine', '/global/machine', '/v1/projects', '/v1/tasks', '/v1/tasks/abc/launch', '/v1/agents/omp/models']) {
+  for (const path of ['/v1/machine', '/global/machine', '/v1/projects', '/v1/agents/omp/models']) {
     const machineRequest = await executeDesktopRequest(scoped, { path })
     assert.equal(machineRequest.response.data.url, path, `${path} should reach the daemon unscoped`)
     assert.equal(machineRequest.response.data.backend, null, `${path} must not carry a backend routing override`)
   }
-  const withQuery = await executeDesktopRequest(scoped, { path: '/v1/tasks?limit=1' })
-  assert.equal(withQuery.response.data.url, '/v1/tasks?limit=1')
+  const withQuery = await executeDesktopRequest(scoped, { path: '/v1/projects?limit=1' })
+  assert.equal(withQuery.response.data.url, '/v1/projects?limit=1')
 
   // Nothing preflights a request from the main process, so an unscoped OpenCode profile still says
   // which harness it wants — which is what lets a daemon route it somewhere other than its primary.

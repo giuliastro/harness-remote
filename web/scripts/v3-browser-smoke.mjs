@@ -43,49 +43,13 @@ const fixtures = [
     id: "machine-windows-ui",
     name: "Windows Test",
     port: 4401,
-    project: { id: "project-windows", machineId: "machine-windows-ui", name: "alpha-win", path: "C:\\work\\alpha-win", kind: "git", configured: true },
-    conversation: {
-      id: "conversation-windows",
-      machineId: "machine-windows-ui",
-      projectId: "project-windows",
-      project: { name: "alpha-win", path: "C:\\work\\alpha-win", kind: "git" },
-      title: "Windows conversation",
-      agentId: "pi",
-      prompt: "Check the Windows project",
-      model: null,
-      status: "completed",
-      workspace: { mode: "project", path: "C:\\work\\alpha-win" },
-      run: null,
-      runs: [],
-      error: null,
-      finishedAt: null,
-      createdAt: now,
-      updatedAt: now
-    }
+    project: { id: "project-windows", machineId: "machine-windows-ui", name: "alpha-win", path: "C:\\work\\alpha-win", kind: "git", configured: true }
   },
   {
     id: "machine-linux-ui",
     name: "Linux Test",
     port: 4402,
-    project: { id: "project-linux", machineId: "machine-linux-ui", name: "beta-linux", path: "/work/beta-linux", kind: "git", configured: true },
-    conversation: {
-      id: "conversation-linux",
-      machineId: "machine-linux-ui",
-      projectId: "project-linux",
-      project: { name: "beta-linux", path: "/work/beta-linux", kind: "git" },
-      title: "Linux conversation",
-      agentId: "codex",
-      prompt: "Check the Linux project",
-      model: null,
-      status: "completed",
-      workspace: { mode: "project", path: "/work/beta-linux" },
-      run: null,
-      runs: [],
-      error: null,
-      finishedAt: null,
-      createdAt: now,
-      updatedAt: now
-    }
+    project: { id: "project-linux", machineId: "machine-linux-ui", name: "beta-linux", path: "/work/beta-linux", kind: "git", configured: true }
   }
 ]
 
@@ -118,16 +82,6 @@ function startFakeDaemon(fixture) {
     }
     if (url.pathname === "/v1/projects" && request.method === "GET") {
       writeJson(response, 200, { projects: [fixture.project] })
-      return
-    }
-    if ((url.pathname === "/v1/work-threads" || url.pathname === "/v1/tasks") && request.method === "GET") {
-      writeJson(response, 200, url.pathname === "/v1/work-threads"
-        ? { workThreads: [fixture.conversation] }
-        : { tasks: [fixture.conversation] })
-      return
-    }
-    if (url.pathname === `/v1/work-threads/${fixture.conversation.id}` && request.method === "GET") {
-      writeJson(response, 200, fixture.conversation)
       return
     }
     const modelMatch = /^\/v1\/agents\/([^/]+)\/models$/.exec(url.pathname)
@@ -215,16 +169,6 @@ async function boundingBoxInside(page, selector, label = selector) {
   assert.ok(box.y >= -1, `${label} starts above viewport: ${box.y}`)
   assert.ok(box.x + box.width <= viewport.width + 1, `${label} is clipped horizontally: ${box.x + box.width} > ${viewport.width}`)
   assert.ok(box.y + box.height <= viewport.height + 1, `${label} is clipped vertically: ${box.y + box.height} > ${viewport.height}`)
-}
-
-async function waitForDrawerSettled(page, selector) {
-  await page.waitForFunction((target) => {
-    const element = document.querySelector(target)
-    if (!element) return false
-    const box = element.getBoundingClientRect()
-    const style = getComputedStyle(element)
-    return box.x >= -1 && Number(style.opacity) >= 0.999 && style.visibility === "visible"
-  }, selector)
 }
 
 async function assertNoDocumentOverflow(page, label) {

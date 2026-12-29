@@ -190,9 +190,9 @@ test("listening evidence shows on an idle Session, and a bridge-owned turn still
   const listening = { type: "listening", background: 2, source: "claude-journal" }
   assert.deepEqual(overlayLiveStatus({ type: "idle" }, listening), listening)
   assert.deepEqual(overlayLiveStatus({ type: "busy" }, listening), { type: "busy" })
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "idle" }, SESSION, [], 0, NOW, listening), listening)
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "idle" }, SESSION, [], NOW, listening), listening)
   // A stale bridge busy flag with no prompt in flight falls back to what Claude itself reports.
-  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, SESSION, [], 0, NOW, listening), listening)
+  assert.deepEqual(corroborateClaudeSessionStatus({ type: "busy" }, SESSION, [], NOW, listening), listening)
 })
 
 test("a turn silent for QUIET_TURN_MS carries quietSince; a turn that is producing does not", () => {

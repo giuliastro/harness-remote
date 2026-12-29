@@ -90,6 +90,35 @@ test("machine discovery ignores backend routing hints and never enters a child h
   }
 })
 
+test("retired Task routes are answered by the daemon and never reach a harness", async () => {
+  const reached = []
+  const bridgeServer = new BridgeServer()
+  bridgeServer.on("request", (request, response) => { reached.push(`primary ${request.url}`); response.end() })
+  const server = routedServer({}, {
+    config: { username: "harness", password: "secret" },
+    bridgeServer,
+    proxyRequest: async ({ route, response }) => { reached.push(`opencode ${route.path}`); response.end() }
+  })
+  const port = await listen(server)
+  const request = (path, headers) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers, body: JSON.stringify({ prompt: "private" }) })
+  try {
+    for (const path of ["/v1/tasks", "/v1/tasks/t1/launch", "/v1/work-threads", "/v1/work-threads/t1/checkpoints/c1/restore"]) {
+      for (const routing of [{}, { "X-Harness-Backend": "opencode" }]) {
+        const response = await request(path, { Authorization: basic("harness", "secret"), ...routing })
+        assert.equal(response.status, 410, path)
+        assert.match((await response.json()).error, /Update the app/)
+      }
+    }
+    assert.equal((await request("/v1/tasks", { "X-Harness-Backend": "opencode" })).status, 401)
+    assert.deepEqual(reached, [])
+
+    await request("/v1/tasks-other", { Authorization: basic("harness", "secret"), "X-Harness-Backend": "opencode" })
+    assert.deepEqual(reached, ["opencode /v1/tasks-other"], "only the retired routes are held back")
+  } finally {
+    await close(server)
+  }
+})
+
 test("primary ACP agent prefix reuses the normalized bridge routes", async () => {
   const bridgeServer = new BridgeServer()
   bridgeServer.on("request", (request, response) => {

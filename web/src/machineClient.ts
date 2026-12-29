@@ -27,17 +27,6 @@ export type ApprovalDecisionIdentity = {
   directory: string
 }
 
-export type ApprovalDecisionRecord = ApprovalDecisionIdentity & {
-  type: "authorization-decision"
-  requestID: string
-  requestedAction: string
-  boundary: string[]
-  decision: "once" | "always" | "reject"
-  semantics: "one-shot" | "harness-reusable" | "denied"
-  decidedAt: string
-  explanation?: string
-}
-
 export type ApprovalDecisionInput = ApprovalDecisionIdentity & {
   requestID: string
   requestedAction: string
@@ -125,24 +114,6 @@ export function noMachineStatus(status: number | undefined): boolean {
 
 function unsupportedOptionalMachineMetadataStatus(status: number | undefined): boolean {
   return status === 404 || status === 405 || status === 501
-}
-
-function approvalDecisionRecords(value: unknown): ApprovalDecisionRecord[] {
-  const parsed = parseJSONValue(value, "approval decision")
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return []
-  const decisions = (parsed as { decisions?: unknown }).decisions
-  if (!Array.isArray(decisions)) return []
-  return decisions.filter((decision): decision is ApprovalDecisionRecord => Boolean(
-    decision
-      && typeof decision === "object"
-      && (decision as ApprovalDecisionRecord).type === "authorization-decision"
-      && typeof (decision as ApprovalDecisionRecord).machineID === "string"
-      && typeof (decision as ApprovalDecisionRecord).agentID === "string"
-      && typeof (decision as ApprovalDecisionRecord).sessionID === "string"
-      && typeof (decision as ApprovalDecisionRecord).requestID === "string"
-      && typeof (decision as ApprovalDecisionRecord).requestedAction === "string"
-      && ["once", "always", "reject"].includes((decision as ApprovalDecisionRecord).decision)
-  ))
 }
 
 async function discoverBrowserMachine(config: ServerConfig): Promise<MachineSnapshot | null> {
@@ -331,38 +302,6 @@ export async function recordApprovalDecision(config: ServerConfig, decision: App
   if (unsupportedOptionalMachineMetadataStatus(response.status)) return false
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return true
-}
-
-/** Read durable decision metadata from the machine so another client can explain prior choices. */
-export async function listApprovalDecisions(config: ServerConfig, identity: ApprovalDecisionIdentity): Promise<ApprovalDecisionRecord[]> {
-  const params = new URLSearchParams(identity)
-  const path = `/v1/approval-decisions?${params.toString()}`
-  if (isDesktopPlatform()) {
-    const result = await desktopRequestResult(config, { path })
-    if (!result.ok) {
-      if (result.error.code === "http" && unsupportedOptionalMachineMetadataStatus(result.error.status)) return []
-      throw new Error(result.error.message)
-    }
-    return approvalDecisionRecords(result.response.data)
-  }
-
-  const target = `${machineBaseUrl(config)}${path}`
-  if (Capacitor.isNativePlatform()) {
-    let response
-    try {
-      response = await CapacitorHttp.get({ url: target, headers: headers(config), connectTimeout: 12_000, readTimeout: 12_000 })
-    } catch { throw new Error(`Cannot reach ${config.host}:${config.port}.`) }
-    if (unsupportedOptionalMachineMetadataStatus(response.status)) return []
-    if (response.status >= 400) throw new Error(`HTTP ${response.status}`)
-    return approvalDecisionRecords(response.data)
-  }
-
-  let response: Response
-  try { response = await fetch(target, { headers: headers(config) }) }
-  catch { throw new Error(`Cannot reach ${config.host}:${config.port}.`) }
-  if (unsupportedOptionalMachineMetadataStatus(response.status)) return []
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return approvalDecisionRecords(await response.json())
 }
 
 /**
