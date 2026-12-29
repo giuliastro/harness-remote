@@ -311,9 +311,11 @@ export function spanMs(parts: MessagePart[]): number | undefined {
 /** Sub-second spans stay unlabelled: "0.4s" on every row is noise rather than information. */
 export function formatSpan(ms: number | undefined): string {
   if (ms === undefined || !Number.isFinite(ms) || ms < 1_000) return ""
-  if (ms < 60_000) return ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1000)
+  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`
+  const totalSeconds = Math.round(ms / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (!minutes) return `${totalSeconds}s`
   return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`
 }
 
