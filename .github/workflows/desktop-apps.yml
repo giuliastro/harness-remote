@@ -89,13 +89,6 @@ jobs:
       # Web regressions and bridge tests are required checks on every pull request into main, so a
       # commit that reaches this build has already passed them.
 
-      # The unit tests can only check the menu template the app builds, not that Electron accepts it.
-      # Boot Electron on the desktop runners that can exercise the native menu and read it back.
-      - name: Verify the application menu installs
-        if: runner.os == 'macOS' || runner.os == 'Windows'
-        run: npm run test:desktop:menu
-        working-directory: web
-
       - name: Build unsigned ${{ matrix.platform }} artifacts
         run: npm run ${{ matrix.script }}
         working-directory: web

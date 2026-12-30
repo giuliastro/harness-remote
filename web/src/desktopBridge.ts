@@ -5,8 +5,6 @@ import type {
   DesktopEventStatus,
   DesktopEventSubscriptionOptions,
   DesktopLocalRuntimeState,
-  DesktopMenuCommand,
-  DesktopMenuTemplate,
   DesktopNetworkSettingsState,
   DesktopNetworkSettingsUpdate,
   DesktopProfileInput,
@@ -26,9 +24,9 @@ import { MachineHttpError } from "./machine-request-error"
 import type { ServerConfig } from "./types"
 import { isSavedPasswordMarker } from "./workspaceMachines"
 
-export type DesktopPlatform = { isDesktop: true; os: string; usesNativeMenu?: boolean }
+export type DesktopPlatform = { isDesktop: true; os: string }
 export type DesktopBridgeAPI = {
-  readonly platform: Readonly<{ readonly isDesktop: true; readonly os: string; readonly usesNativeMenu?: boolean }>
+  readonly platform: Readonly<{ readonly isDesktop: true; readonly os: string }>
   replaceProfiles(profiles: DesktopProfileInput[], revision: number): Promise<DesktopProfileSyncResult>
   request(profileId: string, request: DesktopRequest): Promise<DesktopRequestResult>
   getLocalRuntimeState(): Promise<DesktopLocalRuntimeState>
@@ -50,8 +48,6 @@ export type DesktopBridgeAPI = {
   unsubscribeEvents(subscriptionId: string): Promise<void>
   notifyAttention(notification: DesktopAttentionNotification): Promise<void>
   onAttentionActivated(callback: (target: DesktopAttentionTarget) => void): () => void
-  onMenuCommand(callback: (command: DesktopMenuCommand) => void): () => void
-  setApplicationMenu(template: DesktopMenuTemplate): Promise<boolean>
 }
 declare global {
   interface Window {
@@ -312,20 +308,6 @@ export function notifyDesktopAttention(notification: DesktopAttentionNotificatio
 
 export function subscribeDesktopAttentionActivation(callback: (target: DesktopAttentionTarget) => void): () => void {
   return bridge()?.onAttentionActivated(callback) ?? (() => undefined)
-}
-
-export function subscribeDesktopMenuCommands(callback: (command: DesktopMenuCommand) => void): () => void {
-  return bridge()?.onMenuCommand(callback) ?? (() => undefined)
-}
-
-/** True only where the platform draws the menu itself, which today means macOS. Everywhere else,
- *  the browser, Windows and Linux, the app draws its own menu bar and binds its own accelerators. */
-export function desktopUsesNativeMenu(): boolean {
-  return desktopPlatform()?.usesNativeMenu === true
-}
-
-export function setDesktopApplicationMenu(template: DesktopMenuTemplate): void {
-  void bridge()?.setApplicationMenu(template).catch(() => undefined)
 }
 
 export async function desktopRequestResult(config: ServerConfig, request: DesktopRequest): Promise<DesktopRequestResult> {

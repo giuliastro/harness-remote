@@ -1,7 +1,7 @@
 name: Verify desktop runtime and application menu
 
 # Desktop runtime behavior is platform-sensitive: process lifecycle and packaging paths differ across
-# Windows, macOS and Linux, while macOS is also the platform that installs a native application menu.
+# Windows, macOS and Linux.
 # Keep this gate present on every PR that can reach main or the persistent integration branch so a
 # green merge decision never depends on whether a path filter happened to schedule desktop coverage.
 
@@ -131,10 +131,3 @@ jobs:
           test -f "$package" || { echo "Packaged desktop is missing bridge package metadata: $package" >&2; exit 1; }
           test -x "$electron" || { echo "Packaged desktop executable is missing or not executable: $electron" >&2; exit 1; }
           ELECTRON_RUN_AS_NODE=1 "$electron" "$daemon" --backend omp --help
-
-      # Boots Electron, installs the real menu and reads it back — the part the unit tests cannot
-      # reach, on the platform that actually shows it.
-      - name: Verify the application menu installs
-        if: runner.os == 'macOS'
-        run: npm run test:desktop:menu
-        working-directory: web

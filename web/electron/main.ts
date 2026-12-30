@@ -5,7 +5,6 @@ import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { desktopTranslator, networkPairingDialogs, projectFolderDialogs } from "./desktop-locale.js"
 import { executeConfigurationProbe } from "./configuration-probe.js"
-import { buildApplicationMenu } from "./app-menu.js"
 import { buildTrayMenu, shouldHideWindowOnClose } from "./desktop-tray.js"
 import { buildContextMenu } from "./context-menu.js"
 import { EmbeddedDaemonRuntime, EMBEDDED_DAEMON_HOST, EMBEDDED_DAEMON_LAN_HOST, EMBEDDED_DAEMON_PROFILE_ID, embeddedDaemonEntry, type EmbeddedDaemonExit } from "./embedded-daemon.js"
@@ -13,14 +12,14 @@ import { ActiveTurnSleepBlocker, readActiveAcpTurns } from "./active-turn-sleep-
 import { loadOrCreateEmbeddedDaemonAuth, type EmbeddedDaemonAuth } from "./embedded-daemon-auth.js"
 import { DesktopEventTransport } from "./event-transport.js"
 import { externalLinkUrl } from "./external-link.js"
-import { IPC_CHANNELS, parseDesktopAttentionNotification, parseDesktopMenuTemplate, type DesktopNetworkSettingsState, type DesktopProjectRootsState } from "./ipc-contract.js"
+import { IPC_CHANNELS, parseDesktopAttentionNotification, type DesktopNetworkSettingsState, type DesktopProjectRootsState } from "./ipc-contract.js"
 import { NetworkSettingsStore } from "./network-settings.js"
 import { DesktopProfileError, ProfileRegistry, type SecretCodec } from "./profile-registry.js"
 import { effectiveProjectRoots, ProjectRootsError, ProjectRootsStore, validateProjectRoots } from "./project-roots.js"
 import { executeDesktopRequest } from "./request-transport.js"
 import { resolveDesktopRuntimeEnvironment } from "./shell-path.js"
 import { checkForUpdate, type UpdateStatus } from "./update-check.js"
-import type { DesktopAttentionNotification, DesktopEventSubscriptionOptions, DesktopLocalRuntimeState, DesktopMenuCommand, DesktopRequest } from "./ipc-contract.js"
+import type { DesktopAttentionNotification, DesktopEventSubscriptionOptions, DesktopLocalRuntimeState, DesktopRequest } from "./ipc-contract.js"
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, restoredBounds as calculateRestoredBounds } from "./window-state.js"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const isDevelopment = !app.isPackaged
@@ -182,35 +181,6 @@ function projectRootsState(): DesktopProjectRootsState {
 
 function networkSettingsState(): DesktopNetworkSettingsState {
   return { ...networkSettings.get() }
-}
-
-/**
- * Only macOS gets a platform menu. Its menu bar lives outside the window, so the app has to put
- * something there — and if it does not, Electron leaves its own untranslated default sitting next to
- * the app's own menu bar. Windows and Linux would draw a second menu bar inside the window frame,
- * directly beneath the one the renderer already draws, which is why they keep the in-window one
- * alone. The renderer is told which of the two it is dealing with through `platform.usesNativeMenu`.
- */
-function applyApplicationMenu(template: unknown): boolean {
-  if (!isMac) return false
-  const parsed = parseDesktopMenuTemplate(template)
-  if (!parsed) return false
-  const sendCommand = (command: DesktopMenuCommand) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC_CHANNELS.menuCommand, command)
-  }
-  try {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(buildApplicationMenu(parsed, {
-      appName: app.getName(),
-      isMac,
-      onCommand: sendCommand
-    })))
-    return true
-  } catch {
-    // A template Electron refuses is not worth taking the window down for: keep whatever menu is
-    // already installed and carry on.
-    log("application menu could not be built")
-    return false
-  }
 }
 
 function activateAttention(notification: DesktopAttentionNotification): void {
@@ -528,10 +498,6 @@ function installIPC(): void {
     if (typeof subscriptionId !== "string") throw new Error("Subscription ID is invalid")
     eventTransport.unsubscribe(event.sender, subscriptionId)
   })
-  ipcMain.handle(IPC_CHANNELS.setMenu, async (event, template: unknown) => {
-    ensureTrustedSender(event)
-    return applyApplicationMenu(template)
-  })
   ipcMain.handle(IPC_CHANNELS.notifyAttention, async (event, notification: unknown) => {
     ensureTrustedSender(event)
     const parsed = parseDesktopAttentionNotification(notification)
@@ -582,11 +548,10 @@ async function start(): Promise<void> {
   // installed yet; the desktop app must still open so remote machines remain usable and the local
   // runtime can be retried later without an application restart.
   void ensureLocalRuntime()
-  // macOS keeps its menu: the app menu is where Cmd+Q lives and the Edit menu is what binds
-  // Cmd+C/V/X, so stripping it there costs the user the shortcuts they expect rather than just
-  // hiding chrome. The renderer replaces Electron's untranslated default with the real one as soon
-  // as it mounts. Windows and Linux draw an in-window menu bar underneath the app's own, which is
-  // one menu bar too many.
+  // macOS keeps Electron's default menu: the app menu is where Cmd+Q lives and the Edit menu is what
+  // binds Cmd+C/V/X, so stripping it there costs the user the shortcuts they expect rather than just
+  // hiding chrome. Windows and Linux would draw it as a menu bar inside the window, where the app has
+  // its own controls.
   if (!isDevelopment && !isMac) Menu.setApplicationMenu(null)
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   mainWindow = createWindow()
