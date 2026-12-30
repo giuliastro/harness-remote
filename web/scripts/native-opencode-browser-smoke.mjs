@@ -568,6 +568,12 @@ async function openSession(page, title) {
   }
 }
 
+// The shell opens before the transcript has been read. Wait for its last expected message before
+// counting, or a slow read is reported as a missing one. `first()` leaves duplicates to the count.
+async function waitForTranscript(page, lastMessage) {
+  await page.getByText(lastMessage, { exact: true }).first().waitFor({ state: "visible", timeout: 15_000 })
+}
+
 async function waitForReady(page) {
   await page.locator(".tdw-conversation-state.ready:visible").waitFor({ state: "visible", timeout: 12_000 })
   const composer = page.getByRole("textbox", { name: "Message OpenCode" })
@@ -635,6 +641,7 @@ async function assertExistingContract(browser, viewport, mobile) {
   await openSession(page, "OpenCode v3-first regression session")
   assert.equal(claimRequests, 0, "OpenCode open must never use ACP writer claim")
   assert.ok(modelCatalogReads > 0, "OpenCode model catalog must load through the mature controller")
+  await waitForTranscript(page, "OPENCODE-HISTORY-ASSISTANT-1")
   assert.equal(await page.getByText("OPENCODE-HISTORY-USER-1", { exact: true }).count(), 1)
   assert.equal(await page.getByText("OPENCODE-HISTORY-ASSISTANT-1", { exact: true }).count(), 1)
 
@@ -678,6 +685,7 @@ async function assertExistingContract(browser, viewport, mobile) {
   assert.equal(promptHttpBodies.length, promptsBeforeReload, "OpenCode reload must never emit a prompt")
   assert.equal(nativePromptDispatches, dispatchesBeforeReload, "OpenCode reload must never dispatch work")
   assert.equal(claimRequests, 0, "OpenCode reload must never use ACP writer claim")
+  await waitForTranscript(page, SUCCESS_REPLY)
   assert.equal(await page.getByText(SUCCESS_PROMPT, { exact: true }).count(), 1, "OpenCode reload duplicated the prompt")
   assert.equal(await page.getByText(SUCCESS_REPLY, { exact: true }).count(), 1, "OpenCode reload duplicated the reply")
 
@@ -808,6 +816,7 @@ async function assertCreateContract(browser, viewport, mobile) {
   await waitForReady(page)
   await page.reload({ waitUntil: "domcontentloaded" })
   await openSession(page, CREATE_TITLE)
+  await waitForTranscript(page, CREATE_REPLY)
   assert.equal(await page.getByText(CREATE_PROMPT, { exact: true }).count(), 1, "created OpenCode prompt disappeared or duplicated after reload")
   assert.equal(await page.getByText(CREATE_REPLY, { exact: true }).count(), 1, "created OpenCode reply disappeared or duplicated after reload")
   assert.equal(claimRequests, 0)

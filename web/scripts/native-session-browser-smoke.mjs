@@ -499,6 +499,12 @@ async function openSession(page, title) {
   assert.equal(await page.getByRole("button", { name: "Continue this Session" }).count(), 0, "Session open must never require a visible Continue unlock step")
 }
 
+// The shell opens before the transcript has been read. Wait for its last expected message before
+// counting, or a slow read is reported as a missing one. `first()` leaves duplicates to the count.
+async function waitForTranscript(page, lastMessage) {
+  await page.getByText(lastMessage, { exact: true }).first().waitFor({ state: "visible", timeout: 15_000 })
+}
+
 async function sendPrompt(page, text) {
   const composer = page.getByRole("textbox", { name: "Message PI" })
   await composer.fill(text)
@@ -574,6 +580,7 @@ async function assertExistingSessionContract(browser, viewport, mobile) {
   await waitFor(() => modelCatalogReads > 0, "the mature v3 controller to load the PI model catalog without claiming writer ownership")
   await waitFor(() => sseResponses.size > 0, "PI v3 live event connection")
 
+  await waitForTranscript(page, "PI-HISTORY-ASSISTANT-2")
   for (const marker of ["PI-HISTORY-USER-1", "PI-HISTORY-ASSISTANT-1", "PI-HISTORY-USER-2", "PI-HISTORY-ASSISTANT-2"]) {
     assert.equal(await page.getByText(marker, { exact: true }).count(), 1, `historical PI marker duplicated: ${marker}`)
   }
@@ -844,6 +851,7 @@ async function assertCreateSessionContract(browser, viewport, mobile) {
   await page.reload({ waitUntil: "domcontentloaded" })
   await openSession(page, CREATE_TITLE)
   assert.equal(claimCount, 0, "reopening the created Session must not claim merely to show its transcript")
+  await waitForTranscript(page, CREATE_REPLY)
   assert.equal(await page.getByText(CREATE_PROMPT, { exact: true }).count(), 1, "created Session prompt disappeared or duplicated after reopen")
   assert.equal(await page.getByText(CREATE_REPLY, { exact: true }).count(), 1, "created Session reply disappeared or duplicated after reopen")
 
