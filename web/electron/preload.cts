@@ -7,8 +7,6 @@ import type {
   DesktopEventStatus,
   DesktopEventSubscriptionOptions,
   DesktopLocalRuntimeState,
-  DesktopMenuCommand,
-  DesktopMenuTemplate,
   DesktopNetworkSettingsState,
   DesktopNetworkSettingsUpdate,
   DesktopProfileInput,
@@ -39,9 +37,7 @@ const IPC_CHANNELS = Object.freeze({
   openUpdate: "desktop:update:open",
   notifyAttention: "desktop:attention:notify",
   attentionActivated: "desktop:attention:activated",
-  event: "desktop:events:event",
-  menuCommand: "desktop:menu:command",
-  setMenu: "desktop:menu:set"
+  event: "desktop:events:event"
 })
 
 type EventCallbacks = {
@@ -50,7 +46,6 @@ type EventCallbacks = {
 }
 
 const callbacks = new Map<string, EventCallbacks>()
-const menuCallbacks = new Set<(command: DesktopMenuCommand) => void>()
 const attentionCallbacks = new Set<(target: DesktopAttentionTarget) => void>()
 ipcRenderer.on(IPC_CHANNELS.event, (_event: Electron.IpcRendererEvent, message: DesktopEventMessage) => {
   if (!message || typeof message.subscriptionId !== "string") return
@@ -59,19 +54,13 @@ ipcRenderer.on(IPC_CHANNELS.event, (_event: Electron.IpcRendererEvent, message: 
   if (message.kind === "event") callback.onEvent(message.event)
   else callback.onStatus?.(message.status)
 })
-ipcRenderer.on(IPC_CHANNELS.menuCommand, (_event: Electron.IpcRendererEvent, command: DesktopMenuCommand) => {
-  for (const callback of menuCallbacks) callback(command)
-})
 ipcRenderer.on(IPC_CHANNELS.attentionActivated, (_event: Electron.IpcRendererEvent, target: DesktopAttentionTarget) => {
   if (!target || typeof target.machineID !== "string" || typeof target.agentID !== "string" || typeof target.sessionID !== "string") return
   for (const callback of attentionCallbacks) callback(target)
 })
 
 const harnessDesktop = Object.freeze({
-  // `usesNativeMenu` is what tells the renderer to stop drawing its own menu bar and stop binding
-  // its own accelerators: on the platform that has a real menu, both would be duplicates, and a
-  // shortcut handled twice toggles a panel back to where it started.
-  platform: Object.freeze({ isDesktop: true, os: process.platform, usesNativeMenu: process.platform === "darwin" }),
+  platform: Object.freeze({ isDesktop: true, os: process.platform }),
   replaceProfiles(profiles: DesktopProfileInput[], revision: number): Promise<DesktopProfileSyncResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.replaceProfiles, profiles, revision)
   },
@@ -128,13 +117,6 @@ const harnessDesktop = Object.freeze({
   onAttentionActivated(callback: (target: DesktopAttentionTarget) => void): () => void {
     attentionCallbacks.add(callback)
     return () => attentionCallbacks.delete(callback)
-  },
-  onMenuCommand(callback: (command: DesktopMenuCommand) => void): () => void {
-    menuCallbacks.add(callback)
-    return () => menuCallbacks.delete(callback)
-  },
-  setApplicationMenu(template: DesktopMenuTemplate): Promise<boolean> {
-    return ipcRenderer.invoke(IPC_CHANNELS.setMenu, template)
   }
 })
 
