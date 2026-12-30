@@ -1402,16 +1402,18 @@ export function NativeSessionHome({
     }), [agentFilters, agentLoad, filter, filteredGroups, machineFilter, modelFilter, pinnedProjects, projectFilter, projectionForItem, query, recentsEnabled, sources, t, unseenKeys, probingOlderMachines])
 
   useEffect(() => {
-    if (!hasSessionFilters) {
-      setProbingOlderMachines(new Set())
-      return
-    }
-    let cancelled = false
-    const entries = [...pageCache.current.entries()].filter(([, entry]) =>
+    const entries = hasSessionFilters ? [...pageCache.current.entries()].filter(([, entry]) =>
       entry.nextCursor
       && (!machineFilter || entry.machine.id === machineFilter)
       && (agentFilters.length === 0 || agentFilters.some((filter) => matchesAgentFilter(filter, entry.agent.id, entry.agent.backend)))
-    )
+    ) : []
+    if (!entries.length) {
+      // Nothing to probe: keep the same empty set. A new one on every run re-rendered the rail, and
+      // while a click was clearing a finished mark that fed this effect again and froze the page.
+      setProbingOlderMachines((current) => current.size ? new Set() : current)
+      return
+    }
+    let cancelled = false
     setProbingOlderMachines(new Set(entries.map(([, entry]) => entry.machine.id)))
     void Promise.all(entries.map(async ([scope, entry]) => {
       let pages = entry.olderProbePages || []

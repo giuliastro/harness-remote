@@ -1,7 +1,7 @@
 import { api, type MessagePage } from "./api"
 import { probeNativeSessionContinuation } from "./native-session-continuation"
 import { lastNativeMessageModel } from "./native-session-model"
-import { openCodeAssistantHasActivity, openCodeAssistantProvesTurnCompleted } from "./native-session-opencode-reconciliation"
+import { openCodeAssistantHaltedByRejection, openCodeAssistantHasActivity, openCodeAssistantProvesTurnCompleted } from "./native-session-opencode-reconciliation"
 import type { NativeSessionSurfaceTarget } from "./native-session-discovery"
 import {
   loadPendingNativeSessionPrompt,
@@ -443,8 +443,10 @@ function reconcileOpenCodeTranscriptStatus(entry: NativeConversationEntry, page:
   const latestAssistant = latestOpenCodeAssistantForCurrentTurn(entry, page)
   if (!latestAssistant) return
   const completedByTranscript = openCodeAssistantProvesTurnCompleted(latestAssistant)
-  const terminalError = Boolean(latestAssistant.info.error)
-  if (!completedByTranscript && !terminalError) {
+  // A denied tool ends the turn without final text. Nothing else reports that: OpenCode drops idle
+  // Sessions from /session/status, so it is confirmed exactly like a provider error below.
+  const terminalStop = Boolean(latestAssistant.info.error) || openCodeAssistantHaltedByRejection(latestAssistant)
+  if (!completedByTranscript && !terminalStop) {
     // OpenCode creates an empty or reasoning-only assistant envelope before a durable final answer.
     // Neither is evidence that the user turn completed: keep the bounded recovery alive until final
     // text appears or native state proves the turn stopped without one.
@@ -457,7 +459,7 @@ function reconcileOpenCodeTranscriptStatus(entry: NativeConversationEntry, page:
     // but let the transcript supply the second observation when /session/status omits this Session.
     // A real busy status clears openCodeIdleObservedAt in refreshStatus(), so active retries cannot
     // be completed by this fallback while the status endpoint is actually reporting them.
-    if (!terminalError || !turnActive) return
+    if (!turnActive) return
     if (entry.openCodeIdleObservedAt === null) {
       entry.openCodeIdleObservedAt = now
       return
@@ -470,7 +472,7 @@ function reconcileOpenCodeTranscriptStatus(entry: NativeConversationEntry, page:
   entry.forcedStatus = null
   entry.error = null
   entry.openCodeIdleObservedAt = null
-  entry.openCodeRecoveryWatchUntil = terminalError ? now + OPENCODE_RECOVERY_WATCH_MS : 0
+  entry.openCodeRecoveryWatchUntil = completedByTranscript ? 0 : now + OPENCODE_RECOVERY_WATCH_MS
   const completedAt = Number(latestAssistant.info.time?.completed) || Number(latestAssistant.info.time?.created) || 0
   if (completedAt) entry.updatedAt = Math.max(entry.updatedAt, completedAt)
   if (conversationStatus(entry) !== priorStatus) notify(entry)
@@ -547,6 +549,11 @@ async function settleOpenCodeSilentTurn(entry: NativeConversationEntry, turnID: 
     // deliberately does not settle it: continue to native status so a stopped no-final turn becomes
     // an explicit failure instead of a false Ready state or a permanently wedged second Send.
     if (entry.forcedStatus !== "running") return
+    // Denied, but not confirmed yet: the next tail read settles it. It is not a missing response.
+    if (latestAssistant && openCodeAssistantHaltedByRejection(latestAssistant)) {
+      retry()
+      return
+    }
   } catch {
     // A transport read cannot prove that the native prompt failed. Keep a bounded retry alive.
     retry()
