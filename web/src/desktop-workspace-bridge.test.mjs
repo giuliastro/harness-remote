@@ -82,9 +82,7 @@ globalThis.window = {
       return () => {
         if (attentionActivation === callback) attentionActivation = undefined
       }
-    },
-    onMenuCommand() { return () => {} },
-    setApplicationMenu() { return Promise.resolve(true) }
+    }
   }
 }
 
