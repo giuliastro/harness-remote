@@ -137,7 +137,7 @@ function subagentThread(part: MessagePart): string {
   return typeof agentThreadId === "string" && typeof activityKind === "string" ? agentThreadId : ""
 }
 
-const SHELL_WRAPPER = /^\s*(?:"[^"\n]*?|[^\s"]*?)\b(?:pwsh|powershell|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:-(?:NoProfile|NoLogo|NonInteractive)\s+)*(?:-Command|-l?c|\/c)\s+([\s\S]+)$/i
+const SHELL_WRAPPER = /^\s*(?:"(?:[^"\n]*[\\/])?|(?:[^\s"]*[\\/])?)(?:pwsh|powershell|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:-(?:NoProfile|NoLogo|NonInteractive)\s+)*(?:-Command|-l?c|\/c)\s+([\s\S]+)$/i
 
 /** The command itself, without the shell a harness ran it through: that is the same on every row. */
 export function unwrapShell(command: string): string {

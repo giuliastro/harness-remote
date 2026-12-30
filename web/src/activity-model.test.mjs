@@ -164,6 +164,11 @@ test("a command is shown without the shell the harness ran it through", () => {
   assert.equal(unwrapShell("/bin/bash -lc 'npm test'"), "npm test")
   assert.equal(unwrapShell("bash scripts/run.sh -c 3"), "bash scripts/run.sh -c 3")
   assert.equal(unwrapShell("git push -c x"), "git push -c x")
+  assert.equal(unwrapShell("./build.sh -c Release"), "./build.sh -c Release", "a script is the command, not a shell around it")
+  assert.equal(unwrapShell("build.cmd /c Release"), "build.cmd /c Release")
+  assert.equal(unwrapShell('"C:\\my tools\\build.cmd" /c Release'), '"C:\\my tools\\build.cmd" /c Release')
+  assert.equal(unwrapShell("C:\\Windows\\System32\\cmd.exe /c dir"), "dir")
+  assert.equal(unwrapShell("sh -c 'a b'"), "a b")
 })
 
 test("Codex's MCP calls, permission reviews and subagent events are named for what they are", () => {
