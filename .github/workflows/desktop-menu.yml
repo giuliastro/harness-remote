@@ -1,4 +1,4 @@
-name: Verify desktop runtime and application menu
+name: Verify desktop runtime
 
 # Desktop runtime behavior is platform-sensitive: process lifecycle and packaging paths differ across
 # Windows, macOS and Linux.
