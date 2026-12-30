@@ -353,7 +353,6 @@ function startFakeDaemon() {
         ledger.set(ledgerKey, body)
         if (body.text === ERROR_PROMPT) appendErrorTurn(sessionID, body.text, requestId)
         else if (body.text === RECOVERY_PROMPT) appendSuccessTurn(sessionID, body.text, requestId, RECOVERY_REPLY)
-        else if (body.text === LOST_PROMPT) appendSuccessTurn(sessionID, body.text, requestId, LOST_REPLY)
         else if (body.text === DROPPED_RESPONSE_PROMPT) appendSuccessTurn(sessionID, body.text, requestId, DROPPED_RESPONSE_REPLY)
         else if (body.text === CREATE_PROMPT) {
           // Codex can report the turn idle before its rollout tail is readable. Reproduce that exact
@@ -363,7 +362,7 @@ function startFakeDaemon() {
           setTimeout(() => appendSuccessTurn(sessionID, body.text, requestId, CREATE_REPLY), 1_800)
         }
         else if (body.text === REOPEN_PROMPT) appendSuccessTurn(sessionID, body.text, requestId, REOPEN_REPLY)
-        else appendSuccessTurn(sessionID, body.text, requestId, SUCCESS_REPLY)
+        else if (body.text !== LOST_PROMPT) appendSuccessTurn(sessionID, body.text, requestId, SUCCESS_REPLY)
       }
 
       if (body.text === SUCCESS_PROMPT) {
@@ -372,10 +371,15 @@ function startFakeDaemon() {
         await new Promise((resolve) => setTimeout(resolve, 650))
       }
 
-      if (body.text === LOST_PROMPT && !uncertainDelivered) {
-        uncertainDelivered = true
-        json(response, 202, { status: "uncertain", clientRequestId: requestId })
-        return
+      if (body.text === LOST_PROMPT) {
+        if (!uncertainDelivered) {
+          uncertainDelivered = true
+          json(response, 202, { status: "uncertain", clientRequestId: requestId })
+          return
+        }
+        // Keep the turn out of the transcript until the retry is here. Once the app can read it,
+        // delivery is proven: it clears the composer, and typing the text again is a new message.
+        appendSuccessTurn(sessionID, body.text, requestId, LOST_REPLY)
       }
 
       json(response, 200, { status: "accepted", clientRequestId: requestId })
