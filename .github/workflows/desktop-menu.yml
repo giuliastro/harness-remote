@@ -1,4 +1,4 @@
-name: Verify desktop runtime and application menu
+name: Verify desktop runtime
 
 # Desktop runtime behavior is platform-sensitive: process lifecycle and packaging paths differ across
 # Windows, macOS and Linux.
@@ -131,3 +131,24 @@ jobs:
           test -f "$package" || { echo "Packaged desktop is missing bridge package metadata: $package" >&2; exit 1; }
           test -x "$electron" || { echo "Packaged desktop executable is missing or not executable: $electron" >&2; exit 1; }
           ELECTRON_RUN_AS_NODE=1 "$electron" "$daemon" --backend omp --help
+
+      # The checks above run the packaged binary as plain Node. This one starts it the way a user
+      # does, from the unpacked app each of those steps has just built.
+      - name: Verify the packaged app starts
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Windows) app="release/win-unpacked/Harness Remote.exe" ;;
+            macOS) app="$(find release -path '*/Harness Remote.app/Contents/MacOS/Harness Remote' -print -quit)" ;;
+            Linux) app="release/linux-unpacked/Harness Remote" ;;
+          esac
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Ubuntu blocks the unprivileged user namespaces Chromium's sandbox needs. Allow them
+            # rather than testing with the sandbox switched off.
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            xvfb-run -a node scripts/desktop-start-smoke.mjs "$app"
+          else
+            node scripts/desktop-start-smoke.mjs "$app"
+          fi
