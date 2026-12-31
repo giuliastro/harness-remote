@@ -35,13 +35,14 @@ export function openCodeAssistantProvesTurnCompleted(message: MessageEnvelope): 
 const HALTING_REJECTION = /The user rejected permission to use this specific tool call\.|The user dismissed this question/
 
 /**
- * A plain rejection halts the user turn on that tool step: OpenCode completes the envelope and never
- * writes final text. It is terminal-looking rather than proof, because `continue_loop_on_deny` makes
- * OpenCode carry on, so callers must still confirm it and let a later busy edge retract it.
+ * The turn looks stopped without final text: a provider error, or a plain rejection, which halts the
+ * turn on that tool step. Neither is proof, because OpenCode can retry a provider error and carry on
+ * after a denial (`continue_loop_on_deny`), so callers must confirm it and let a busy edge retract it.
  */
-export function openCodeAssistantHaltedByRejection(message: MessageEnvelope): boolean {
-  return message.info.role === "assistant"
-    && Boolean(message.info.time?.completed)
+export function openCodeAssistantLooksStopped(message: MessageEnvelope): boolean {
+  if (message.info.role !== "assistant") return false
+  if (message.info.error) return true
+  return Boolean(message.info.time?.completed)
     && message.parts.some((part) => part.type === "tool"
       && part.state?.status === "error"
       && HALTING_REJECTION.test(part.state.error ?? ""))

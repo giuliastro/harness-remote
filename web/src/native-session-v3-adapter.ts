@@ -1,7 +1,7 @@
 import { api, type MessagePage } from "./api"
 import { probeNativeSessionContinuation } from "./native-session-continuation"
 import { lastNativeMessageModel } from "./native-session-model"
-import { openCodeAssistantHaltedByRejection, openCodeAssistantHasActivity, openCodeAssistantProvesTurnCompleted } from "./native-session-opencode-reconciliation"
+import { openCodeAssistantHasActivity, openCodeAssistantLooksStopped, openCodeAssistantProvesTurnCompleted } from "./native-session-opencode-reconciliation"
 import type { NativeSessionSurfaceTarget } from "./native-session-discovery"
 import {
   loadPendingNativeSessionPrompt,
@@ -445,14 +445,12 @@ function reconcileOpenCodeTranscriptStatus(entry: NativeConversationEntry, page:
   const completedByTranscript = openCodeAssistantProvesTurnCompleted(latestAssistant)
   // A denied tool ends the turn without final text. Nothing else reports that: OpenCode drops idle
   // Sessions from /session/status, so it is confirmed exactly like a provider error below.
-  const terminalStop = Boolean(latestAssistant.info.error) || openCodeAssistantHaltedByRejection(latestAssistant)
-  if (!completedByTranscript && !terminalStop) {
+  if (!completedByTranscript && !openCodeAssistantLooksStopped(latestAssistant)) {
     // OpenCode creates an empty or reasoning-only assistant envelope before a durable final answer.
     // Neither is evidence that the user turn completed: keep the bounded recovery alive until final
     // text appears or native state proves the turn stopped without one.
     return
   }
-  clearOpenCodeSilentTurn(entry)
   if (!completedByTranscript) {
     // A provider/model error envelope is terminal-looking but not definitive on its first edge:
     // OpenCode may still automatically retry the same turn. Keep the exact #351 debounce semantics,
@@ -467,6 +465,9 @@ function reconcileOpenCodeTranscriptStatus(entry: NativeConversationEntry, page:
     if (now - entry.openCodeIdleObservedAt < OPENCODE_IDLE_CONFIRM_MS) return
   }
 
+  // Only a settled turn gives up its silent-turn recovery. An unconfirmed stop can still continue and
+  // then end without an answer, and nothing else would report that.
+  clearOpenCodeSilentTurn(entry)
   const priorStatus = conversationStatus(entry)
   entry.statusType = "idle"
   entry.forcedStatus = null
@@ -514,9 +515,17 @@ function clearOpenCodeSilentTurn(entry: NativeConversationEntry): void {
   entry.openCodeSilentTurn = null
 }
 
+function newestTurnID(entry: NativeConversationEntry): string | undefined {
+  const ordered = [...entry.turns.values()].sort((left, right) => left.created - right.created || left.id.localeCompare(right.id))
+  return ordered[ordered.length - 1]?.id
+}
+
 function armOpenCodeSilentTurnRecovery(entry: NativeConversationEntry, turnID: string): void {
   if (!usesOpenCodeLifecycle(entry.target.backend)) return
   clearOpenCodeSilentTurn(entry)
+  // Callers arm after a request. A view closed meanwhile already disposed this entry, and a timer
+  // armed now would keep reading the Session with nobody left to cancel it.
+  if (!entry.listeners.size) return
   const timer = setTimeout(() => {
     void settleOpenCodeSilentTurn(entry, turnID)
   }, OPENCODE_SILENT_TURN_GRACE_MS)
@@ -526,14 +535,10 @@ function armOpenCodeSilentTurnRecovery(entry: NativeConversationEntry, turnID: s
 async function settleOpenCodeSilentTurn(entry: NativeConversationEntry, turnID: string): Promise<void> {
   if (entry.openCodeSilentTurn?.id !== turnID) return
   entry.openCodeSilentTurn = null
-  const orderedTurns = [...entry.turns.values()].sort((left, right) => left.created - right.created || left.id.localeCompare(right.id))
-  const newestTurn = orderedTurns[orderedTurns.length - 1]
-  if (!usesOpenCodeLifecycle(entry.target.backend) || newestTurn?.id !== turnID) return
+  if (!usesOpenCodeLifecycle(entry.target.backend) || newestTurnID(entry) !== turnID) return
 
   const retry = () => {
-    const ordered = [...entry.turns.values()].sort((left, right) => left.created - right.created || left.id.localeCompare(right.id))
-    const newest = ordered[ordered.length - 1]
-    if (entry.forcedStatus === "running" && newest?.id === turnID) armOpenCodeSilentTurnRecovery(entry, turnID)
+    if (entry.forcedStatus === "running" && newestTurnID(entry) === turnID) armOpenCodeSilentTurnRecovery(entry, turnID)
   }
 
   let page: MessagePage
@@ -549,8 +554,8 @@ async function settleOpenCodeSilentTurn(entry: NativeConversationEntry, turnID: 
     // deliberately does not settle it: continue to native status so a stopped no-final turn becomes
     // an explicit failure instead of a false Ready state or a permanently wedged second Send.
     if (entry.forcedStatus !== "running") return
-    // Denied, but not confirmed yet: the next tail read settles it. It is not a missing response.
-    if (latestAssistant && openCodeAssistantHaltedByRejection(latestAssistant)) {
+    // Stopped, but not confirmed yet: the next tail read settles it. It is not a missing response.
+    if (latestAssistant && openCodeAssistantLooksStopped(latestAssistant)) {
       retry()
       return
     }
@@ -1035,6 +1040,9 @@ async function refreshStatus(entry: NativeConversationEntry): Promise<void> {
         if (openCodeRecoveryWatchActive && entry.forcedStatus !== "running") {
           entry.forcedStatus = "running"
           entry.openCodeRecoveryWatchUntil = 0
+          // Settling the turn dropped its recovery, and the continued turn can still end unanswered.
+          const turnID = newestTurnID(entry)
+          if (turnID) armOpenCodeSilentTurnRecovery(entry, turnID)
         }
         return
       }

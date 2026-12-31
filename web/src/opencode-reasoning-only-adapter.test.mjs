@@ -146,6 +146,47 @@ function bareAssistant(info) {
   }
 }
 
+/** A prompt OpenCode accepted, on a controlled clock. OpenCode omits an idle Session from its statuses. */
+async function acceptedTurn(t) {
+  storage.clear()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const native = { messages: [], statuses: {}, reads: 0 }
+  api.loadMessagePage = async () => {
+    native.reads += 1
+    return { messages: native.messages, hasMore: false }
+  }
+  api.listStatuses = async () => native.statuses
+  globalThis.fetch = async () => new Response(JSON.stringify({ status: 'accepted', clientRequestId: 'request-1' }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' }
+  })
+
+  const { controller, conversation, dispose } = registerNativeSessionV3Adapter(target(), () => {})
+  t.after(dispose)
+  await controller.loadMessagePage(CONFIG, SESSION_ID, DIRECTORY)
+  await controller.continueConversation(CONFIG, conversation.id, { prompt: PROMPT, model: MODEL })
+  return {
+    native,
+    dispose,
+    readTail: () => controller.loadMessagePage(CONFIG, SESSION_ID, DIRECTORY, undefined, 200, true),
+    refresh: () => controller.refreshConversation(CONFIG, conversation.id),
+    advance: async (ms) => {
+      t.mock.timers.tick(ms)
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+  }
+}
+
+const BUSY = { [SESSION_ID]: { type: 'busy' } }
+const NO_RESPONSE = /ended this request without a response/
+
+/** OpenCode carried on after the denial, then stopped on reasoning without an answer. */
+function continuedWithoutAnswer() {
+  const reasoning = reasoningOnlyAssistant()
+  reasoning.info.id = 'native-assistant-2'
+  return [userMessage(), rejectedAssistant(DENIED), reasoning]
+}
+
 const DENIED = 'The user rejected permission to use this specific tool call.'
 for (const { name, assistant, settles } of [
   { name: 'a denied tool', assistant: rejectedAssistant(DENIED), settles: true },
@@ -156,44 +197,99 @@ for (const { name, assistant, settles } of [
   { name: 'an ordinary tool failure', assistant: rejectedAssistant('command not found'), settles: false },
   { name: 'an empty assistant envelope', assistant: bareAssistant({}), settles: false }
 ]) {
-  test(`OpenCode turn after ${name} ${settles ? 'settles without an error' : 'keeps running'}`, async () => {
-    storage.clear()
-    let page = { messages: [], hasMore: false }
-    // OpenCode removes an idle Session from /session/status instead of reporting it idle.
-    let statuses = {}
-    api.loadMessagePage = async () => page
-    api.listStatuses = async () => statuses
-    globalThis.fetch = async () => new Response(JSON.stringify({ status: 'accepted', clientRequestId: 'request-1' }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' }
-    })
+  test(`OpenCode turn after ${name} ${settles ? 'settles without an error' : 'keeps running'}`, async (t) => {
+    const { native, readTail, refresh, advance } = await acceptedTurn(t)
+    native.messages = [userMessage(), assistant]
+    await readTail()
+    assert.equal((await refresh()).status, 'running', 'one observation is not enough: OpenCode may continue')
 
-    const registration = registerNativeSessionV3Adapter(target(), () => {})
-    const { controller, conversation } = registration
-    const readTail = () => controller.loadMessagePage(CONFIG, SESSION_ID, DIRECTORY, undefined, 200, true)
-    const refresh = () => controller.refreshConversation(CONFIG, conversation.id)
-    try {
-      await controller.loadMessagePage(CONFIG, SESSION_ID, DIRECTORY)
-      await controller.continueConversation(CONFIG, conversation.id, { prompt: PROMPT, model: MODEL })
+    await advance(850)
+    await readTail()
+    const confirmed = await refresh()
+    assert.equal(confirmed.status, settles ? 'completed' : 'running')
+    assert.equal(confirmed.error, null, 'a turn that stopped here is not a missing response')
 
-      page = { messages: [userMessage(), assistant], hasMore: false }
-      await readTail()
-      assert.equal((await refresh()).status, 'running', 'one observation is not enough: OpenCode may continue')
-
-      await new Promise((resolve) => setTimeout(resolve, 850))
-      await readTail()
-      const confirmed = await refresh()
-      assert.equal(confirmed.status, settles ? 'completed' : 'running')
-      assert.equal(confirmed.error, null, 'a turn that stopped here is not a missing response')
-
-      // OpenCode can carry on (continue_loop_on_deny, a provider retry), so a busy edge takes it back.
-      statuses = { [SESSION_ID]: { type: 'busy' } }
-      assert.equal((await refresh()).status, 'running')
-    } finally {
-      registration.dispose()
-    }
+    // OpenCode can carry on (continue_loop_on_deny, a provider retry), so a busy edge takes it back.
+    native.statuses = BUSY
+    assert.equal((await refresh()).status, 'running')
   })
 }
+
+test('a denial that OpenCode continues before it is confirmed still fails when no answer follows', async (t) => {
+  const { native, readTail, refresh, advance } = await acceptedTurn(t)
+  native.messages = [userMessage(), rejectedAssistant(DENIED)]
+  native.statuses = BUSY
+  await readTail()
+  assert.equal((await refresh()).status, 'running')
+
+  native.messages = continuedWithoutAnswer()
+  await advance(2_000)
+  await readTail()
+  native.statuses = {}
+  await advance(15_000)
+  const ended = await refresh()
+  assert.equal(ended.status, 'failed')
+  assert.match(ended.error.message, NO_RESPONSE)
+})
+
+test('a settled denial that OpenCode continues late still fails when no answer follows', async (t) => {
+  const { native, readTail, refresh, advance } = await acceptedTurn(t)
+  native.messages = [userMessage(), rejectedAssistant(DENIED)]
+  await readTail()
+  await advance(850)
+  await readTail()
+  assert.equal((await refresh()).status, 'completed')
+
+  native.statuses = BUSY
+  assert.equal((await refresh()).status, 'running')
+  native.messages = continuedWithoutAnswer()
+  await readTail()
+  native.statuses = {}
+  await advance(15_000)
+  const ended = await refresh()
+  assert.equal(ended.status, 'failed')
+  assert.match(ended.error.message, NO_RESPONSE)
+})
+
+for (const { name, assistant } of [
+  { name: 'a denial', assistant: rejectedAssistant(DENIED) },
+  { name: 'a provider error', assistant: bareAssistant({ error: { name: 'ProviderError', message: 'overloaded' } }) }
+]) {
+  test(`${name} first seen just before the silent-turn deadline is not a missing response`, async (t) => {
+    const { native, readTail, refresh, advance } = await acceptedTurn(t)
+    await advance(14_900)
+    native.messages = [userMessage(), assistant]
+    await readTail()
+    await advance(100)
+    const pending = await refresh()
+    assert.equal(pending.status, 'running')
+    assert.equal(pending.error, null)
+
+    await advance(750)
+    await readTail()
+    const settled = await refresh()
+    assert.equal(settled.status, 'completed')
+    assert.equal(settled.error, null)
+  })
+}
+
+test('a busy status that arrives after the Session closed does not start reading it again', async (t) => {
+  const { native, dispose, readTail, refresh, advance } = await acceptedTurn(t)
+  native.messages = [userMessage(), rejectedAssistant(DENIED)]
+  await readTail()
+  await advance(850)
+  await readTail()
+
+  let answer
+  api.listStatuses = () => new Promise((resolve) => { answer = resolve })
+  const inFlight = refresh()
+  dispose()
+  answer(BUSY)
+  await inFlight
+  const reads = native.reads
+  await advance(15_000)
+  assert.equal(native.reads, reads)
+})
 
 test('OpenCode idle + finish=stop + reasoning-only never becomes successful Ready', async () => {
   storage.clear()
