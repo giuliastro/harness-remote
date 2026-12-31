@@ -52,6 +52,7 @@ let modelCatalogReads
 let promptHttpBodies
 let nativePromptDispatches
 let uncertainDelivered
+let lostTurnsWritten
 let machineProbeFailuresRemaining
 let ledger
 let clock
@@ -77,6 +78,7 @@ function resetFakeState() {
   promptHttpBodies = []
   nativePromptDispatches = 0
   uncertainDelivered = false
+  lostTurnsWritten = new Set()
   machineProbeFailuresRemaining = 0
   ledger = new Map()
   clock = 10_000
@@ -379,7 +381,11 @@ function startFakeDaemon() {
         }
         // Keep the turn out of the transcript until the retry is here. Once the app can read it,
         // delivery is proven: it clears the composer, and typing the text again is a new message.
-        appendSuccessTurn(sessionID, body.text, requestId, LOST_REPLY)
+        // Written once per request, like the ledger, so further retries add nothing.
+        if (!lostTurnsWritten.has(ledgerKey)) {
+          lostTurnsWritten.add(ledgerKey)
+          appendSuccessTurn(sessionID, body.text, requestId, LOST_REPLY)
+        }
       }
 
       json(response, 200, { status: "accepted", clientRequestId: requestId })
