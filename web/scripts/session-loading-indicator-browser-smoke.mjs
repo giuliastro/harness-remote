@@ -184,6 +184,7 @@ async function run(browser, viewport, tag) {
     }]))
   }, { key: STORAGE_KEY, port: DAEMON_PORT })
   await page.clock.install()
+  const fastRead = page.waitForResponse((response) => response.request().method() === "GET" && response.url().includes("/v1/agents/claude/experimental/session"))
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
   const now = () => page.evaluate(() => Date.now())
   const opened = await now()
@@ -203,6 +204,8 @@ async function run(browser, viewport, tag) {
   // A lone machine has no heading in the rail, so the Session count is read from the "All" tab.
   const allCount = page.locator('.hr-native-session-filters button[aria-keyshortcuts="1"] b')
   const sessionCount = async () => (await allCount.count()) ? (await allCount.first().innerText({ timeout: 1_000 })).trim() : ""
+  // Moving the clock before the fast harness has answered would run out its 8 s budget too.
+  await (await fastRead).finished()
   await waitFor(page, async () => (await sessionCount()) === "1", "the fast harness Session counted")
   assert.match(await retryRow.innerText(), /Starting…/)
   assert.equal(/Retrying…/.test(await retryRow.innerText()), false)

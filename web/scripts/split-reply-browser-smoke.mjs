@@ -11,8 +11,9 @@ const DAEMON_PORT = 4443
 const APP_ORIGIN = `http://127.0.0.1:${PREVIEW_PORT}`
 const SESSION_ID = "split-session"
 const TITLE = "Split reply Session"
+// Only the split form carries this text, so seeing it proves the page has drawn that form.
+const SPLIT_MARKER = "SPLIT-FORM-DRAWN"
 let split = false
-let splitReads = 0
 
 const prompt = { info: { id: "p1", role: "user", sessionID: SESSION_ID, time: { created: 1_000 } }, parts: [{ id: "p1:text:0", type: "text", text: "Attendi 10 secondi poi rispondi OK" }] }
 const tool = { id: "0e8a9276:tool:1", type: "tool", tool: "web_fetch", callID: "c1", state: { status: "completed", input: {}, output: "done", title: "web fetch" } }
@@ -20,7 +21,7 @@ const reasoning = { id: "0e8a9276:reasoning:0", type: "reasoning", text: "Wait t
 const merged = () => [prompt, { info: { id: "0e8a9276", role: "assistant", sessionID: SESSION_ID, time: { created: 1_001, completed: 1_012 } }, parts: [reasoning, tool, { id: "7082d780:text:1", type: "text", text: "SPLIT-REPLY-OK" }] }]
 const separate = () => [prompt,
   { info: { id: "0e8a9276", role: "assistant", sessionID: SESSION_ID, time: { created: 1_001, completed: 1_011 } }, parts: [reasoning, tool] },
-  { info: { id: "7082d780", role: "assistant", sessionID: SESSION_ID, time: { created: 1_011, completed: 1_012 } }, parts: [{ id: "7082d780:text:1", type: "text", text: "SPLIT-REPLY-OK" }] }]
+  { info: { id: "7082d780", role: "assistant", sessionID: SESSION_ID, time: { created: 1_011, completed: 1_012 } }, parts: [{ id: "7082d780:text:1", type: "text", text: "SPLIT-REPLY-OK" }, { id: "7082d780:text:2", type: "text", text: SPLIT_MARKER }] }]
 
 const cors = (request) => ({ "Access-Control-Allow-Origin": APP_ORIGIN, "Access-Control-Allow-Headers": request.headers["access-control-request-headers"] || "Authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": "X-Has-More, X-Next-Cursor, X-Session-Model" })
 const server = http.createServer((request, response) => {
@@ -31,10 +32,7 @@ const server = http.createServer((request, response) => {
   if (url.pathname === "/v1/projects") return json({ projects: [] })
   if (url.pathname === "/v1/agents/deepseek/experimental/session") return json([{ id: SESSION_ID, title: TITLE, directory: "/w", time: { created: 1_000, updated: 3_000 } }])
   if (url.pathname === "/v1/agents/deepseek/session/status") return json({ [SESSION_ID]: { type: "idle" } })
-  if (url.pathname === `/v1/agents/deepseek/session/${SESSION_ID}/message`) {
-    if (split) splitReads += 1
-    return json(split ? separate() : merged(), { "X-Has-More": "0" })
-  }
+  if (url.pathname === `/v1/agents/deepseek/session/${SESSION_ID}/message`) return json(split ? separate() : merged(), { "X-Has-More": "0" })
   if (url.pathname.includes("/global/event")) { response.writeHead(200, { ...cors(request), "Content-Type": "text/event-stream" }); response.write(": connected\n\n"); return }
   if (url.pathname.includes("/question") || url.pathname.includes("/permission")) return json([])
   if (url.pathname.endsWith("/capabilities") || url.pathname.endsWith("/models")) return json(url.pathname.endsWith("/models") ? { models: [], stale: false } : { attachments: false, commands: false })
@@ -56,7 +54,7 @@ try {
   split = true
   // The open Session re-reads on its periodic reconcile; give it time to pick up the split form.
   await advanceClock(page, 35_000)
-  assert.ok(splitReads > 0, "the open Session must have read the split form")
+  await page.getByText(SPLIT_MARKER, { exact: true }).waitFor({ timeout: 20_000 })
   assert.equal(await page.getByText("SPLIT-REPLY-OK", { exact: true }).count(), 1, "the split form must not draw the reply a second time")
   console.log("split reply browser smoke passed")
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
