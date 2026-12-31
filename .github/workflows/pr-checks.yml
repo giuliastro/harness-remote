@@ -55,12 +55,20 @@ jobs:
         working-directory: bridge
 
   bridge-platforms:
+    # The names are required status checks, so they stay as they are whatever the runner is.
     name: Bridge tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          # GitHub is short of Apple silicon runners: since late December 2026 many macos-latest jobs
+          # were cancelled after 15 minutes without starting. These tests are plain Node, so they run
+          # on the Intel image of the same macOS version. Go back to macos-latest once it is reliable.
+          - os: macos-latest
+            runner: macos-26-intel
+          - os: windows-latest
+            runner: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
