@@ -13,8 +13,8 @@ name: PR checks
 permissions:
   contents: read
 
-# A pull request that is pushed to twice in a minute does not need the first Android build to
-# finish: it takes the longest and its APK is already stale.
+# A pull request that is pushed to twice in a minute does not need the first run to finish: its
+# results and its APK are already stale.
 concurrency:
   group: pr-checks-${{ github.ref }}
   cancel-in-progress: true
@@ -55,12 +55,20 @@ jobs:
         working-directory: bridge
 
   bridge-platforms:
+    # The names are required status checks, so they stay as they are whatever the runner is.
     name: Bridge tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          # GitHub is short of Apple silicon runners: since late December 2026 many macos-latest jobs
+          # were cancelled after 15 minutes without starting. These tests are plain Node, so they run
+          # on the Intel image of the same macOS version. Go back to macos-latest once it is reliable.
+          - os: macos-latest
+            runner: macos-26-intel
+          - os: windows-latest
+            runner: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -78,11 +86,43 @@ jobs:
   # whether real browser state produces duplicate turns. The browser gate therefore drives the
   # production build and waits on explicit product/UI state; persistent live event streams are not
   # treated as page-readiness signals.
-  browser-smoke:
-    name: Chromium product smoke
-    needs: tests
+  #
+  # Each group runs its scripts in order on its own runner, because several scripts share fixed ports.
+  # Groups are balanced by measured time, under two minutes each: put a new script in the shortest one.
+  browser-smoke-groups:
+    name: Chromium smoke (group ${{ matrix.group }})
     # Playwright 1.55 ships no Chromium for Ubuntu 26.04, which ubuntu-latest became on 2026-11-26.
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: 1
+            scripts: |
+              node scripts/native-opencode-browser-smoke.mjs
+          - group: 2
+            scripts: |
+              node scripts/native-session-browser-smoke.mjs
+              node scripts/native-opencode-permission-regression-smoke.mjs
+          - group: 3
+            scripts: |
+              node scripts/v3-browser-smoke.mjs
+              node scripts/native-session-navigation-smoke.mjs
+              node scripts/native-claude-browser-smoke.mjs
+              node scripts/native-session-reconnect-smoke.mjs
+              node scripts/native-opencode-real-regression-smoke.mjs
+              node scripts/native-opencode-rail-state-smoke.mjs
+              node scripts/native-opencode-retry-error-smoke.mjs
+              node scripts/native-opencode-unmounted-durable-smoke.mjs
+              node scripts/native-opencode-multiturn-stress-smoke.mjs
+              node scripts/native-session-model-switch-smoke.mjs
+              node scripts/native-session-outcome-browser-smoke.mjs
+              node scripts/cross-machine-continuation-browser-smoke.mjs
+              node scripts/open-session-stalled-read-browser-smoke.mjs
+              node scripts/session-outcome-notification-browser-smoke.mjs
+              node scripts/split-reply-browser-smoke.mjs
+              node scripts/session-loading-indicator-browser-smoke.mjs
+              node scripts/v3-browser-controls-smoke.mjs
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -108,57 +148,17 @@ jobs:
         run: npm install --no-save playwright@1.55.0
         working-directory: web
 
+      # The smokes run headless. The runner image ships Chrome, so the system libraries are there.
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --only-shell chromium
         working-directory: web
 
-      - name: Run portrait landscape and multi-machine smoke
-        run: node scripts/v3-browser-smoke.mjs
-        working-directory: web
-
-      - name: Run native Session transcript and composer smoke
-        run: |
-          node scripts/native-session-navigation-smoke.mjs
-          node scripts/native-claude-browser-smoke.mjs
-          node scripts/native-session-reconnect-smoke.mjs
-          node scripts/native-session-browser-smoke.mjs
-          node scripts/native-opencode-browser-smoke.mjs
-          node scripts/native-opencode-real-regression-smoke.mjs
-          node scripts/native-opencode-permission-regression-smoke.mjs
-          node scripts/native-opencode-rail-state-smoke.mjs
-          node scripts/native-opencode-retry-error-smoke.mjs
-          node scripts/native-opencode-unmounted-durable-smoke.mjs
-          node scripts/native-opencode-multiturn-stress-smoke.mjs
-          node scripts/native-session-model-switch-smoke.mjs
-          node scripts/native-session-outcome-browser-smoke.mjs
-        working-directory: web
-
-      - name: Run cross-machine continuation safety smoke
-        run: node scripts/cross-machine-continuation-browser-smoke.mjs
-        working-directory: web
-
-      - name: Run open Session stalled read and cross-client turn smoke
-        run: node scripts/open-session-stalled-read-browser-smoke.mjs
-        working-directory: web
-
-      - name: Run web Session notification smoke
-        run: node scripts/session-outcome-notification-browser-smoke.mjs
-        working-directory: web
-
-      - name: Run split DeepSeek reply smoke
-        run: node scripts/split-reply-browser-smoke.mjs
-        working-directory: web
-
-      - name: Run per-harness Session loading indicator smoke
-        run: node scripts/session-loading-indicator-browser-smoke.mjs
-        working-directory: web
-
-      - name: Run complete controls and screenshot smoke
-        run: node scripts/v3-browser-controls-smoke.mjs
+      - name: Run browser smokes
+        run: ${{ matrix.scripts }}
         working-directory: web
 
       - name: Upload browser audit screenshots
-        if: always()
+        if: always() && contains(matrix.scripts, 'v3-browser-controls-smoke')
         uses: actions/upload-artifact@v7
         with:
           name: v3-browser-audit-${{ github.event.pull_request.head.sha || github.sha }}
@@ -166,9 +166,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The required status check for all the groups above. always() matters: GitHub counts a skipped job
+  # as passed, so without it a failed group would leave this check green.
+  browser-smoke:
+    name: Chromium product smoke
+    if: always()
+    needs: browser-smoke-groups
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every smoke group to pass
+        run: test "${{ needs.browser-smoke-groups.result }}" = success
+
   apk:
     name: Debug APK
-    needs: [tests, bridge-platforms, browser-smoke]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

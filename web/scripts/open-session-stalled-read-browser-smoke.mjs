@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import { spawn } from "node:child_process"
 import { chromium } from "playwright"
+import { advanceClock } from "./advance-clock.mjs"
 
 /*
  * Production-browser regression: an open Session keeps updating after one transcript read stalls.
@@ -173,6 +174,7 @@ try {
       config: { backend: "claude", host: "127.0.0.1", port, username: "harness", password: "testpw" }
     }]))
   }, { key: STORAGE_KEY, port: DAEMON_PORT })
+  await page.clock.install()
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
   await page.getByRole("button", { name: new RegExp(TITLE) }).first().click()
   await page.getByText(HISTORY_REPLY, { exact: true }).waitFor({ state: "visible", timeout: 20_000 })
@@ -182,11 +184,10 @@ try {
   stallNextRead = true
   transcript.push(message("phone-user", "user", NEW_USER, 3_000), message("phone-reply", "assistant", NEW_REPLY, 3_001))
   emitLiveEvent("message.updated")
-  const deadline = Date.now() + 70_000
-  while (Date.now() < deadline) {
+  for (let waited = 0; waited < 70_000; waited += 2_000) {
     if (stalledReads > 0) emitLiveEvent("message.updated")
     if (await page.getByText(NEW_REPLY, { exact: true }).count()) break
-    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    await advanceClock(page, 2_000)
   }
   assert.equal(stalledReads, 1, "the fake daemon must have stalled one transcript read")
   assert.equal(

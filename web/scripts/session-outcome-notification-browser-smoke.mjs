@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import { spawn } from "node:child_process"
 import { chromium } from "playwright"
+import { advanceClock } from "./advance-clock.mjs"
 
 /*
  * Production-browser check for web Session notifications.
@@ -21,7 +22,14 @@ const DIRECTORY = "/work/notify"
 const SESSION_ID = "notify-session-1"
 const TITLE = "Notification smoke Session"
 
+// Its turns end in the same status snapshots as the Session under test, and always with an error.
+// Once its notification is shown, the app has processed that snapshot, so no notification for the
+// Session under test is an answer and not a read that is still on its way.
+const CONTROL_ID = "notify-control-1"
+const CONTROL_TITLE = "Control Session"
+
 let status = "idle"
+let controlStatus = "idle"
 
 function corsHeaders() {
   return {
@@ -66,11 +74,14 @@ function startFakeDaemon() {
       return
     }
     if (request.method === "GET" && url.pathname === "/v1/agents/claude/experimental/session") {
-      json(response, 200, [{ id: SESSION_ID, title: TITLE, directory: DIRECTORY, time: { created: 1_000, updated: 2_000 } }])
+      json(response, 200, [
+        { id: SESSION_ID, title: TITLE, directory: DIRECTORY, time: { created: 1_000, updated: 2_000 } },
+        { id: CONTROL_ID, title: CONTROL_TITLE, directory: DIRECTORY, time: { created: 1_000, updated: 1_500 } }
+      ])
       return
     }
     if (request.method === "GET" && url.pathname === "/v1/agents/claude/session/status") {
-      json(response, 200, { [SESSION_ID]: { type: status } })
+      json(response, 200, { [SESSION_ID]: { type: status }, [CONTROL_ID]: { type: controlStatus } })
       return
     }
     if (request.method === "GET" && url.pathname === `/v1/agents/claude/session/${SESSION_ID}/message`) {
@@ -131,6 +142,38 @@ function stopPreview(child) {
   } catch {}
 }
 
+function announced(page, sessionTitle) {
+  return page.evaluate((sessionTitle) => window.__shownNotifications
+    .filter((item) => item.body.includes(sessionTitle))
+    .map((item) => ({ title: item.title, body: item.body })), sessionTitle)
+}
+
+// Status reads the page has not finished. The app skips a poll while the previous one is open, so a
+// slow read must end before the status changes or the app never sees the state in between.
+const openReads = new Set()
+
+function trackStatusReads(page) {
+  page.on("request", (request) => { if (/\/session\/status(\?|$)/.test(request.url())) openReads.add(request) })
+  for (const event of ["requestfinished", "requestfailed"]) page.on(event, (request) => openReads.delete(request))
+}
+
+const readsFinished = () => waitFor(() => openReads.size === 0, "the open status reads to finish")
+
+// The Session reports `during` long enough for one 5 s status poll to see it, then `after`. Returns
+// once the app has processed a snapshot with `after`.
+async function runTurn(page, during, after) {
+  const before = (await announced(page, CONTROL_TITLE)).length
+  await readsFinished()
+  status = during
+  controlStatus = "busy"
+  await advanceClock(page, 7_000)
+  await readsFinished()
+  status = after
+  controlStatus = "error"
+  await advanceClock(page, 7_000)
+  await waitFor(async () => (await announced(page, CONTROL_TITLE)).length > before, "the control Session's notification")
+}
+
 const daemon = await startFakeDaemon()
 const preview = startPreview()
 let browser
@@ -164,35 +207,31 @@ try {
     // The user is in another window.
     document.hasFocus = () => false
   }, { key: STORAGE_KEY, port: DAEMON_PORT })
+  trackStatusReads(page)
+  await page.clock.install()
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
   await page.getByRole("button", { name: new RegExp(TITLE) }).first().waitFor({ state: "visible", timeout: 20_000 })
 
   // An idle baseline announces nothing.
-  await page.waitForTimeout(6_000)
-  assert.equal(await page.evaluate(() => window.__shownNotifications.length), 0, "opening the app must not notify idle Sessions")
+  await runTurn(page, "idle", "idle")
+  assert.equal((await announced(page, TITLE)).length, 0, "opening the app must not notify idle Sessions")
 
-  // The turn runs long enough for one status poll to see it, then ends.
-  status = "busy"
-  await page.waitForTimeout(7_000)
-  status = "idle"
-  await waitFor(() => page.evaluate(() => window.__shownNotifications.length > 0), "the Session ready notification")
-  await page.waitForTimeout(6_000)
-  const shown = await page.evaluate(() => window.__shownNotifications.map((item) => ({ title: item.title, body: item.body })))
+  await runTurn(page, "busy", "idle")
+  await waitFor(async () => (await announced(page, TITLE)).length > 0, "the Session ready notification")
+  await runTurn(page, "idle", "idle")
+  const shown = await announced(page, TITLE)
   assert.equal(shown.length, 1, "one turn produces one notification")
   assert.equal(shown[0].title, "Session ready")
   assert.match(shown[0].body, new RegExp(TITLE))
 
   // Claude can report idle just before its background work appears as listening. When that work
   // finally ends, the same turn must not produce a second Ready.
-  status = "listening"
-  await page.waitForTimeout(7_000)
-  status = "idle"
-  await page.waitForTimeout(8_000)
-  assert.equal(await page.evaluate(() => window.__shownNotifications.length), 1, "background work must not duplicate Ready")
+  await runTurn(page, "listening", "idle")
+  assert.equal((await announced(page, TITLE)).length, 1, "background work must not duplicate Ready")
   assert.match(shown[0].body, /Notify Test · Claude Code/)
 
   // Clicking it opens that Session, although Claude Code has no questions or permissions.
-  await page.evaluate(() => window.__shownNotifications[0].onclick?.())
+  await page.evaluate((title) => window.__shownNotifications.find((item) => item.body.includes(title)).onclick?.(), TITLE)
   await page.getByText("NOTIFY-HISTORY-REPLY", { exact: true }).waitFor({ state: "visible", timeout: 20_000 })
 
   // Settings shows the switches, and turning Session ready off silences the next turn.
@@ -205,11 +244,8 @@ try {
     await page.screenshot({ path: `${process.env.SCREENSHOTS}/notification-settings.png` })
   }
   await readySwitch.uncheck()
-  status = "busy"
-  await page.waitForTimeout(7_000)
-  status = "idle"
-  await page.waitForTimeout(8_000)
-  assert.equal(await page.evaluate(() => window.__shownNotifications.length), 1, "Session ready turned off must not notify")
+  await runTurn(page, "busy", "idle")
+  assert.equal((await announced(page, TITLE)).length, 1, "Session ready turned off must not notify")
 
   console.log("session outcome notification browser smoke passed")
 } finally {

@@ -3,6 +3,7 @@ import http from "node:http"
 import { mkdirSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { chromium } from "playwright"
+import { advanceClock } from "./advance-clock.mjs"
 
 /*
  * Production-browser check for the per-harness loading indicator in the Session list.
@@ -21,6 +22,7 @@ const STORAGE_KEY = "harness-remote.workspace.machines.v1"
 const SCREENSHOTS = process.env.SCREENSHOTS || ""
 
 let slowRequests = 0
+let answerFirstRead = null
 
 function corsHeaders() {
   return {
@@ -80,7 +82,7 @@ function startFakeDaemon() {
       // A cold adapter: the first read outlives the 8 s discovery budget, later reads answer.
       slowRequests += 1
       if (slowRequests === 1) {
-        setTimeout(() => { if (!response.writableEnded) json(response, 200, []) }, 12_000)
+        answerFirstRead = () => json(response, 200, [])
         return
       }
       json(response, 200, [session("deepseek-1", "Slow harness Session")])
@@ -139,11 +141,11 @@ function stopPreview(child) {
   } catch {}
 }
 
-async function waitFor(check, description, timeout = 15_000) {
-  const deadline = Date.now() + timeout
-  while (Date.now() < deadline) {
+// `timeout` is time on the page's clock.
+async function waitFor(page, check, description, timeout = 15_000) {
+  for (let waited = 0; waited < timeout; waited += 1_000) {
     try { if (await check()) return } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await advanceClock(page, 1_000)
   }
   throw new Error(`Timed out waiting for ${description}`)
 }
@@ -171,6 +173,7 @@ async function assertNoScrollbars(card, label) {
 
 async function run(browser, viewport, tag) {
   slowRequests = 0
+  answerFirstRead = null
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1, locale: "en-US" })
   const page = await context.newPage()
   await page.addInitScript(({ key, port }) => {
@@ -180,7 +183,11 @@ async function run(browser, viewport, tag) {
       config: { backend: "claude", host: "127.0.0.1", port, username: "harness", password: "testpw" }
     }]))
   }, { key: STORAGE_KEY, port: DAEMON_PORT })
+  await page.clock.install()
+  const fastRead = page.waitForResponse((response) => response.request().method() === "GET" && response.url().includes("/v1/agents/claude/experimental/session"))
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
+  const now = () => page.evaluate(() => Date.now())
+  const opened = await now()
 
   const loadingRow = page.locator(".hr-native-machine-loading", { hasText: "DeepSeek Harness" }).first()
   await loadingRow.waitFor({ state: "visible", timeout: 15_000 })
@@ -197,13 +204,19 @@ async function run(browser, viewport, tag) {
   // A lone machine has no heading in the rail, so the Session count is read from the "All" tab.
   const allCount = page.locator('.hr-native-session-filters button[aria-keyshortcuts="1"] b')
   const sessionCount = async () => (await allCount.count()) ? (await allCount.first().innerText({ timeout: 1_000 })).trim() : ""
-  await waitFor(async () => (await sessionCount()) === "1", "the fast harness Session counted")
+  // Moving the clock before the fast harness has answered would run out its 8 s budget too.
+  await (await fastRead).finished()
+  await waitFor(page, async () => (await sessionCount()) === "1", "the fast harness Session counted")
   assert.match(await retryRow.innerText(), /Starting…/)
   assert.equal(/Retrying…/.test(await retryRow.innerText()), false)
   await assertNoScrollbars(retryRow, `${tag} retrying`)
   await shoot(page, `${tag}-2-retrying`)
 
-  await waitFor(async () => (await sessionCount()) === "2", "the slow harness Session counted", 40_000)
+  // The cold adapter answers its first read 12 s in, after the 8 s budget gave up on it.
+  await advanceClock(page, opened + 12_000 - await now())
+  assert.equal(typeof answerFirstRead, "function", "the slow harness must have been read")
+  answerFirstRead()
+  await waitFor(page, async () => (await sessionCount()) === "2", "the slow harness Session counted", 40_000)
   await page.locator(".hr-native-machine-loading").first().waitFor({ state: "detached", timeout: 5_000 })
   await shoot(page, `${tag}-3-loaded`)
   await context.close()

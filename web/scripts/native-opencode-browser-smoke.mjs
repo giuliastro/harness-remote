@@ -640,7 +640,7 @@ async function assertExistingContract(browser, viewport, mobile) {
 
   await openSession(page, "OpenCode v3-first regression session")
   assert.equal(claimRequests, 0, "OpenCode open must never use ACP writer claim")
-  assert.ok(modelCatalogReads > 0, "OpenCode model catalog must load through the mature controller")
+  await waitFor(() => modelCatalogReads > 0, "the mature controller to load the OpenCode model catalog")
   await waitForTranscript(page, "OPENCODE-HISTORY-ASSISTANT-1")
   assert.equal(await page.getByText("OPENCODE-HISTORY-USER-1", { exact: true }).count(), 1)
   assert.equal(await page.getByText("OPENCODE-HISTORY-ASSISTANT-1", { exact: true }).count(), 1)

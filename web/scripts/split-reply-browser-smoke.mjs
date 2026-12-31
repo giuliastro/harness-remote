@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import { spawn } from "node:child_process"
 import { chromium } from "playwright"
+import { advanceClock } from "./advance-clock.mjs"
 
 // Browser regression for DeepSeek tool turns: the daemon first serves a DeepSeek tool turn as one merged message, then split into a
 // tool message and a text message. The open Session must show the reply text once.
@@ -10,6 +11,8 @@ const DAEMON_PORT = 4443
 const APP_ORIGIN = `http://127.0.0.1:${PREVIEW_PORT}`
 const SESSION_ID = "split-session"
 const TITLE = "Split reply Session"
+// Only the split form carries this text, so seeing it proves the page has drawn that form.
+const SPLIT_MARKER = "SPLIT-FORM-DRAWN"
 let split = false
 
 const prompt = { info: { id: "p1", role: "user", sessionID: SESSION_ID, time: { created: 1_000 } }, parts: [{ id: "p1:text:0", type: "text", text: "Attendi 10 secondi poi rispondi OK" }] }
@@ -18,7 +21,7 @@ const reasoning = { id: "0e8a9276:reasoning:0", type: "reasoning", text: "Wait t
 const merged = () => [prompt, { info: { id: "0e8a9276", role: "assistant", sessionID: SESSION_ID, time: { created: 1_001, completed: 1_012 } }, parts: [reasoning, tool, { id: "7082d780:text:1", type: "text", text: "SPLIT-REPLY-OK" }] }]
 const separate = () => [prompt,
   { info: { id: "0e8a9276", role: "assistant", sessionID: SESSION_ID, time: { created: 1_001, completed: 1_011 } }, parts: [reasoning, tool] },
-  { info: { id: "7082d780", role: "assistant", sessionID: SESSION_ID, time: { created: 1_011, completed: 1_012 } }, parts: [{ id: "7082d780:text:1", type: "text", text: "SPLIT-REPLY-OK" }] }]
+  { info: { id: "7082d780", role: "assistant", sessionID: SESSION_ID, time: { created: 1_011, completed: 1_012 } }, parts: [{ id: "7082d780:text:1", type: "text", text: "SPLIT-REPLY-OK" }, { id: "7082d780:text:2", type: "text", text: SPLIT_MARKER }] }]
 
 const cors = (request) => ({ "Access-Control-Allow-Origin": APP_ORIGIN, "Access-Control-Allow-Headers": request.headers["access-control-request-headers"] || "Authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": "X-Has-More, X-Next-Cursor, X-Session-Model" })
 const server = http.createServer((request, response) => {
@@ -43,13 +46,15 @@ try {
   browser = await chromium.launch()
   const page = await (await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: "en-US" })).newPage()
   await page.addInitScript((port) => localStorage.setItem("harness-remote.workspace.machines.v1", JSON.stringify([{ id: "m-split", name: "Split Test", config: { backend: "deepseek", host: "127.0.0.1", port, username: "h", password: "p" } }])), DAEMON_PORT)
+  await page.clock.install()
   await page.goto(APP_ORIGIN)
   await page.getByRole("button", { name: new RegExp(TITLE) }).first().click()
   await page.getByText("SPLIT-REPLY-OK").first().waitFor({ timeout: 20_000 })
   assert.equal(await page.getByText("SPLIT-REPLY-OK", { exact: true }).count(), 1, "the merged form shows the reply once")
   split = true
   // The open Session re-reads on its periodic reconcile; give it time to pick up the split form.
-  await page.waitForTimeout(35_000)
+  await advanceClock(page, 35_000)
+  await page.getByText(SPLIT_MARKER, { exact: true }).waitFor({ timeout: 20_000 })
   assert.equal(await page.getByText("SPLIT-REPLY-OK", { exact: true }).count(), 1, "the split form must not draw the reply a second time")
   console.log("split reply browser smoke passed")
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
