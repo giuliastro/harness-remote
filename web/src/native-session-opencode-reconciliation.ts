@@ -30,6 +30,24 @@ export function openCodeAssistantProvesTurnCompleted(message: MessageEnvelope): 
   return Boolean(message.info.time?.completed) && assistantHasTerminalText(message)
 }
 
+// OpenCode's own text for a plain Deny and for a dismissed question. A Deny sent with feedback reads
+// "...tool call with the following feedback: ..." instead, and OpenCode continues that turn.
+const HALTING_REJECTION = /The user rejected permission to use this specific tool call\.|The user dismissed this question/
+
+/**
+ * The turn looks stopped without final text: a provider error, or a plain rejection, which halts the
+ * turn on that tool step. Neither is proof, because OpenCode can retry a provider error and carry on
+ * after a denial (`continue_loop_on_deny`), so callers must confirm it and let a busy edge retract it.
+ */
+export function openCodeAssistantLooksStopped(message: MessageEnvelope): boolean {
+  if (message.info.role !== "assistant") return false
+  if (message.info.error) return true
+  return Boolean(message.info.time?.completed)
+    && message.parts.some((part) => part.type === "tool"
+      && part.state?.status === "error"
+      && HALTING_REJECTION.test(part.state.error ?? ""))
+}
+
 export function openCodeAssistantHasActivity(message: MessageEnvelope): boolean {
   if (message.info.role !== "assistant") return false
   if (message.info.error) return true

@@ -199,24 +199,20 @@ export function NativeSessionObserver({
   onStateChangeRef.current = onStateChange
   const compactLayout = useSyncExternalStore(subscribeCompactLayout, compactLayoutMatches, () => false)
 
-  const lifecycleRevision = useSyncExternalStore(
+  useSyncExternalStore(
     subscribeSessionIndexInvalidation,
     sessionIndexInvalidationRevision,
     sessionIndexInvalidationRevision
   )
-  const liveStatus = useMemo(
-    () => target.backend === "opencode" ? liveSessionIndexStatus(target.config, target.sessionID) : undefined,
-    [target.backend, target.config, target.sessionID, lifecycleRevision]
-  )
-  const liveError = useMemo(
-    () => target.backend === "opencode" ? liveSessionIndexError(target.config, target.sessionID) : undefined,
-    [target.backend, target.config, target.sessionID, lifecycleRevision]
-  )
+  // Read on every render, never memoized on the revision: these entries expire without an
+  // invalidation, and a memoized busy edge would keep a settled turn on Working until the next one.
+  const liveStatus = target.backend === "opencode" ? liveSessionIndexStatus(target.config, target.sessionID) : undefined
+  const liveError = target.backend === "opencode" ? liveSessionIndexError(target.config, target.sessionID) : undefined
   const presentedConversation = useMemo(
     () => conversation && target.backend === "opencode"
       ? withOpenCodeLiveLifecycle(conversation, liveStatus, liveError)
       : conversation,
-    [conversation, target.backend, liveStatus, liveError]
+    [conversation, target.backend, liveStatus?.type, liveStatus?.message, liveError]
   )
 
   const handleConversationUpdate = useCallback((next: ConversationRuntime) => {
