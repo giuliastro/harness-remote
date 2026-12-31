@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import { spawn } from "node:child_process"
 import { chromium } from "playwright"
+import { advanceClock } from "./advance-clock.mjs"
 
 /*
  * Production-browser check for web Session notifications.
@@ -22,6 +23,7 @@ const SESSION_ID = "notify-session-1"
 const TITLE = "Notification smoke Session"
 
 let status = "idle"
+let statusReads = 0
 
 function corsHeaders() {
   return {
@@ -70,6 +72,7 @@ function startFakeDaemon() {
       return
     }
     if (request.method === "GET" && url.pathname === "/v1/agents/claude/session/status") {
+      statusReads += 1
       json(response, 200, { [SESSION_ID]: { type: status } })
       return
     }
@@ -131,6 +134,14 @@ function stopPreview(child) {
   } catch {}
 }
 
+// The app polls Session status every 5 s. Reads must really have happened, or "no notification"
+// would pass without the app having looked.
+async function pollFor(page, ms) {
+  const before = statusReads
+  await advanceClock(page, ms)
+  assert.ok(statusReads > before, `the app must poll Session status within ${ms} ms`)
+}
+
 const daemon = await startFakeDaemon()
 const preview = startPreview()
 let browser
@@ -164,19 +175,21 @@ try {
     // The user is in another window.
     document.hasFocus = () => false
   }, { key: STORAGE_KEY, port: DAEMON_PORT })
+  await page.clock.install()
   await page.goto(APP_ORIGIN, { waitUntil: "domcontentloaded" })
   await page.getByRole("button", { name: new RegExp(TITLE) }).first().waitFor({ state: "visible", timeout: 20_000 })
 
   // An idle baseline announces nothing.
-  await page.waitForTimeout(6_000)
+  await pollFor(page, 6_000)
   assert.equal(await page.evaluate(() => window.__shownNotifications.length), 0, "opening the app must not notify idle Sessions")
 
   // The turn runs long enough for one status poll to see it, then ends.
   status = "busy"
-  await page.waitForTimeout(7_000)
+  await pollFor(page, 7_000)
   status = "idle"
+  await pollFor(page, 6_000)
   await waitFor(() => page.evaluate(() => window.__shownNotifications.length > 0), "the Session ready notification")
-  await page.waitForTimeout(6_000)
+  await pollFor(page, 6_000)
   const shown = await page.evaluate(() => window.__shownNotifications.map((item) => ({ title: item.title, body: item.body })))
   assert.equal(shown.length, 1, "one turn produces one notification")
   assert.equal(shown[0].title, "Session ready")
@@ -185,9 +198,9 @@ try {
   // Claude can report idle just before its background work appears as listening. When that work
   // finally ends, the same turn must not produce a second Ready.
   status = "listening"
-  await page.waitForTimeout(7_000)
+  await pollFor(page, 7_000)
   status = "idle"
-  await page.waitForTimeout(8_000)
+  await pollFor(page, 8_000)
   assert.equal(await page.evaluate(() => window.__shownNotifications.length), 1, "background work must not duplicate Ready")
   assert.match(shown[0].body, /Notify Test · Claude Code/)
 
@@ -206,9 +219,9 @@ try {
   }
   await readySwitch.uncheck()
   status = "busy"
-  await page.waitForTimeout(7_000)
+  await pollFor(page, 7_000)
   status = "idle"
-  await page.waitForTimeout(8_000)
+  await pollFor(page, 8_000)
   assert.equal(await page.evaluate(() => window.__shownNotifications.length), 1, "Session ready turned off must not notify")
 
   console.log("session outcome notification browser smoke passed")

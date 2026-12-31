@@ -96,7 +96,7 @@ try {
       for (let attempt = 0; attempt < 3 && await a.getByRole("alert").count() > 0; attempt++) {
         const before = cursorsA().length
         await a.getByRole("button", { name: "Retry", exact: true }).click()
-        await waitFor(async () => cursorsA().length > before && await a.getByRole("button", { name: "Retry", exact: true }).isEnabled().catch(() => true))
+        await waitFor(async () => cursorsA().length > before && await a.getByRole("button", { name: "Retry", exact: true }).isEnabled({ timeout: 500 }).catch(() => true))
         await waitFor(async () => !(await a.locator("[aria-busy=true]").count()))
       }
       await waitFor(async () => await a.getByRole("alert").count() === 0)

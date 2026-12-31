@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import { spawn } from "node:child_process"
 import { chromium } from "playwright"
+import { advanceClock } from "./advance-clock.mjs"
 
 // Browser regression for DeepSeek tool turns: the daemon first serves a DeepSeek tool turn as one merged message, then split into a
 // tool message and a text message. The open Session must show the reply text once.
@@ -11,6 +12,7 @@ const APP_ORIGIN = `http://127.0.0.1:${PREVIEW_PORT}`
 const SESSION_ID = "split-session"
 const TITLE = "Split reply Session"
 let split = false
+let splitReads = 0
 
 const prompt = { info: { id: "p1", role: "user", sessionID: SESSION_ID, time: { created: 1_000 } }, parts: [{ id: "p1:text:0", type: "text", text: "Attendi 10 secondi poi rispondi OK" }] }
 const tool = { id: "0e8a9276:tool:1", type: "tool", tool: "web_fetch", callID: "c1", state: { status: "completed", input: {}, output: "done", title: "web fetch" } }
@@ -29,7 +31,10 @@ const server = http.createServer((request, response) => {
   if (url.pathname === "/v1/projects") return json({ projects: [] })
   if (url.pathname === "/v1/agents/deepseek/experimental/session") return json([{ id: SESSION_ID, title: TITLE, directory: "/w", time: { created: 1_000, updated: 3_000 } }])
   if (url.pathname === "/v1/agents/deepseek/session/status") return json({ [SESSION_ID]: { type: "idle" } })
-  if (url.pathname === `/v1/agents/deepseek/session/${SESSION_ID}/message`) return json(split ? separate() : merged(), { "X-Has-More": "0" })
+  if (url.pathname === `/v1/agents/deepseek/session/${SESSION_ID}/message`) {
+    if (split) splitReads += 1
+    return json(split ? separate() : merged(), { "X-Has-More": "0" })
+  }
   if (url.pathname.includes("/global/event")) { response.writeHead(200, { ...cors(request), "Content-Type": "text/event-stream" }); response.write(": connected\n\n"); return }
   if (url.pathname.includes("/question") || url.pathname.includes("/permission")) return json([])
   if (url.pathname.endsWith("/capabilities") || url.pathname.endsWith("/models")) return json(url.pathname.endsWith("/models") ? { models: [], stale: false } : { attachments: false, commands: false })
@@ -43,13 +48,15 @@ try {
   browser = await chromium.launch()
   const page = await (await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: "en-US" })).newPage()
   await page.addInitScript((port) => localStorage.setItem("harness-remote.workspace.machines.v1", JSON.stringify([{ id: "m-split", name: "Split Test", config: { backend: "deepseek", host: "127.0.0.1", port, username: "h", password: "p" } }])), DAEMON_PORT)
+  await page.clock.install()
   await page.goto(APP_ORIGIN)
   await page.getByRole("button", { name: new RegExp(TITLE) }).first().click()
   await page.getByText("SPLIT-REPLY-OK").first().waitFor({ timeout: 20_000 })
   assert.equal(await page.getByText("SPLIT-REPLY-OK", { exact: true }).count(), 1, "the merged form shows the reply once")
   split = true
   // The open Session re-reads on its periodic reconcile; give it time to pick up the split form.
-  await page.waitForTimeout(35_000)
+  await advanceClock(page, 35_000)
+  assert.ok(splitReads > 0, "the open Session must have read the split form")
   assert.equal(await page.getByText("SPLIT-REPLY-OK", { exact: true }).count(), 1, "the split form must not draw the reply a second time")
   console.log("split reply browser smoke passed")
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
